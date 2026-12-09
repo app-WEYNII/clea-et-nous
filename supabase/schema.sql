@@ -1,1 +1,310 @@
--- Clea & Nous — schéma complet et rejouable (phase 1).
+-- =====================================================================
+-- Clea & Nous — schéma complet de la base (Supabase / Postgres 17)
+-- Script REJOUABLE : peut être exécuté plusieurs fois sans erreur ni perte.
+-- Ne contient aucune donnée : voir seed.example.sql.
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+-- 0. Schéma privé pour les fonctions d'autorisation
+--    (non exposé par l'API : les fonctions ne sont pas appelables en RPC)
+-- ---------------------------------------------------------------------
+create schema if not exists private;
+revoke all on schema private from public, anon;
+grant usage on schema private to authenticated;
+
+-- ---------------------------------------------------------------------
+-- 1. Tables
+-- ---------------------------------------------------------------------
+
+create table if not exists public.households (
+  id                  uuid primary key default gen_random_uuid(),
+  name                text not null,
+  night_start         time not null default '20:00',
+  night_end           time not null default '07:00',
+  feeding_alert_hours numeric(3,1) not null default 3
+                      check (feeding_alert_hours > 0 and feeding_alert_hours <= 12),
+  created_at          timestamptz not null default now()
+);
+
+create table if not exists public.household_members (
+  household_id uuid not null references public.households(id) on delete cascade,
+  user_id      uuid not null references auth.users(id) on delete cascade,
+  role         text not null,
+  display_name text not null check (char_length(display_name) between 1 and 30),
+  primary key (household_id, user_id)
+);
+-- Recherche des foyers d'un utilisateur (la PK commence par household_id)
+create index if not exists household_members_user_idx on public.household_members (user_id);
+
+create table if not exists public.babies (
+  id              uuid primary key default gen_random_uuid(),
+  household_id    uuid not null references public.households(id) on delete cascade,
+  first_name      text not null,
+  birth_at        timestamptz,
+  birth_weight_g  integer check (birth_weight_g > 0),
+  birth_length_cm numeric(4,1) check (birth_length_cm > 0),
+  created_at      timestamptz not null default now(),
+  -- Cible des clés étrangères composites : un event / rappel ne peut pas
+  -- viser le bébé d'un autre foyer.
+  unique (household_id, id)
+);
+
+create table if not exists public.events (
+  id           uuid primary key default gen_random_uuid(),  -- normalement fourni par le client (crypto.randomUUID)
+  household_id uuid not null,
+  baby_id      uuid not null,
+  type         text not null,
+  started_at   timestamptz not null,
+  ended_at     timestamptz,
+  data         jsonb not null default '{}'::jsonb check (jsonb_typeof(data) = 'object'),
+  created_by   uuid not null default auth.uid() references auth.users(id),
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now(),          -- posé par trigger, jamais par le client
+  deleted_at   timestamptz,                                 -- suppression douce uniquement
+  constraint events_baby_fk foreign key (household_id, baby_id)
+    references public.babies (household_id, id),
+  constraint events_ended_after_started check (ended_at is null or ended_at >= started_at)
+);
+
+create table if not exists public.reminders (
+  id           uuid primary key default gen_random_uuid(),
+  household_id uuid not null,
+  baby_id      uuid not null,
+  label        text not null,
+  dose         text,
+  time_of_day  time,
+  active       boolean not null default true,
+  created_at   timestamptz not null default now(),
+  constraint reminders_baby_fk foreign key (household_id, baby_id)
+    references public.babies (household_id, id) on delete cascade
+);
+
+-- Créée vide pour plus tard (notifications push) : aucun accès client pour l'instant.
+create table if not exists public.push_subscriptions (
+  id           uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  user_id      uuid not null references auth.users(id) on delete cascade,
+  endpoint     text not null unique,
+  p256dh       text not null,
+  auth         text not null,
+  created_at   timestamptz not null default now()
+);
+
+-- ---------------------------------------------------------------------
+-- 2. Contraintes CHECK évolutives (supprimées puis recréées pour rester rejouables)
+-- ---------------------------------------------------------------------
+alter table public.household_members drop constraint if exists household_members_role_check;
+alter table public.household_members add constraint household_members_role_check
+  check (role in ('parent', 'garde'));
+
+alter table public.events drop constraint if exists events_type_check;
+alter table public.events add constraint events_type_check
+  check (type in ('couche', 'tetee', 'biberon', 'tirage', 'sommeil', 'croissance',
+                  'temperature', 'medicament', 'rdv', 'soin', 'note'));
+
+-- ---------------------------------------------------------------------
+-- 3. Index
+-- ---------------------------------------------------------------------
+-- Sync delta : events modifiés depuis le dernier passage
+create index if not exists events_household_updated_idx on public.events (household_id, updated_at);
+-- Derniers events d'un type pour un bébé (accueil, historique)
+create index if not exists events_baby_type_started_idx on public.events (baby_id, type, started_at desc);
+-- Une seule tétée en cours par bébé
+create unique index if not exists events_one_tetee_en_cours on public.events (baby_id)
+  where type = 'tetee' and ended_at is null and deleted_at is null;
+-- Un seul sommeil en cours par bébé
+create unique index if not exists events_one_sommeil_en_cours on public.events (baby_id)
+  where type = 'sommeil' and ended_at is null and deleted_at is null;
+
+create index if not exists reminders_baby_idx on public.reminders (household_id, baby_id);
+
+-- ---------------------------------------------------------------------
+-- 4. Trigger events : updated_at serveur + champs figés
+-- ---------------------------------------------------------------------
+create or replace function private.events_before_write()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  -- Horloge du serveur uniquement : c'est la référence de la sync delta.
+  new.updated_at := now();
+  if tg_op = 'UPDATE' then
+    -- Ces champs ne changent jamais après la création.
+    new.created_by   := old.created_by;
+    new.created_at   := old.created_at;
+    new.household_id := old.household_id;
+  end if;
+  return new;
+end;
+$$;
+
+create or replace trigger events_before_write
+  before insert or update on public.events
+  for each row execute function private.events_before_write();
+
+-- ---------------------------------------------------------------------
+-- 5. Fonctions d'autorisation (security definer : lisent household_members
+--    sans repasser par sa RLS, ce qui évite la récursion)
+-- ---------------------------------------------------------------------
+create or replace function private.is_member(hh uuid)
+returns boolean
+language sql
+security definer
+stable
+set search_path = ''
+as $$
+  select exists (
+    select 1 from public.household_members m
+    where m.household_id = hh and m.user_id = (select auth.uid())
+  );
+$$;
+
+create or replace function private.is_parent(hh uuid)
+returns boolean
+language sql
+security definer
+stable
+set search_path = ''
+as $$
+  select exists (
+    select 1 from public.household_members m
+    where m.household_id = hh and m.user_id = (select auth.uid()) and m.role = 'parent'
+  );
+$$;
+
+revoke all on function private.is_member(uuid), private.is_parent(uuid) from public, anon;
+grant execute on function private.is_member(uuid), private.is_parent(uuid) to authenticated;
+revoke all on function private.events_before_write() from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------
+-- 6. Droits (le projet n'accorde plus rien par défaut : tout est explicite)
+--    anon : aucun accès. authenticated : le strict nécessaire, filtré par la RLS.
+-- ---------------------------------------------------------------------
+revoke all on public.households, public.household_members, public.babies,
+              public.events, public.reminders, public.push_subscriptions
+  from anon, authenticated;
+
+grant select, update                 on public.households        to authenticated;
+grant select, insert, update, delete on public.household_members to authenticated;
+grant select, insert, update         on public.babies            to authenticated;
+grant select, insert, update         on public.events            to authenticated;  -- jamais delete
+grant select, insert, update, delete on public.reminders         to authenticated;
+-- push_subscriptions : aucun droit pour l'instant.
+
+-- ---------------------------------------------------------------------
+-- 7. Row Level Security
+-- ---------------------------------------------------------------------
+alter table public.households         enable row level security;
+alter table public.household_members  enable row level security;
+alter table public.babies             enable row level security;
+alter table public.events             enable row level security;
+alter table public.reminders          enable row level security;
+alter table public.push_subscriptions enable row level security;
+
+-- households : lecture si membre, modification si parent (création par le seed uniquement)
+drop policy if exists households_select on public.households;
+create policy households_select on public.households
+  for select to authenticated using (private.is_member(id));
+
+drop policy if exists households_update on public.households;
+create policy households_update on public.households
+  for update to authenticated using (private.is_parent(id)) with check (private.is_parent(id));
+
+-- household_members : lecture si membre, écriture si parent
+drop policy if exists household_members_select on public.household_members;
+create policy household_members_select on public.household_members
+  for select to authenticated using (private.is_member(household_id));
+
+drop policy if exists household_members_insert on public.household_members;
+create policy household_members_insert on public.household_members
+  for insert to authenticated with check (private.is_parent(household_id));
+
+drop policy if exists household_members_update on public.household_members;
+create policy household_members_update on public.household_members
+  for update to authenticated
+  using (private.is_parent(household_id)) with check (private.is_parent(household_id));
+
+drop policy if exists household_members_delete on public.household_members;
+create policy household_members_delete on public.household_members
+  for delete to authenticated using (private.is_parent(household_id));
+
+-- babies : lecture si membre, écriture si parent
+drop policy if exists babies_select on public.babies;
+create policy babies_select on public.babies
+  for select to authenticated using (private.is_member(household_id));
+
+drop policy if exists babies_insert on public.babies;
+create policy babies_insert on public.babies
+  for insert to authenticated with check (private.is_parent(household_id));
+
+drop policy if exists babies_update on public.babies;
+create policy babies_update on public.babies
+  for update to authenticated
+  using (private.is_parent(household_id)) with check (private.is_parent(household_id));
+
+-- reminders : lecture si membre, écriture si parent
+drop policy if exists reminders_select on public.reminders;
+create policy reminders_select on public.reminders
+  for select to authenticated using (private.is_member(household_id));
+
+drop policy if exists reminders_insert on public.reminders;
+create policy reminders_insert on public.reminders
+  for insert to authenticated with check (private.is_parent(household_id));
+
+drop policy if exists reminders_update on public.reminders;
+create policy reminders_update on public.reminders
+  for update to authenticated
+  using (private.is_parent(household_id)) with check (private.is_parent(household_id));
+
+drop policy if exists reminders_delete on public.reminders;
+create policy reminders_delete on public.reminders
+  for delete to authenticated using (private.is_parent(household_id));
+
+-- events
+drop policy if exists events_select on public.events;
+create policy events_select on public.events
+  for select to authenticated using (private.is_member(household_id));
+
+drop policy if exists events_insert on public.events;
+create policy events_insert on public.events
+  for insert to authenticated
+  with check (
+    private.is_member(household_id)
+    and created_by = (select auth.uid())
+    and (type <> 'note' or private.is_parent(household_id))
+  );
+
+-- La suppression douce passe par cette policy (update de deleted_at).
+drop policy if exists events_update on public.events;
+create policy events_update on public.events
+  for update to authenticated
+  using (
+    private.is_parent(household_id)
+    or (created_by = (select auth.uid()) and private.is_member(household_id))
+  )
+  with check (
+    private.is_parent(household_id)
+    or (created_by = (select auth.uid()) and private.is_member(household_id) and type <> 'note')
+  );
+-- Aucune policy delete : DELETE est impossible (et non accordé).
+
+-- push_subscriptions : RLS active, aucune policy → inaccessible aux clients.
+
+-- ---------------------------------------------------------------------
+-- 8. Realtime
+-- ---------------------------------------------------------------------
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['events', 'babies', 'households'] loop
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t
+    ) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end;
+$$;

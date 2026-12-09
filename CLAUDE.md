@@ -100,6 +100,7 @@ Une table `events` unique pour tout ce qui est daté.
 - Chaque saisie est écrite en local et ajoutée à l'**outbox**, puis envoyée en `upsert` (onConflict `id`). Rejouer un envoi ne crée jamais de doublon.
 - L'outbox est vidée au démarrage, au retour du réseau (`online`), au retour au premier plan (`visibilitychange`) et après chaque saisie.
 - Sync delta : `events` où `updated_at > dernier_sync` (supprimés inclus), au démarrage et à chaque retour au premier plan. **iOS coupe le WebSocket en arrière-plan** : le Realtime seul ne suffit pas.
+- La sync delta relit avec une **marge de recouvrement** : `updated_at > dernier_sync - 2 min`. Le trigger pose `now()`, qui correspond à l'heure du **début** de la transaction et non à celle du commit : une ligne validée tardivement peut porter un `updated_at` antérieur au dernier sync. Les events relus en double sont sans effet (upsert local par `id`). `dernier_sync` = plus grand `updated_at` reçu du serveur, jamais l'horloge du téléphone.
 - Realtime `postgres_changes` sur les events du foyer → upsert local → nouveau rendu.
 - Conflit sur une modification : la dernière écriture arrivée gagne (acceptable avec 4 utilisateurs). Les créations ne peuvent pas entrer en conflit grâce aux UUID.
 - Indicateur discret en haut de l'écran : « Synchronisé » / « Hors ligne » / « 3 en attente ».
