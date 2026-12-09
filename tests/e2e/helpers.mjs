@@ -1,0 +1,189 @@
+// Clea & Nous — utilitaires communs des tests de bout en bout.
+// Tout se passe dans le foyer de TEST « TEST e2e » avec les comptes de test.
+
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { mkdirSync } from 'node:fs';
+import { chromium, devices } from 'playwright';
+import { loadEnv } from './env.mjs';
+import { passwordSession, rest } from './session.mjs';
+import { startServer } from './server.mjs';
+import { AUTH_STORAGE_KEY, SUPABASE_URL, SUPABASE_KEY } from '../../config.js';
+
+export const TEST_HOUSEHOLD = 'e2e00000-0000-4000-8000-000000000001';
+export const TIMEOUT = 15_000;
+export const SHOTS = fileURLToPath(new URL('../../test-results/', import.meta.url));
+export { devices, rest };
+
+/** Sessions de test, serveur local, navigateur ; vérifie l'isolement du foyer de test. */
+export async function setup() {
+  const env = loadEnv();
+  const parent = await passwordSession(env.E2E_PARENT_EMAIL, env.E2E_PASSWORD);
+  const garde = await passwordSession(env.E2E_GARDE_EMAIL, env.E2E_PASSWORD);
+
+  // Garde-fou : chaque compte de test n'appartient qu'au foyer de test.
+  for (const [s, role] of [[parent, 'parent'], [garde, 'garde']]) {
+    const mine = await rest(s, `household_members?select=household_id,role&user_id=eq.${s.user.id}`);
+    assert.deepEqual(mine, [{ household_id: TEST_HOUSEHOLD, role }],
+      `le compte ${s.user.email} doit appartenir uniquement au foyer de test`);
+  }
+  mkdirSync(SHOTS, { recursive: true });
+  const server = await startServer();
+  const browser = await chromium.launch();
+  return { parent, garde, server, browser };
+}
+
+/** Requête REST d'écriture avec le jeton d'un compte de test. */
+export async function restWrite(session, method, path, body) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+    method,
+    headers: {
+      apikey: SUPABASE_KEY, Authorization: `Bearer ${session.access_token}`,
+      'Content-Type': 'application/json', Prefer: 'return=minimal',
+    },
+    body: JSON.stringify(body),
+  });
+  assert.ok(res.ok, `${method} ${path} → ${res.status} ${await res.text()}`);
+}
+
+/** Suppression douce de tous les events actifs du foyer de test. */
+export function cleanTestHousehold(parentSession) {
+  return restWrite(parentSession, 'PATCH',
+    `events?household_id=eq.${TEST_HOUSEHOLD}&deleted_at=is.null`,
+    { deleted_at: new Date().toISOString() });
+}
+
+/**
+ * Ouvre l'app connectée avec une session de test.
+ * @param {object} opts { device, theme: 'jour'|'nuit'|'auto' }
+ */
+export async function openApp(env, session, label, { device = {}, theme = 'jour' } = {}) {
+  const { defaultBrowserType, ...deviceOptions } = device; // option propre à @playwright/test
+  const ctx = await env.browser.newContext({
+    ...deviceOptions,
+    serviceWorkers: 'block',     // le SW gênerait l'interception réseau des tests
+    locale: 'fr-FR',
+    timezoneId: 'Europe/Paris',
+  });
+  await ctx.addInitScript(([key, value, mode]) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, value);
+    if (mode && !localStorage.getItem('clea-et-nous-theme')) localStorage.setItem('clea-et-nous-theme', mode);
+  }, [AUTH_STORAGE_KEY, JSON.stringify(session), theme]);
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => console.error(`[${label}] pageerror`, e.message));
+  page.on('console', (m) => { if (m.type() === 'error') console.error(`[${label}] console`, m.text()); });
+  page.on('dialog', (d) => d.accept());
+  await page.goto(env.server.url);
+  await page.waitForSelector('[data-testid=home]', { timeout: TIMEOUT });
+  await waitStatus(page, 'Synchronisé');
+  // Garde-fou : le contexte chargé est celui du foyer de test.
+  const hh = await page.evaluate(async () => {
+    const db = await new Promise((r) => { const q = indexedDB.open('clea-et-nous'); q.onsuccess = () => r(q.result); });
+    return new Promise((r) => { const q = db.transaction('meta').objectStore('meta').get('context'); q.onsuccess = () => r(q.result?.value?.householdId); });
+  });
+  assert.equal(hh, TEST_HOUSEHOLD, `${label} n'est pas sur le foyer de test`);
+  await page.evaluate(() => { window.__sansRechargement = true; });
+  return { ctx, page };
+}
+
+export const notReloaded = (page) => page.evaluate(() => window.__sansRechargement === true);
+
+export function waitStatus(page, text) {
+  return page.waitForFunction(
+    (t) => document.getElementById('sync-status').textContent.includes(t),
+    text, { timeout: TIMEOUT });
+}
+
+export const waitRealtime = (page) =>
+  page.waitForSelector('#sync-status[data-realtime="on"]', { timeout: TIMEOUT });
+
+/** Events locaux (IndexedDB), hors supprimés. */
+export function localEvents(page) {
+  return page.evaluate(async () => {
+    const db = await new Promise((r) => { const q = indexedDB.open('clea-et-nous'); q.onsuccess = () => r(q.result); });
+    const all = await new Promise((r) => { const q = db.transaction('events').objectStore('events').getAll(); q.onsuccess = () => r(q.result); });
+    return all.filter((e) => !e.deleted_at);
+  });
+}
+
+export async function localEvent(page, id) {
+  return (await localEvents(page)).find((e) => e.id === id);
+}
+
+/** Attend qu'un event soit (ou ne soit plus) présent en local. */
+export async function waitLocal(page, id, present = true) {
+  const deadline = Date.now() + TIMEOUT;
+  while (Date.now() < deadline) {
+    const has = (await localEvents(page)).some((e) => e.id === id);
+    if (has === present) return;
+    await page.waitForTimeout(150);
+  }
+  assert.fail(`event ${id} ${present ? 'absent' : 'toujours présent'} après ${TIMEOUT} ms`);
+}
+
+/** Identifiant de la saisie annoncée par le toast (différent du précédent). */
+async function toastEventId(page, previous) {
+  await page.waitForFunction(
+    (p) => { const t = document.querySelector('[data-testid=toast]'); return t && t.dataset.eventId !== p; },
+    previous, { timeout: TIMEOUT });
+  return page.getAttribute('[data-testid=toast]', 'data-event-id');
+}
+
+const currentToastId = (page) => page.evaluate(() => document.querySelector('[data-testid=toast]')?.dataset.eventId || '');
+
+/** Couche → Pipi (2 taps). Renvoie l'id de la saisie. */
+export async function recordPipi(page) {
+  const prev = await currentToastId(page);
+  await page.click('[data-testid=action-couche]');
+  await page.click('[data-testid=couche-pipi]');
+  return toastEventId(page, prev);
+}
+
+/** Biberon → quantité (2 taps). */
+export async function recordBiberon(page, ml, lait) {
+  const prev = await currentToastId(page);
+  await page.click('[data-testid=action-biberon]');
+  if (lait) await page.click(`[data-testid=lait-${lait}]`);
+  await page.click(`[data-testid=biberon-${ml}]`);
+  return toastEventId(page, prev);
+}
+
+export async function recordCaca(page) {
+  const prev = await currentToastId(page);
+  await page.click('[data-testid=action-couche]');
+  await page.click('[data-testid=couche-caca]');
+  return toastEventId(page, prev);
+}
+
+/** Pas de défilement horizontal, tous les boutons visibles d'au moins 56 px. */
+export async function checkLayout(page, name) {
+  const r = await page.evaluate(() => ({
+    overflow: document.documentElement.scrollWidth - window.innerWidth,
+    petits: [...document.querySelectorAll('button')]
+      .filter((b) => b.offsetParent && getComputedStyle(b).visibility !== 'hidden')
+      .map((b) => [b.textContent.trim(), Math.round(b.getBoundingClientRect().height)])
+      .filter(([, hgt]) => hgt < 56),
+  }));
+  assert.ok(r.overflow <= 0, `${name} : défilement horizontal de ${r.overflow} px`);
+  assert.deepEqual(r.petits, [], `${name} : boutons de moins de 56 px`);
+}
+
+/** Mode nuit : aucun texte ni fond clair (aucun canal au-dessus de 225). */
+export async function checkNoWhite(page, name) {
+  const bright = await page.evaluate(() => {
+    const rgb = (c) => (c.match(/[\d.]+/g) || []).map(Number);
+    const isBright = (c) => { const [r, g, b, a = 1] = rgb(c); return a > 0.05 && r > 225 && g > 225 && b > 225; };
+    const out = [];
+    for (const el of document.querySelectorAll('body, body *')) {
+      if (!el.getClientRects().length) continue;
+      const s = getComputedStyle(el);
+      for (const prop of ['color', 'backgroundColor', 'borderTopColor']) {
+        if (prop === 'borderTopColor' && parseFloat(s.borderTopWidth) === 0) continue;
+        if (prop === 'color' && !el.textContent.trim()) continue;
+        if (isBright(s[prop])) out.push(`${el.tagName.toLowerCase()}.${el.className} ${prop}=${s[prop]}`);
+      }
+    }
+    return out.slice(0, 10);
+  });
+  assert.deepEqual(bright, [], `${name} : éléments clairs en mode nuit`);
+}

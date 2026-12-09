@@ -5,7 +5,8 @@ import { supabase, getStartupSession, signOut, onSignedOut, requestPersistentSto
 import * as store from './store.js';
 import * as sync from './sync.js';
 import { renderLogin } from './ui/login.js';
-import { renderDebug, unmountDebug } from './ui/debug.js';
+import { renderHome, unmountHome, updateHomeContext } from './ui/home.js';
+import { startTheme, setHousehold } from './theme.js';
 import { mountSyncStatus, unmountSyncStatus } from './ui/sync-status.js';
 import { h } from './ui/dom.js';
 
@@ -18,6 +19,7 @@ registerServiceWorker();
 boot();
 
 async function boot() {
+  startTheme(null); // plage nuit par défaut tant que le foyer n'est pas connu
   requestPersistentStorage();
   onSignedOut(() => teardown());
 
@@ -32,6 +34,7 @@ async function boot() {
 }
 
 function showLogin() {
+  document.body.dataset.screen = 'login';
   renderLogin(root, async () => {
     const { data } = await supabase.auth.getSession();
     if (data.session) startApp(data.session.user.id);
@@ -56,9 +59,14 @@ async function startApp(userId) {
   mountSyncStatus(statusEl);
   stopContextWatch?.();
   stopContextWatch = sync.onContextChange(async () => {
-    try { await loadContext(userId); } catch { /* hors ligne : on garde le cache */ }
+    try {
+      const fresh = await loadContext(userId);
+      if (fresh) { setHousehold(fresh.household); updateHomeContext(fresh); }
+    } catch { /* hors ligne : on garde le cache */ }
   });
-  renderDebug(root, ctx, () => teardown());
+  setHousehold(ctx.household);
+  document.body.dataset.screen = 'home';
+  renderHome(root, ctx, { onSignOut: () => teardown() });
 }
 
 /**
@@ -109,7 +117,7 @@ async function teardown() {
   tearingDown = true;
   stopContextWatch?.();
   stopContextWatch = null;
-  unmountDebug();
+  unmountHome();
   unmountSyncStatus();
   statusEl.textContent = '';
   await sync.stop();

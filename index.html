@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr" data-theme="auto">
+<html lang="fr" data-theme="jour">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -7,6 +7,23 @@
   <meta name="description" content="Le quotidien de Cléa, partagé en famille.">
   <meta name="theme-color" content="#000000">
   <meta name="color-scheme" content="light dark">
+
+  <!-- Thème appliqué AVANT le premier affichage : pas de flash blanc la nuit.
+       Même règle que js/theme.js (qui prend ensuite le relais, en heure de Paris). -->
+  <script>
+    (function () {
+      try {
+        var mode = localStorage.getItem('clea-et-nous-theme') || 'auto';
+        var range = (localStorage.getItem('clea-et-nous-plage-nuit') || '20:00-07:00').split('-');
+        var toMin = function (t) { var p = t.split(':'); return +p[0] * 60 + +p[1]; };
+        var d = new Date(), now = d.getHours() * 60 + d.getMinutes();
+        var s = toMin(range[0]), e = toMin(range[1]);
+        var night = mode === 'nuit' || (mode === 'auto' && s !== e && (s < e ? now >= s && now < e : now >= s || now < e));
+        document.documentElement.dataset.theme = night ? 'nuit' : 'jour';
+        document.querySelector('meta[name="theme-color"]').content = night ? '#000000' : '#EEF1F5';
+      } catch (err) { /* stockage indisponible : thème jour */ }
+    })();
+  </script>
 
   <!-- iOS : installation sur l'écran d'accueil -->
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -17,6 +34,7 @@
 
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
   <link rel="manifest" href="manifest.json">
+  <link rel="preload" href="vendor/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
 
   <!-- supabase-js en build UMD (global `supabase`), servi en local pour le hors-ligne -->
@@ -29,8 +47,6 @@
     <span id="sync-status" class="sync-status" aria-live="polite"></span>
   </header>
 
-  <main id="app">
-    <p class="placeholder">Chargement…</p>
-  </main>
+  <main id="app"></main>
 </body>
 </html>
