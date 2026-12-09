@@ -430,3 +430,98 @@ export function teteeSetEnd(tetee, endMs) {
     .map((x) => (toMs(x.end) < toMs(x.start) ? { ...x, end: x.start } : x));
   return { ended_at: iso(end), data: { ...tetee.data, segments: s } };
 }
+
+// ---------- historique (jours calendaires de Paris) ----------
+
+/** Jour calendaire de Paris d'un instant : { y, mo, d }. */
+export function parisDay(ms) {
+  const p = parisParts(ms);
+  return { y: p.y, mo: p.mo, d: p.d };
+}
+
+/** Jour décalé de n jours. */
+export const shiftDay = (day, n) => addDays(day, n);
+
+/** Bornes [début, fin[ d'un jour calendaire de Paris (23 h ou 25 h aux changements d'heure). */
+export function dayBounds(day) {
+  const next = addDays(day, 1);
+  return { start: parisWallToMs(day.y, day.mo, day.d, 0, 0), end: parisWallToMs(next.y, next.mo, next.d, 0, 0) };
+}
+
+const sameDay = (a, b) => a.y === b.y && a.mo === b.mo && a.d === b.d;
+
+/** « Aujourd'hui », « Hier » ou « lundi 7 décembre ». */
+export function dayLabel(day, nowMs) {
+  const today = parisDay(nowMs);
+  if (sameDay(day, today)) return "Aujourd'hui";
+  if (sameDay(day, addDays(today, -1))) return 'Hier';
+  return new Intl.DateTimeFormat('fr-FR', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' })
+    .format(new Date(Date.UTC(day.y, day.mo - 1, day.d, 12)));
+}
+
+/** Events commencés ce jour-là (hors supprimés), du plus récent au plus ancien. */
+export function eventsOnDay(events, day) {
+  const { start, end } = dayBounds(day);
+  return events
+    .filter((e) => isLive(e) && toMs(e.started_at) >= start && toMs(e.started_at) < end)
+    .sort((a, b) => toMs(b.started_at) - toMs(a.started_at));
+}
+
+/** Totaux d'un jour calendaire : repas, pipis, cacas, sommeil (au prorata). */
+export function daySummary(events, day, nowMs) {
+  const s = { repas: 0, tetees: 0, biberons: 0, biberonMl: 0, pipis: 0, cacas: 0, sommeilMs: 0 };
+  for (const e of eventsOnDay(events, day)) {
+    const d = e.data || {};
+    if (e.type === 'tetee') s.tetees++;
+    if (e.type === 'biberon') { s.biberons++; s.biberonMl += Number(d.ml) || 0; }
+    if (e.type === 'couche') { if (d.pipi) s.pipis++; if (d.caca) s.cacas++; }
+  }
+  s.repas = s.tetees + s.biberons;
+  s.sommeilMs = sleepOnDay(events, day.y, day.mo, day.d, nowMs);
+  return s;
+}
+
+const TITLES = {
+  couche: 'Couche', tetee: 'Tétée', biberon: 'Biberon', tirage: 'Tire-lait', sommeil: 'Sommeil',
+  croissance: 'Croissance', temperature: 'Température', medicament: 'Médicament', rdv: 'Rendez-vous',
+  soin: 'Soin', note: 'Note',
+};
+const LAIT = { maternel: 'lait maternel', infantile: 'lait infantile' };
+
+/** Titre et détail d'une saisie, pour l'historique. */
+export function describeEvent(e, nowMs) {
+  const d = e.data || {};
+  switch (e.type) {
+    case 'couche':
+      return { title: 'Couche', detail: [describeCouche(d), d.couleur, d.consistance].filter(Boolean).join(', ') };
+    case 'biberon':
+      return { title: 'Biberon', detail: [`${d.ml} ml`, LAIT[d.lait]].filter(Boolean).join(', ') };
+    case 'tirage':
+      return { title: 'Tire-lait', detail: [`${d.ml} ml`, describeSein(d.sein)].filter(Boolean).join(', ') };
+    case 'tetee': {
+      const st = teteeState(e, nowMs);
+      if (!e.ended_at) return { title: 'Tétée', detail: st.paused ? 'en pause' : `en cours, sein ${st.activeSein === 'G' ? 'gauche' : 'droit'}` };
+      const sides = [st.G ? `gauche ${formatDuration(st.G)}` : null, st.D ? `droit ${formatDuration(st.D)}` : null].filter(Boolean);
+      return { title: 'Tétée', detail: [formatDuration(st.totalMs), ...sides].join(', ') };
+    }
+    case 'sommeil': {
+      const title = d.kind === 'nuit' ? 'Nuit' : 'Sieste';
+      if (!e.ended_at) return { title, detail: 'dort encore' };
+      return { title, detail: `${formatDuration(toMs(e.ended_at) - toMs(e.started_at))}, réveil à ${formatClock(toMs(e.ended_at))}` };
+    }
+    default:
+      return { title: TITLES[e.type] || e.type, detail: '' };
+  }
+}
+
+/** Heure murale « HH:MM » d'un jour donné → instant ; si after est fourni et dépassé, le lendemain. */
+export function wallTimeOnDay(day, hhmm, afterMs = null) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm).trim());
+  if (!m || +m[1] > 23 || +m[2] > 59) return null;
+  let t = parisWallToMs(day.y, day.mo, day.d, +m[1], +m[2]);
+  if (afterMs != null && t <= afterMs) {
+    const n = addDays(day, 1);
+    t = parisWallToMs(n.y, n.mo, n.d, +m[1], +m[2]);
+  }
+  return t;
+}

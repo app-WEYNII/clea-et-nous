@@ -3,7 +3,7 @@
 // repas en très gros, le prochain sein, le sommeil, la dernière couche, les 24 h.
 // Actions en bas, à portée de pouce.
 
-import { h } from './dom.js';
+import { h, DISCLAIMER } from './dom.js';
 import * as store from '../store.js';
 import * as sync from '../sync.js';
 import {
@@ -15,6 +15,9 @@ import { openCouche, openBiberon, openPlus } from './entries.js';
 import { openTetee, teteeAction, SEIN } from './tetee.js';
 import { toggleSommeil, setSleepKind, babyName } from './sommeil.js';
 import { keepAwake } from './wakelock.js';
+import { openHistorique, canEdit } from './historique.js';
+
+const isParent = () => ctx?.role === 'parent';
 
 let ctx = null;
 let root = null;
@@ -69,7 +72,7 @@ async function refresh() {
   const now = Date.now();
 
   running = ongoing(events, 'tetee');
-  keepAwake(Boolean(running));
+  keepAwake(Boolean(running) && canEdit(ctx, running)); // l'écran de celle qui allaite
   const sleeping = ongoing(events, 'sommeil');
 
   home.replaceChildren(
@@ -100,10 +103,13 @@ function chrono(t) {
       h('p', { class: 'chrono-side', 'data-chrono': 'D' })),
     h('p', { class: 'chrono-meta' },
       `Commencée ${formatWhen(st.startedMs, Date.now())}${by ? `, par ${by}` : ''}`),
-    h('div', { class: 'chrono-actions' },
-      btn('switch', 'Changer de sein', 'chrono-switch'),
-      st.paused ? btn('resume', 'Reprendre') : btn('pause', 'Pause'),
-      btn('stop', 'Stop', 'btn-primary')));
+    // Mode garde : le chrono se regarde, il ne se pilote pas (saisie d'un parent).
+    canEdit(ctx, t)
+      ? h('div', { class: 'chrono-actions' },
+        btn('switch', 'Changer de sein', 'chrono-switch'),
+        st.paused ? btn('resume', 'Reprendre') : btn('pause', 'Pause'),
+        btn('stop', 'Stop', 'btn-primary'))
+      : null);
 }
 
 /** Met à jour les chiffres du chrono sans reconstruire l'écran. */
@@ -131,7 +137,9 @@ function hero(events, now) {
   if (!meal) {
     return h('section', { class: 'hero', 'data-testid': 'hero', 'data-level': 'calm' },
       h('p', { class: 'hero-lead' }, `Aucun repas noté pour ${name}.`),
-      h('p', { class: 'hero-detail' }, 'Touche Tétée ou Biberon pour noter le premier.'));
+      h('p', { class: 'hero-detail' }, isParent()
+        ? 'Touche Tétée ou Biberon pour noter le premier.'
+        : 'Touche Biberon pour noter le premier.'));
   }
   const elapsed = now - toMs(meal.started_at);
   const parts = elapsedParts(elapsed);
@@ -144,13 +152,17 @@ function hero(events, now) {
     const sein = lastSein(meal);
     what = `tétée de ${formatDuration(st.totalMs)}${sein ? `, fini sein ${SEIN[sein]}` : ''}`;
   }
-  const next = nextBreast(events);
+  // Mode garde : « Prochain sein » masqué, remplacé par « Dernier repas ».
+  const next = isParent() ? nextBreast(events) : null;
+  let lead;
+  if (isParent()) lead = parts.length ? `${name} a mangé il y a` : `${name} vient de manger`;
+  else lead = parts.length ? 'Dernier repas il y a' : "Dernier repas à l'instant";
 
   return h('section', {
     class: 'hero', 'data-testid': 'hero', 'data-level': level,
     'aria-label': `${name} a mangé ${relativeLabel(elapsed)}`,
   },
-  h('p', { class: 'hero-lead' }, parts.length ? `${name} a mangé il y a` : `${name} vient de manger`),
+  h('p', { class: 'hero-lead' }, lead),
   parts.length
     ? h('p', { class: 'hero-time', 'aria-hidden': 'true' }, ...parts.map((p) => [
       h('span', { class: 'hero-n' }, p.n),
@@ -248,7 +260,12 @@ function day(events, now) {
       stat(s.repas, 'repas', 'stat-repas', repasExtra || null),
       stat(formatDuration(s.sommeilMs), 'de sommeil', 'stat-sommeil'),
       stat(s.pipis, s.pipis >= 2 ? 'pipis' : 'pipi', 'stat-pipis'),
-      stat(s.cacas, s.cacas >= 2 ? 'cacas' : 'caca', 'stat-cacas')));
+      stat(s.cacas, s.cacas >= 2 ? 'cacas' : 'caca', 'stat-cacas')),
+    h('button', {
+      type: 'button', class: 'btn btn-wide day-more', 'data-testid': 'voir-historique',
+      onclick: () => openHistorique(ctx),
+    }, 'Voir toute la journée'),
+    h('p', { class: 'disclaimer', 'data-testid': 'disclaimer' }, DISCLAIMER));
 }
 
 // ---------- barre d'actions ----------
@@ -272,12 +289,14 @@ function actionBar() {
     type: 'button', class: `action ${extraClass}`, 'data-testid': `action-${name}`, onclick,
   }, icon(name), h('span', { class: 'action-label' }, label));
 
-  return h('nav', { class: 'actionbar', 'aria-label': 'Noter' },
-    btn('tetee', 'Tétée', () => openTetee(ctx)),
-    btn('couche', 'Couche', () => openCouche(ctx)),
-    btn('dodo', 'Dodo', () => toggleSommeil(ctx)),
-    btn('biberon', 'Biberon', () => openBiberon(ctx)),
-    btn('plus', 'Plus', () => openPlus(ctx, { onSignOut: signOutHandler }), 'action-plus'));
+  const plus = btn('plus', 'Plus', () => openPlus(ctx, { onSignOut: signOutHandler }), 'action-plus');
+  // Mode garde : Biberon / Couche / Dodo / + (ni tétée ni tire-lait).
+  const buttons = isParent()
+    ? [btn('tetee', 'Tétée', () => openTetee(ctx)), btn('couche', 'Couche', () => openCouche(ctx)),
+      btn('dodo', 'Dodo', () => toggleSommeil(ctx)), btn('biberon', 'Biberon', () => openBiberon(ctx)), plus]
+    : [btn('biberon', 'Biberon', () => openBiberon(ctx)), btn('couche', 'Couche', () => openCouche(ctx)),
+      btn('dodo', 'Dodo', () => toggleSommeil(ctx)), plus];
+  return h('nav', { class: 'actionbar', 'aria-label': 'Noter', 'data-count': String(buttons.length) }, ...buttons);
 }
 
 /** Libellés qui dépendent de l'état : Dodo / Réveil, tétée en cours. */
@@ -290,4 +309,18 @@ function updateBar(teteeRunning, sleeping) {
   }
   const tetee = root?.querySelector('[data-testid=action-tetee]');
   if (tetee) tetee.dataset.state = teteeRunning ? 'en-cours' : '';
+}
+
+/**
+ * Raccourcis Android du manifest (./?action=biberon…) : ouvre directement la saisie.
+ * Dodo bascule tout de suite (le toast permet d'annuler). Tétée : parents uniquement.
+ */
+export function runShortcut(action) {
+  const actions = {
+    biberon: () => openBiberon(ctx),
+    couche: () => openCouche(ctx),
+    dodo: () => toggleSommeil(ctx),
+    tetee: () => (isParent() ? openTetee(ctx) : null),
+  };
+  actions[action]?.();
 }

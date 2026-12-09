@@ -42,6 +42,9 @@ export function onContextChange(cb) { contextListeners.add(cb); return () => con
 
 const emitChange = () => changeListeners.forEach((cb) => cb());
 
+/** Réglages modifiés depuis cet appareil : relire le contexte (les membres ne passent pas par Realtime). */
+export function notifyContextChange() { contextListeners.forEach((cb) => cb()); }
+
 export function getStatus() {
   const offline = !navigator.onLine || !networkOk;
   let state = 'ok';

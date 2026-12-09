@@ -5,7 +5,9 @@ import { supabase, getStartupSession, signOut, onSignedOut, requestPersistentSto
 import * as store from './store.js';
 import * as sync from './sync.js';
 import { renderLogin } from './ui/login.js';
-import { renderHome, unmountHome, updateHomeContext } from './ui/home.js';
+import { renderHome, unmountHome, updateHomeContext, runShortcut } from './ui/home.js';
+import { closeScreen } from './ui/screen.js';
+import { closeSheet } from './ui/sheet.js';
 import { startTheme, setHousehold } from './theme.js';
 import { mountSyncStatus, unmountSyncStatus } from './ui/sync-status.js';
 import { h } from './ui/dom.js';
@@ -67,6 +69,14 @@ async function startApp(userId) {
   setHousehold(ctx.household);
   document.body.dataset.screen = 'home';
   renderHome(root, ctx, { onSignOut: () => teardown() });
+
+  // Raccourci Android (./?action=…) : on l'exécute une fois, puis on nettoie l'adresse
+  // pour qu'un rechargement ne le rejoue pas.
+  const action = new URLSearchParams(location.search).get('action');
+  if (action) {
+    history.replaceState(null, '', location.pathname);
+    runShortcut(action);
+  }
 }
 
 /**
@@ -117,6 +127,8 @@ async function teardown() {
   tearingDown = true;
   stopContextWatch?.();
   stopContextWatch = null;
+  closeSheet();
+  closeScreen();
   unmountHome();
   unmountSyncStatus();
   statusEl.textContent = '';

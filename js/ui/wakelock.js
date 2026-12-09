@@ -25,7 +25,7 @@ async function acquire() {
 
 /** Demande (true) ou relâche (false) le maintien de l'écran allumé. */
 export function keepAwake(on) {
-  if (on === wanted && (!on || lock || requesting)) return;
+  if (on === wanted && (!on || lock || requesting)) { mark(); return; }
   wanted = on;
   mark();
   if (on) acquire();

@@ -22,3 +22,6 @@ const dateTimeFmt = new Intl.DateTimeFormat('fr-FR', {
 
 /** Date-heure lisible, toujours en heure de Paris. */
 export const formatDateTime = (iso) => dateTimeFmt.format(new Date(iso));
+
+/** Mention obligatoire (pied des stats et réglages). */
+export const DISCLAIMER = 'Indicateurs informatifs : ils ne remplacent pas l\'avis d\'un professionnel de santé.';

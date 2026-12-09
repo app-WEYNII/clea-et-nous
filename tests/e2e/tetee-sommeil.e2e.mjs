@@ -79,10 +79,14 @@ test('changer de sein, pause et stop depuis l\'un ou l\'autre téléphone', asyn
 
   await B.page.click('[data-testid=chrono-stop]');
   assert.match(await B.page.textContent('[data-testid=toast-text]'), /Tétée terminée/);
-  for (const x of [A, B, G]) {
+  for (const x of [A, B]) {
     await x.page.waitForSelector('[data-testid=next-breast]', { timeout: TIMEOUT });
     assert.match(await x.page.textContent('[data-testid=next-breast]'), /GAUCHE/);
   }
+  // Mode garde : pas de prochain sein, « Dernier repas » à la place.
+  await G.page.waitForSelector('[data-testid=hero]', { timeout: TIMEOUT });
+  assert.match(await G.page.textContent('[data-testid=hero]'), /Dernier repas/);
+  assert.equal(await G.page.locator('[data-testid=next-breast]').count(), 0);
   assert.equal(await A.page.getAttribute('body', 'data-wakelock'), 'off', 'Wake Lock relâché');
   assert.equal((await ongoingOnServer('tetee')).length, 0);
 });

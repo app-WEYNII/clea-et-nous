@@ -1,0 +1,238 @@
+// Clea & Nous — phase 5 : mode garde, historique, réglages, raccourcis, vibration.
+// P = compte parent de test, G = compte garde de test. Foyer « TEST e2e » uniquement.
+
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitStatus, waitRealtime, waitLocal,
+  localEvent, recordPipi, recordBiberon, checkLayout, checkNoWhite, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
+} from './helpers.mjs';
+
+let env, P, G;
+let original; // réglages du foyer de test, restaurés à la fin
+
+before(async () => {
+  env = await setup();
+  await cleanTestHousehold(env.parent);
+  const [hh] = await rest(env.parent, `households?select=night_start,night_end,feeding_alert_hours&id=eq.${TEST_HOUSEHOLD}`);
+  const [baby] = await rest(env.parent, `babies?select=id,birth_at,birth_weight_g,birth_length_cm&household_id=eq.${TEST_HOUSEHOLD}`);
+  const [me] = await rest(env.parent, `household_members?select=display_name&user_id=eq.${env.parent.user.id}`);
+  original = { hh, baby, displayName: me.display_name };
+  P = await openApp(env, env.parent, 'P', { device: devices['Pixel 7'] });
+  G = await openApp(env, env.garde, 'G', { device: devices['iPhone 13'] });
+  for (const x of [P, G]) await waitRealtime(x.page);
+});
+
+after(async () => {
+  if (env?.parent && original) {
+    await cleanTestHousehold(env.parent).catch(() => {});
+    const { id, ...babyFields } = original.baby;
+    await restWrite(env.parent, 'PATCH', `households?id=eq.${TEST_HOUSEHOLD}`, original.hh).catch(() => {});
+    await restWrite(env.parent, 'PATCH', `babies?id=eq.${id}`, babyFields).catch(() => {});
+    await restWrite(env.parent, 'PATCH', `household_members?household_id=eq.${TEST_HOUSEHOLD}&user_id=eq.${env.parent.user.id}`,
+      { display_name: original.displayName }).catch(() => {});
+  }
+  await env?.browser?.close();
+  await env?.server?.close();
+});
+
+const testids = (page, sel) => page.$$eval(sel, (els) => els.map((e) => e.dataset.testid));
+
+test('garde : barre Biberon / Couche / Dodo / +, ni Tétée ni réglages', async () => {
+  assert.deepEqual(await testids(G.page, '.actionbar .action'),
+    ['action-biberon', 'action-couche', 'action-dodo', 'action-plus']);
+  assert.deepEqual(await testids(P.page, '.actionbar .action'),
+    ['action-tetee', 'action-couche', 'action-dodo', 'action-biberon', 'action-plus']);
+
+  await G.page.click('[data-testid=action-plus]');
+  assert.deepEqual(await testids(G.page, '[data-testid=sheet-plus] .menu button'), ['plus-historique']);
+  await G.page.click('.sheet-close');
+  await P.page.click('[data-testid=action-plus]');
+  assert.deepEqual(await testids(P.page, '[data-testid=sheet-plus] .menu button'),
+    ['plus-tirage', 'plus-historique', 'plus-reglages']);
+  await P.page.click('.sheet-close');
+});
+
+test('garde : « Dernier repas » à la place du prochain sein, chrono sans commandes', async () => {
+  await P.page.click('[data-testid=action-tetee]');
+  await P.page.click('[data-testid=tetee-start-G]');
+  await G.page.waitForSelector('[data-testid=chrono]', { timeout: TIMEOUT });
+  assert.equal(await G.page.locator('[data-testid=chrono-stop]').count(), 0, 'la garde ne pilote pas la tétée');
+  assert.equal(await G.page.getAttribute('body', 'data-wakelock'), 'off');
+  await P.page.click('[data-testid=chrono-stop]');
+
+  await G.page.waitForSelector('[data-testid=hero]', { timeout: TIMEOUT });
+  await P.page.waitForSelector('[data-testid=next-breast]');
+  assert.match(await G.page.textContent('[data-testid=hero]'), /Dernier repas/);
+  assert.equal(await G.page.locator('[data-testid=next-breast]').count(), 0);
+  await G.page.screenshot({ path: `${SHOTS}iphone-13-jour-garde.png`, animations: 'disabled' });
+  await checkLayout(G.page, 'accueil garde');
+});
+
+test('garde : ne peut ni modifier ni supprimer une saisie d\'un parent', async () => {
+  const parentId = await recordPipi(P.page);
+  await waitLocal(G.page, parentId);
+  const ownId = await recordBiberon(G.page, 60);
+  await waitLocal(P.page, ownId);
+
+  await G.page.click('[data-testid=action-plus]');
+  await G.page.click('[data-testid=plus-historique]');
+  await G.page.waitForSelector(`[data-testid=tl-item][data-id="${parentId}"]`);
+  assert.equal(await G.page.getAttribute(`[data-testid=tl-item][data-id="${parentId}"]`, 'data-editable'), 'false');
+  assert.equal(await G.page.getAttribute(`[data-testid=tl-item][data-id="${ownId}"]`, 'data-editable'), 'true');
+  await G.page.screenshot({ path: `${SHOTS}iphone-13-jour-historique-garde.png`, animations: 'disabled' });
+
+  // Saisie du parent : lecture seule, aucun bouton Supprimer.
+  await G.page.click(`[data-testid=tl-item][data-id="${parentId}"] button`);
+  await G.page.waitForSelector('[data-testid=edit-readonly]');
+  assert.equal(await G.page.locator('[data-testid=edit-delete]').count(), 0);
+  await G.page.click('.sheet-close');
+
+  // Même en contournant l'interface, le serveur refuse (RLS) : la ligne reste intacte.
+  await restWrite(env.garde, 'PATCH', `events?id=eq.${parentId}`, { deleted_at: new Date().toISOString() });
+  const [row] = await rest(env.parent, `events?select=deleted_at&id=eq.${parentId}`);
+  assert.equal(row.deleted_at, null, 'la saisie du parent n\'est pas supprimée');
+
+  // Sa propre saisie : suppression avec confirmation.
+  await G.page.click(`[data-testid=tl-item][data-id="${ownId}"] button`);
+  await G.page.click('[data-testid=edit-delete]');   // le dialogue de confirmation est accepté
+  await waitLocal(G.page, ownId, false);
+  await waitLocal(P.page, ownId, false);
+  await G.page.click('[data-testid=screen-back]');
+  await G.page.waitForSelector('[data-testid=screen-historique]', { state: 'detached' });
+});
+
+test('parent : modifier une saisie depuis l\'historique, supprimer puis annuler', async () => {
+  const id = await recordBiberon(P.page, 90, 'infantile');
+  await P.page.click('[data-testid=voir-historique]');
+  await P.page.click(`[data-testid=tl-item][data-id="${id}"] button`);
+  await P.page.fill('[data-testid=edit-ml]', '110');
+  await P.page.click('[data-testid=edit-lait-maternel]');
+  const tenMinAgo = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' })
+    .format(new Date(Date.now() - 10 * 60_000));
+  await P.page.fill('[data-testid=edit-debut]', tenMinAgo);
+  await P.page.screenshot({ path: `${SHOTS}pixel-7-jour-modifier.png`, animations: 'disabled' });
+  await checkLayout(P.page, 'modifier');
+  await P.page.click('[data-testid=edit-save]');
+
+  await P.page.waitForFunction((i) => /110 ml, lait maternel/.test(
+    document.querySelector(`[data-testid=tl-item][data-id="${i}"]`)?.textContent || ''), id);
+  await waitStatus(P.page, 'Synchronisé');
+  const [row] = await rest(env.parent, `events?select=data,started_at&id=eq.${id}`);
+  assert.deepEqual(row.data, { ml: 110, lait: 'maternel' });
+  assert.ok(Math.abs(Date.parse(row.started_at) - (Date.now() - 10 * 60_000)) < 2 * 60_000);
+
+  // Suppression (confirmée), puis « Annuler » dans le toast
+  await P.page.click(`[data-testid=tl-item][data-id="${id}"] button`);
+  await P.page.click('[data-testid=edit-delete]');
+  await P.page.waitForSelector(`[data-testid=tl-item][data-id="${id}"]`, { state: 'detached' });
+  await P.page.click('[data-testid=toast-undo]');
+  await P.page.waitForSelector(`[data-testid=tl-item][data-id="${id}"]`);
+
+  // Jours calendaires : hier, puis retour ; pas de jour futur
+  assert.equal(await P.page.isDisabled('[data-testid=jour-suivant]'), true);
+  const waitTitle = (txt) => P.page.waitForFunction((x) => document.querySelector('.screen-title')?.textContent === x, txt);
+  await P.page.click('[data-testid=jour-precedent]');
+  await waitTitle('Hier');
+  await P.page.click('[data-testid=jour-suivant]');
+  await waitTitle("Aujourd'hui");
+  await P.page.screenshot({ path: `${SHOTS}pixel-7-jour-historique.png`, animations: 'disabled' });
+  await checkLayout(P.page, 'historique');
+
+  // Le geste « retour » d'Android ferme l'écran
+  await P.page.goBack();
+  await P.page.waitForSelector('[data-testid=screen-historique]', { state: 'detached' });
+  await P.page.waitForSelector('[data-testid=home]');
+});
+
+test('parent : réglages (fiche, plage nuit, alerte, prénom) + mention', async () => {
+  await P.page.click('[data-testid=action-plus]');
+  await P.page.click('[data-testid=plus-reglages]');
+  await P.page.waitForSelector('[data-testid=screen-reglages]');
+  assert.match(await P.page.textContent('[data-testid=screen-reglages] [data-testid=disclaimer]'),
+    /Indicateurs informatifs : ils ne remplacent pas l'avis d'un professionnel de santé\./);
+
+  await P.page.fill('[data-testid=reg-naissance]', '2026-12-01T03:25');
+  await P.page.fill('[data-testid=reg-poids]', '3250');
+  await P.page.fill('[data-testid=reg-taille]', '49.5');
+  await P.page.fill('[data-testid=reg-nuit-debut]', '21:30');
+  await P.page.fill('[data-testid=reg-nuit-fin]', '06:45');
+  await P.page.fill('[data-testid=reg-alerte]', '2.5');
+  await P.page.fill('[data-testid=reg-prenom]', 'Parent e2e');
+  await P.page.screenshot({ path: `${SHOTS}pixel-7-jour-reglages.png`, animations: 'disabled' });
+  await checkLayout(P.page, 'réglages');
+  await P.page.click('[data-testid=reg-enregistrer]');
+  await P.page.waitForFunction(() => document.querySelector('[data-testid=reg-statut]')?.textContent === 'Réglages enregistrés.');
+
+  const [hh] = await rest(env.parent, `households?select=night_start,night_end,feeding_alert_hours&id=eq.${TEST_HOUSEHOLD}`);
+  assert.deepEqual(hh, { night_start: '21:30:00', night_end: '06:45:00', feeding_alert_hours: 2.5 });
+  const [baby] = await rest(env.parent, `babies?select=birth_at,birth_weight_g,birth_length_cm&id=eq.${original.baby.id}`);
+  assert.equal(Date.parse(baby.birth_at), Date.parse('2026-12-01T02:25:00Z'), 'naissance en heure de Paris');
+  assert.equal(baby.birth_weight_g, 3250);
+  assert.equal(Number(baby.birth_length_cm), 49.5);
+  const [me] = await rest(env.parent, `household_members?select=display_name&user_id=eq.${env.parent.user.id}`);
+  assert.equal(me.display_name, 'Parent e2e');
+
+  await P.page.click('[data-testid=screen-back]');
+  // Le nouveau prénom apparaît sur les saisies (contexte relu).
+  await P.page.click('[data-testid=action-tetee]');
+  await P.page.click('[data-testid=tetee-start-D]');
+  await P.page.waitForFunction(() => /par Parent e2e/.test(document.querySelector('[data-testid=chrono]')?.textContent || ''), null, { timeout: TIMEOUT });
+  await P.page.click('[data-testid=chrono-stop]');
+  await P.page.waitForSelector('[data-testid=hero]');
+  await waitStatus(P.page, 'Synchronisé');
+  assert.match(await P.page.textContent('[data-testid=home] [data-testid=disclaimer]'), /Indicateurs informatifs/);
+});
+
+test('raccourcis Android : ?action= ouvre la saisie, une seule fois', async () => {
+  const url = env.server.url;
+  await P.page.goto(`${url}?action=biberon`);
+  await P.page.waitForSelector('[data-testid=sheet-biberon]', { timeout: TIMEOUT });
+  assert.equal(new URL(P.page.url()).search, '', 'adresse nettoyée');
+  await P.page.click('.sheet-close');
+
+  await P.page.goto(`${url}?action=dodo`);
+  await P.page.waitForSelector('[data-testid=toast-text]', { timeout: TIMEOUT });
+  assert.match(await P.page.textContent('[data-testid=toast-text]'), /s'endort/);
+  await P.page.click('[data-testid=toast-undo]');
+
+  await P.page.goto(`${url}?action=tetee`);
+  await P.page.waitForSelector('[data-testid=sheet-tetee]', { timeout: TIMEOUT });
+  await P.page.click('.sheet-close');
+
+  // Garde : pas de tétée, même par raccourci
+  await G.page.goto(`${url}?action=tetee`);
+  await G.page.waitForSelector('[data-testid=home]');
+  await G.page.waitForTimeout(800);
+  assert.equal(await G.page.locator('[data-testid=sheet-tetee]').count(), 0);
+  await waitStatus(P.page, 'Synchronisé');
+});
+
+test('vibration de confirmation après une saisie (si disponible)', async () => {
+  await P.page.evaluate(() => {
+    window.__vibrations = [];
+    navigator.vibrate = (p) => { window.__vibrations.push(p); return true; };
+  });
+  const id = await recordPipi(P.page);
+  assert.deepEqual(await P.page.evaluate(() => window.__vibrations), [30]);
+  assert.ok(await localEvent(P.page, id));
+});
+
+test('historique et réglages en mode nuit : aucun blanc (Pixel 7)', async () => {
+  const N = await openApp(env, env.parent, 'N', { device: devices['Pixel 7'], theme: 'nuit' });
+  await N.page.click('[data-testid=voir-historique]');
+  await N.page.waitForSelector('[data-testid=tl-item]');
+  await N.page.screenshot({ path: `${SHOTS}pixel-7-nuit-historique.png`, animations: 'disabled' });
+  await checkNoWhite(N.page, 'historique nuit');
+  await N.page.click('[data-testid=tl-item] button');
+  await N.page.waitForTimeout(400);
+  await checkNoWhite(N.page, 'modifier nuit');
+  await N.page.click('.sheet-close');
+  await N.page.click('[data-testid=screen-back]');
+  await N.page.click('[data-testid=action-plus]');
+  await N.page.click('[data-testid=plus-reglages]');
+  await N.page.screenshot({ path: `${SHOTS}pixel-7-nuit-reglages.png`, animations: 'disabled' });
+  await checkNoWhite(N.page, 'réglages nuit');
+  await checkLayout(N.page, 'réglages nuit');
+  await N.ctx.close();
+});

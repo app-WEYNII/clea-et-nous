@@ -9,6 +9,8 @@ import * as sync from '../sync.js';
 import * as store from '../store.js';
 import { lastEvent } from '../calc.js';
 import { getThemeMode, setThemeMode } from '../theme.js';
+import { openHistorique } from './historique.js';
+import { openReglages } from './reglages.js';
 
 /** Enregistre une saisie maintenant, puis affiche le toast « Annuler · Modifier l'heure ». */
 export async function record(ctx, fields, message) {
@@ -164,12 +166,14 @@ export async function openTirage(ctx) {
 
 export function openPlus(ctx, { onSignOut }) {
   const sheet = openSheet({ title: 'Plus', testid: 'sheet-plus' });
+  const parent = ctx.role === 'parent';
+  const entry = (testid, label, onclick) => h('button', { type: 'button', class: 'choice choice-row', 'data-testid': testid, onclick }, label);
   sheet.body.append(
     h('div', { class: 'menu' },
-      h('button', {
-        type: 'button', class: 'choice choice-row', 'data-testid': 'plus-tirage',
-        onclick: () => openTirage(ctx),
-      }, 'Tire-lait')),
+      // Mode garde : ni tire-lait, ni réglages, ni export.
+      parent ? entry('plus-tirage', 'Tire-lait', () => openTirage(ctx)) : null,
+      entry('plus-historique', 'Historique', () => openHistorique(ctx)),
+      parent ? entry('plus-reglages', 'Réglages', () => openReglages(ctx)) : null),
     segmented('Affichage', [['auto', 'Auto'], ['jour', 'Jour'], ['nuit', 'Nuit']], getThemeMode(), setThemeMode, 'theme'),
     h('p', { class: 'sheet-note' }, 'Auto : mode nuit de ' + ctx.household.night_start.slice(0, 5)
       + ' à ' + ctx.household.night_end.slice(0, 5) + '. Réglage propre à ce téléphone.'),

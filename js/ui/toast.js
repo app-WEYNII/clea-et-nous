@@ -94,6 +94,8 @@ export function showToast({ message, event, baseMs: base, onUndo, onChangeTime }
   });
 
   document.body.append(el);
+  // Vibration courte de confirmation (Android ; absente sur iOS, d'où le test).
+  if ('vibrate' in navigator) navigator.vibrate(30);
   arm(DURATION);
   const handle = { dismiss };
   current = handle;
