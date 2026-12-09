@@ -1,0 +1,51 @@
+// Clea & Nous — sommeil : un seul bouton qui bascule « s'endort » / « se réveille ».
+// Sieste ou nuit : déduit de l'heure d'endormissement et de la plage nuit du foyer,
+// sauf si on l'a choisi à la main (kind_manuel : true fige la valeur).
+
+import { showToast } from './toast.js';
+import * as sync from '../sync.js';
+import * as store from '../store.js';
+import { ongoing, sleepKind, toMs } from '../calc.js';
+
+const iso = (ms) => new Date(ms).toISOString();
+export const babyName = (ctx) => ctx.babies[0]?.first_name || 'Bébé';
+
+export async function toggleSommeil(ctx) {
+  const cur = ongoing(await store.listEvents(ctx.householdId), 'sommeil');
+  const now = Date.now();
+  const { night_start: ns, night_end: ne } = ctx.household;
+
+  if (cur) {
+    const row = await sync.save({ id: cur.id, ended_at: iso(now) });
+    showToast({
+      message: `${babyName(ctx)} se réveille`,
+      event: row,
+      baseMs: now,
+      onUndo: () => sync.save({ id: cur.id, ended_at: null }), // elle dort toujours
+      onChangeTime: (ms) => sync.save({ id: cur.id, ended_at: iso(Math.max(ms, toMs(cur.started_at))) }),
+    });
+    return row;
+  }
+
+  const row = await sync.save({
+    baby_id: ctx.babies[0].id, type: 'sommeil', started_at: iso(now),
+    data: { kind: sleepKind(now, ns, ne), kind_manuel: false },
+  });
+  showToast({
+    message: `${babyName(ctx)} s'endort`,
+    event: row,
+    onUndo: () => sync.softDelete(row.id),
+    onChangeTime: async (ms) => {
+      const latest = await store.getEvent(row.id);
+      const data = latest?.data?.kind_manuel ? latest.data : { ...latest?.data, kind: sleepKind(ms, ns, ne) };
+      await sync.save({ id: row.id, started_at: iso(ms), data });
+    },
+  });
+  return row;
+}
+
+/** Choix manuel sieste / nuit : figé ensuite (kind_manuel). */
+export async function setSleepKind(id, kind) {
+  const cur = await store.getEvent(id);
+  if (cur) await sync.save({ id, data: { ...cur.data, kind, kind_manuel: true } });
+}

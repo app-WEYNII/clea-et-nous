@@ -12,16 +12,17 @@ let current = null;
  * @param {object} opts
  * @param {string} opts.message « Pipi enregistré »
  * @param {object} opts.event   event enregistré (id, started_at)
+ * @param {number} [opts.baseMs] heure modifiable (par défaut started_at ; ended_at pour un réveil, une fin de tétée)
  * @param {() => Promise} opts.onUndo
- * @param {(iso: string) => Promise} opts.onChangeTime
+ * @param {(ms: number) => Promise} [opts.onChangeTime] absent : pas de bouton « Modifier l'heure »
  */
-export function showToast({ message, event, onUndo, onChangeTime }) {
+export function showToast({ message, event, baseMs: base, onUndo, onChangeTime }) {
   current?.dismiss();
 
   const text = h('p', { class: 'toast-text', 'data-testid': 'toast-text' }, message);
   const undo = h('button', { class: 'toast-btn', type: 'button', 'data-testid': 'toast-undo' }, 'Annuler');
   const when = h('button', { class: 'toast-btn', type: 'button', 'data-testid': 'toast-time' }, "Modifier l'heure");
-  const actions = h('div', { class: 'toast-actions' }, undo, when);
+  const actions = h('div', { class: 'toast-actions' }, undo, onChangeTime ? when : null);
   const timerBar = h('div', { class: 'toast-timer' });
   const el = h('div', {
     class: 'toast', role: 'status', 'aria-live': 'polite', 'data-testid': 'toast',
@@ -29,7 +30,7 @@ export function showToast({ message, event, onUndo, onChangeTime }) {
   }, text, actions, timerBar);
 
   let timeout = null;
-  const baseMs = toMs(event.started_at); // les décalages partent de l'heure enregistrée
+  const baseMs = base ?? toMs(event.started_at); // les décalages partent de l'heure enregistrée
 
   function arm(ms) {
     clearTimeout(timeout);
@@ -66,7 +67,7 @@ export function showToast({ message, event, onUndo, onChangeTime }) {
   when.addEventListener('click', () => {
     freeze(); // le temps de choisir, le toast ne disparaît pas
     const apply = async (ms) => {
-      await onChangeTime(new Date(ms).toISOString());
+      await onChangeTime(ms);
       finish(`Heure modifiée : ${formatClock(ms)}`);
     };
     const shifts = [5, 10, 15, 30].map((m) => h('button', {

@@ -11,7 +11,7 @@ import { lastEvent } from '../calc.js';
 import { getThemeMode, setThemeMode } from '../theme.js';
 
 /** Enregistre une saisie maintenant, puis affiche le toast « Annuler · Modifier l'heure ». */
-async function record(ctx, fields, message) {
+export async function record(ctx, fields, message) {
   const row = await sync.save({
     baby_id: ctx.babies[0].id,
     started_at: new Date().toISOString(),
@@ -21,7 +21,7 @@ async function record(ctx, fields, message) {
     message,
     event: row,
     onUndo: () => sync.softDelete(row.id),
-    onChangeTime: (iso) => sync.save({ id: row.id, started_at: iso }),
+    onChangeTime: (ms) => sync.save({ id: row.id, started_at: new Date(ms).toISOString() }),
   });
   return row;
 }
@@ -29,7 +29,7 @@ async function record(ctx, fields, message) {
 // ---------- composants ----------
 
 /** Choix exclusif (lait, sein, affichage) : boutons à bascule. */
-function segmented(label, options, value, onChange, testid) {
+export function segmented(label, options, value, onChange, testid) {
   const buttons = options.map(([v, text]) => h('button', {
     type: 'button', class: 'seg-btn', 'aria-pressed': String(v === value), 'data-value': v,
     'data-testid': testid ? `${testid}-${v}` : null,
@@ -66,6 +66,19 @@ function amounts(presets, lastMl, onPick, testid) {
   }, 'Autre');
   grid.append(other);
   return h('div', { class: 'field' }, grid, custom);
+}
+
+/** Réglage d'un nombre (minutes…) avec − et +. */
+export function stepper(label, value, { step = 5, min = 0, max = 120, unit = 'min', onChange, testid }) {
+  const text = () => `${value} ${unit}`;
+  const out = h('output', { class: 'stepper-value', 'data-testid': testid }, text());
+  const set = (d) => { value = Math.max(min, Math.min(max, value + d)); out.textContent = text(); onChange(value); };
+  return h('div', { class: 'field' },
+    h('p', { class: 'field-label' }, label),
+    h('div', { class: 'stepper' },
+      h('button', { type: 'button', class: 'btn', 'aria-label': `${label} : moins ${step} ${unit}`, 'data-testid': testid && `${testid}-moins`, onclick: () => set(-step) }, `−${step}`),
+      out,
+      h('button', { type: 'button', class: 'btn', 'aria-label': `${label} : plus ${step} ${unit}`, 'data-testid': testid && `${testid}-plus`, onclick: () => set(step) }, `+${step}`)));
 }
 
 // ---------- couche ----------

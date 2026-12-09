@@ -42,7 +42,7 @@ test('biberon en 2 taps : lait et quantité, héros mis à jour, lait mémorisé
   const hero = await P.page.textContent('[data-testid=hero]');
   assert.match(hero, /vient de manger|a mangé/);
   assert.match(hero, /biberon de 90 ml, à \d\d:\d\d/);
-  assert.match(await P.page.textContent('[data-testid=stat-repas]'), /1\s*repas\s*dont 90 ml au biberon/);
+  assert.match(await P.page.textContent('[data-testid=stat-repas]'), /1\s*repas\s*90 ml au biberon/);
 
   // Le prochain biberon repart du dernier lait et de la dernière quantité.
   await P.page.click('[data-testid=action-biberon]');

@@ -229,3 +229,204 @@ export function formatDuration(ms) {
   const m = totalMin % 60;
   return m ? `${h}${NBSP}h${NBSP}${String(m).padStart(2, '0')}` : `${h}${NBSP}h`;
 }
+
+// ---------- en cours ----------
+
+/** Event en cours (ended_at null) d'un type donné, ou null. */
+export function ongoing(events, type) {
+  let best = null;
+  for (const e of events) {
+    if (!isLive(e) || e.type !== type || e.ended_at) continue;
+    if (!best || toMs(e.started_at) > toMs(best.started_at)) best = e;
+  }
+  return best;
+}
+
+// ---------- tétée ----------
+// data = { segments: [{ sein: 'G'|'D', start: iso, end: iso|null }] }
+// Pause = aucun segment ouvert alors que ended_at est null.
+
+const other = (sein) => (sein === 'G' ? 'D' : 'G');
+const iso = (ms) => new Date(ms).toISOString();
+const segs = (data) => (Array.isArray(data?.segments) ? data.segments : []);
+
+/** Sein du dernier segment d'une tétée, ou null. */
+export function lastSein(tetee) {
+  const s = segs(tetee?.data);
+  return s.length ? s[s.length - 1].sein : null;
+}
+
+/** Prochain sein conseillé = opposé du dernier segment de la dernière tétée ; null si aucune. */
+export function nextBreast(events) {
+  const t = lastEvent(events, 'tetee');
+  const sein = t && lastSein(t);
+  return sein ? other(sein) : null;
+}
+
+/**
+ * État d'une tétée à un instant donné.
+ * @returns {{ totalMs: number, G: number, D: number, activeSein: 'G'|'D'|null,
+ *             paused: boolean, running: boolean, startedMs: number }}
+ */
+export function teteeState(tetee, nowMs) {
+  const st = { totalMs: 0, G: 0, D: 0, activeSein: null, paused: false, running: !tetee.ended_at, startedMs: toMs(tetee.started_at) };
+  for (const s of segs(tetee.data)) {
+    const end = s.end ? toMs(s.end) : nowMs;
+    const d = Math.max(0, end - toMs(s.start));
+    if (s.sein === 'G' || s.sein === 'D') st[s.sein] += d;
+    st.totalMs += d;
+    if (!s.end) st.activeSein = s.sein;
+  }
+  st.paused = st.running && !st.activeSein;
+  return st;
+}
+
+/** Données d'une tétée qui commence. */
+export function teteeStart(sein, nowMs) {
+  return { segments: [{ sein, start: iso(nowMs), end: null }] };
+}
+
+const closeOpen = (data, nowMs) => segs(data).map((s) => (s.end ? s : { ...s, end: iso(Math.max(nowMs, toMs(s.start))) }));
+
+/** Changer de sein : ferme le segment ouvert et ouvre l'autre sein (reprend aussi après une pause). */
+export function teteeSwitch(data, nowMs) {
+  const closed = closeOpen(data, nowMs);
+  const last = closed.length ? closed[closed.length - 1].sein : 'D';
+  return { ...data, segments: [...closed, { sein: other(last), start: iso(nowMs), end: null }] };
+}
+
+/** Pause : ferme le segment ouvert. */
+export function teteePause(data, nowMs) {
+  return { ...data, segments: closeOpen(data, nowMs) };
+}
+
+/** Reprise sur le même sein qu'avant la pause. */
+export function teteeResume(data, nowMs) {
+  const s = segs(data);
+  if (s.some((x) => !x.end)) return data;
+  const sein = s.length ? s[s.length - 1].sein : 'G';
+  return { ...data, segments: [...s, { sein, start: iso(nowMs), end: null }] };
+}
+
+/** Fin de tétée : segments fermés ; ended_at = maintenant (ou fin du dernier segment si en pause). */
+export function teteeStop(tetee, nowMs) {
+  const wasPaused = !segs(tetee.data).some((s) => !s.end);
+  const data = { ...tetee.data, segments: closeOpen(tetee.data, nowMs) };
+  const s = data.segments;
+  const endMs = wasPaused && s.length ? toMs(s[s.length - 1].end) : nowMs;
+  return { ended_at: iso(Math.max(endMs, toMs(tetee.started_at))), data };
+}
+
+/**
+ * Tétée notée après coup : premier sein pendant minFirst, puis l'autre pendant minSecond.
+ * @returns {{ started_at: string, ended_at: string, data: object }}
+ */
+export function manualTetee(startMs, first, minFirst, minSecond) {
+  const segments = [];
+  let t = startMs;
+  if (minFirst > 0) { segments.push({ sein: first, start: iso(t), end: iso(t + minFirst * MINUTE) }); t += minFirst * MINUTE; }
+  if (minSecond > 0) { segments.push({ sein: other(first), start: iso(t), end: iso(t + minSecond * MINUTE) }); t += minSecond * MINUTE; }
+  return { started_at: iso(startMs), ended_at: iso(t), data: { segments } };
+}
+
+/** Chrono : « 7:05 », « 12:40 », « 1:02:03 ». */
+export function formatChrono(ms) {
+  const total = Math.floor(Math.max(0, ms) / 1000);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = String(total % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+}
+
+// ---------- sommeil ----------
+
+/** Sieste ou nuit selon l'heure d'endormissement et la plage nuit du foyer. */
+export function sleepKind(startMs, nightStart, nightEnd) {
+  return isNightTime(startMs, nightStart, nightEnd) ? 'nuit' : 'sieste';
+}
+
+/** Temps d'éveil en cours = maintenant − fin du dernier sommeil ; null si elle dort ou si aucun sommeil. */
+export function awakeMs(events, nowMs) {
+  if (ongoing(events, 'sommeil')) return null;
+  let lastEnd = null;
+  for (const e of events) {
+    if (!isLive(e) || e.type !== 'sommeil' || !e.ended_at) continue;
+    const end = toMs(e.ended_at);
+    if (lastEnd == null || end > lastEnd) lastEnd = end;
+  }
+  return lastEnd == null ? null : Math.max(0, nowMs - lastEnd);
+}
+
+const hm = (t) => String(t).split(':').map(Number);
+const addDays = (p, n) => { const d = new Date(Date.UTC(p.y, p.mo - 1, p.d + n)); return { y: d.getUTCFullYear(), mo: d.getUTCMonth() + 1, d: d.getUTCDate() }; };
+
+/**
+ * Nuit de référence (heure de Paris, changements d'heure compris) : la nuit en cours si
+ * l'instant est dans la plage, sinon la dernière nuit terminée.
+ * @returns {{ start: number, end: number, current: boolean }}
+ */
+export function nightBounds(nowMs, nightStart, nightEnd) {
+  const [sh, sm] = hm(nightStart);
+  const [eh, em] = hm(nightEnd);
+  const crosses = sh * 60 + sm >= eh * 60 + em; // la plage passe minuit
+  const today = parisParts(nowMs);
+  for (let back = -1; back <= 2; back++) {
+    // Nuits commençant à J+1, J, J-1, J-2 : la plus récente déjà commencée.
+    const day = addDays(today, -back);
+    const endDay = crosses ? addDays(day, 1) : day;
+    const start = parisWallToMs(day.y, day.mo, day.d, sh, sm);
+    const end = parisWallToMs(endDay.y, endDay.mo, endDay.d, eh, em);
+    if (start <= nowMs) return { start, end, current: nowMs < end };
+  }
+  return null;
+}
+
+/** Réveils nocturnes = fins de sommeil strictement dans la plage nuit [start, end]. */
+export function nightWakings(events, start, end) {
+  let n = 0;
+  for (const e of events) {
+    if (!isLive(e) || e.type !== 'sommeil' || !e.ended_at) continue;
+    const t = toMs(e.ended_at);
+    if (t > start && t < end) n++;
+  }
+  return n;
+}
+
+/**
+ * Sommeil compris dans un jour calendaire de Paris (00:00–24:00, 23 h ou 25 h les jours
+ * de changement d'heure). Un sommeil à cheval sur minuit est réparti au prorata.
+ */
+export function sleepOnDay(events, y, mo, d, nowMs) {
+  const next = addDays({ y, mo, d }, 1);
+  const from = parisWallToMs(y, mo, d, 0, 0);
+  const to = parisWallToMs(next.y, next.mo, next.d, 0, 0);
+  let total = 0;
+  for (const e of events) {
+    if (!isLive(e) || e.type !== 'sommeil') continue;
+    const start = toMs(e.started_at);
+    const end = e.ended_at ? toMs(e.ended_at) : nowMs;
+    const overlap = Math.min(end, to) - Math.max(start, from);
+    if (overlap > 0) total += overlap;
+  }
+  return total;
+}
+
+/** Nouvelle heure de début d'une tétée : le premier segment démarre avec elle. */
+export function teteeSetStart(tetee, startMs) {
+  const s = segs(tetee.data).map((x) => ({ ...x }));
+  if (s.length) {
+    const firstEnd = s[0].end ? toMs(s[0].end) : Infinity;
+    s[0].start = iso(Math.min(startMs, firstEnd));
+  }
+  return { started_at: iso(s.length ? toMs(s[0].start) : startMs), data: { ...tetee.data, segments: s } };
+}
+
+/** Nouvelle heure de fin d'une tétée terminée : les segments au-delà sont raccourcis. */
+export function teteeSetEnd(tetee, endMs) {
+  const end = Math.max(endMs, toMs(tetee.started_at));
+  const s = segs(tetee.data)
+    .filter((x, i) => i === 0 || toMs(x.start) < end)
+    .map((x) => ({ ...x, end: iso(Math.min(x.end ? toMs(x.end) : end, end)) }))
+    .map((x) => (toMs(x.end) < toMs(x.start) ? { ...x, end: x.start } : x));
+  return { ended_at: iso(end), data: { ...tetee.data, segments: s } };
+}

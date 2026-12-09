@@ -1,0 +1,236 @@
+// Clea & Nous — tétée et sommeil (phase 4), sur plusieurs appareils.
+// A et B : deux téléphones du compte parent de test ; G : le compte garde de test.
+// Foyer « TEST e2e » uniquement.
+
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  setup, openApp, cleanTestHousehold, rest, devices, waitStatus, waitRealtime, localEvents,
+  checkLayout, checkNoWhite, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
+} from './helpers.mjs';
+
+let env, A, B, G;
+
+before(async () => {
+  env = await setup();
+  await cleanTestHousehold(env.parent);
+  A = await openApp(env, env.parent, 'A', { device: devices['iPhone 13'] });
+  B = await openApp(env, env.parent, 'B', { device: devices['Pixel 7'] });
+  G = await openApp(env, env.garde, 'G', { device: devices['Pixel 7'] });
+  for (const x of [A, B, G]) await waitRealtime(x.page);
+});
+
+after(async () => {
+  if (env?.parent) await cleanTestHousehold(env.parent).catch(() => {});
+  await env?.browser?.close();
+  await env?.server?.close();
+});
+
+const chronoId = (page) => page.getAttribute('[data-testid=chrono]', 'data-id');
+const chronoSeconds = async (page) => {
+  const t = (await page.textContent('[data-chrono=total]')).split(':').map(Number);
+  return t.reduce((acc, n) => acc * 60 + n, 0);
+};
+const waitText = (page, sel, re) => page.waitForFunction(
+  ([s, src]) => new RegExp(src).test(document.querySelector(s)?.textContent || ''),
+  [sel, re.source], { timeout: TIMEOUT });
+/** Tous les appareils ont vu la fin de la tétée (sinon Tétée ramène au chrono). */
+const allIdle = () => Promise.all([A, B, G].map((x) => x.page.waitForSelector('[data-testid=hero]', { timeout: TIMEOUT })));
+const ongoingOnServer = (type) => rest(env.parent,
+  `events?select=id,data&household_id=eq.${TEST_HOUSEHOLD}&type=eq.${type}&ended_at=is.null&deleted_at=is.null`);
+
+test('tétée lancée dans A : le chrono tourne dans B et chez la garde', async () => {
+  await A.page.click('[data-testid=action-tetee]');
+  await A.page.click('[data-testid=tetee-start-G]');
+  await A.page.waitForSelector('[data-testid=chrono]');
+  const id = await chronoId(A.page);
+
+  for (const x of [B, G]) {
+    await x.page.waitForSelector(`[data-testid=chrono][data-id="${id}"]`, { timeout: TIMEOUT });
+    await waitText(x.page, '[data-chrono=lead]', /sein gauche/);
+  }
+  const s1 = await chronoSeconds(B.page);
+  await B.page.waitForTimeout(2200);
+  const s2 = await chronoSeconds(B.page);
+  assert.ok(s2 >= s1 + 2, `le chrono avance dans B (${s1} s → ${s2} s)`);
+
+  // Même horodatage de départ partout : A et B affichent le même temps, à 1 s près.
+  const [a, b] = [await chronoSeconds(A.page), await chronoSeconds(B.page)];
+  assert.ok(Math.abs(a - b) <= 1, `A ${a} s, B ${b} s`);
+
+  // Écran maintenu allumé pendant la tétée (Wake Lock demandé)
+  assert.notEqual(await A.page.getAttribute('body', 'data-wakelock'), 'off');
+  await A.page.screenshot({ path: `${SHOTS}iphone-13-jour-chrono.png`, animations: 'disabled' });
+  await checkLayout(A.page, 'chrono');
+});
+
+test('changer de sein, pause et stop depuis l\'un ou l\'autre téléphone', async () => {
+  await B.page.click('[data-testid=chrono-switch]');
+  await waitText(A.page, '[data-chrono=lead]', /sein droit/);
+
+  await A.page.click('[data-testid=chrono-pause]');
+  await waitText(B.page, '[data-chrono=lead]', /en pause/);
+  const p1 = await chronoSeconds(B.page);
+  await B.page.waitForTimeout(1500);
+  assert.equal(await chronoSeconds(B.page), p1, 'en pause, le chrono ne bouge plus');
+
+  await B.page.click('[data-testid=chrono-resume]');
+  await waitText(A.page, '[data-chrono=lead]', /sein droit/);
+
+  await B.page.click('[data-testid=chrono-stop]');
+  assert.match(await B.page.textContent('[data-testid=toast-text]'), /Tétée terminée/);
+  for (const x of [A, B, G]) {
+    await x.page.waitForSelector('[data-testid=next-breast]', { timeout: TIMEOUT });
+    assert.match(await x.page.textContent('[data-testid=next-breast]'), /GAUCHE/);
+  }
+  assert.equal(await A.page.getAttribute('body', 'data-wakelock'), 'off', 'Wake Lock relâché');
+  assert.equal((await ongoingOnServer('tetee')).length, 0);
+});
+
+test('« Annuler » après Stop : la tétée reprend, rien n\'est supprimé', async () => {
+  await A.page.click('[data-testid=action-tetee]');
+  await A.page.click('[data-testid=tetee-start-D]');
+  const id = await (await A.page.waitForSelector('[data-testid=chrono]')).getAttribute('data-id');
+  await A.page.click('[data-testid=chrono-stop]');
+  await A.page.waitForSelector('[data-testid=hero]');
+  await A.page.click('[data-testid=toast-undo]');
+  await A.page.waitForSelector(`[data-testid=chrono][data-id="${id}"]`);
+  await B.page.waitForSelector(`[data-testid=chrono][data-id="${id}"]`, { timeout: TIMEOUT });
+  await A.page.click('[data-testid=chrono-stop]');
+  await waitStatus(A.page, 'Synchronisé');
+  await allIdle();
+});
+
+test('deux lancements simultanés (A et B) : une seule tétée, adoptée partout', async () => {
+  // Les deux panneaux sont ouverts, puis les deux parents touchent leur sein en même temps.
+  for (const x of [A, B]) {
+    await x.page.click('[data-testid=action-tetee]');
+    await x.page.waitForSelector('[data-testid=tetee-start-G]');
+  }
+  await Promise.all([
+    A.page.click('[data-testid=tetee-start-G]'),
+    B.page.click('[data-testid=tetee-start-D]'),
+  ]);
+
+  for (const x of [A, B]) await x.page.waitForSelector('[data-testid=chrono]', { timeout: TIMEOUT });
+  await waitStatus(A.page, 'Synchronisé');
+  await waitStatus(B.page, 'Synchronisé');
+  let srv = [];
+  for (let i = 0; i < 40 && srv.length === 0; i++) {
+    srv = await ongoingOnServer('tetee');
+    if (!srv.length) await A.page.waitForTimeout(250);
+  }
+  assert.equal(srv.length, 1, 'une seule tétée en cours côté serveur');
+  for (const x of [A, B, G]) {
+    await x.page.waitForSelector(`[data-testid=chrono][data-id="${srv[0].id}"]`, { timeout: TIMEOUT });
+  }
+  for (const x of [A, B]) {
+    const local = (await localEvents(x.page)).filter((e) => e.type === 'tetee' && !e.ended_at);
+    assert.deepEqual(local.map((e) => e.id), [srv[0].id], 'pas de doublon local');
+  }
+  await A.page.click('[data-testid=chrono-stop]');
+  await waitStatus(A.page, 'Synchronisé');
+  await allIdle();
+});
+
+test('lancement hors ligne pendant qu\'un autre téléphone lance : adoption sans erreur', async () => {
+  await B.ctx.setOffline(true);
+  await waitStatus(B.page, 'Hors ligne');
+  await B.page.click('[data-testid=action-tetee]');
+  await B.page.click('[data-testid=tetee-start-G]');
+  const offlineId = await (await B.page.waitForSelector('[data-testid=chrono]')).getAttribute('data-id');
+
+  await A.page.click('[data-testid=action-tetee]');
+  await A.page.click('[data-testid=tetee-start-D]');
+  const onlineId = await (await A.page.waitForSelector('[data-testid=chrono]')).getAttribute('data-id');
+  await waitStatus(A.page, 'Synchronisé');
+  assert.notEqual(offlineId, onlineId);
+
+  await B.ctx.setOffline(false);
+  await B.page.waitForSelector(`[data-testid=chrono][data-id="${onlineId}"]`, { timeout: TIMEOUT });
+  await waitStatus(B.page, 'Synchronisé');
+  assert.equal(await B.page.locator('.form-error, [role=alert]').count(), 0, 'aucune erreur affichée');
+  const srv = await ongoingOnServer('tetee');
+  assert.deepEqual(srv.map((r) => r.id), [onlineId]);
+  await A.page.click('[data-testid=chrono-stop]');
+  await waitStatus(A.page, 'Synchronisé');
+  await allIdle();
+});
+
+test('tétée notée après coup', async () => {
+  await A.page.click('[data-testid=action-tetee]');
+  await A.page.click('[data-testid=tetee-manuelle]');
+  await A.page.click('[data-testid=tetee-premier-D]');
+  await A.page.click('[data-testid=tetee-manuelle-1-plus]');   // droit 15 min
+  await A.page.click('[data-testid=tetee-manuelle-2-moins]');  // gauche 5 min
+  await A.page.screenshot({ path: `${SHOTS}iphone-13-jour-tetee-passee.png`, animations: 'disabled' });
+  await checkLayout(A.page, 'tétée passée');
+  await A.page.click('[data-testid=tetee-manuelle-ok]');
+  await waitText(A.page, '[data-testid=toast-text]', /Tétée de 20\smin notée/);
+  const id = await A.page.getAttribute('[data-testid=toast]', 'data-event-id');
+  const e = (await localEvents(A.page)).find((x) => x.id === id);
+  assert.ok(e.ended_at, 'tétée terminée');
+  assert.deepEqual(e.data.segments.map((s) => s.sein), ['D', 'G']);
+  // La plus récente des tétées n'est pas celle-ci (notée 45 min plus tôt) : rien ne s'affiche de faux.
+  await A.page.click('[data-testid=toast-undo]');
+  await waitStatus(A.page, 'Synchronisé');
+});
+
+test('sommeil : s\'endort dans A, se réveille dans B, sieste / nuit', async () => {
+  await A.page.click('[data-testid=action-dodo]');
+  await waitText(A.page, '[data-testid=toast-text]', /s'endort/);
+  for (const x of [A, B, G]) {
+    await x.page.waitForSelector('[data-testid=sleep][data-state=dort]', { timeout: TIMEOUT });
+  }
+  assert.match(await B.page.textContent('[data-testid=sleep]'), /dort\s*depuis/);
+  assert.equal(await B.page.textContent('[data-testid=action-dodo] .action-label'), 'Réveil');
+
+  // Bascule manuelle du type, figée ensuite
+  const kind = await A.page.getAttribute('[data-testid=sleep]', 'data-kind');
+  const other = kind === 'nuit' ? 'sieste' : 'nuit';
+  await A.page.click('[data-testid=sleep-kind]');
+  await B.page.waitForSelector(`[data-testid=sleep][data-kind=${other}]`, { timeout: TIMEOUT });
+  await A.page.screenshot({ path: `${SHOTS}iphone-13-jour-dort.png`, animations: 'disabled' });
+  await checkLayout(A.page, 'dort');
+
+  await B.page.click('[data-testid=action-dodo]');
+  await waitText(B.page, '[data-testid=toast-text]', /se réveille/);
+  for (const x of [A, B, G]) {
+    await x.page.waitForSelector('[data-testid=sleep][data-state=eveillee]', { timeout: TIMEOUT });
+  }
+  assert.match(await A.page.textContent('[data-testid=sleep]'), /éveillée\s*depuis/);
+
+  await waitStatus(B.page, 'Synchronisé');
+  const [row] = await rest(env.parent,
+    `events?select=ended_at,data&household_id=eq.${TEST_HOUSEHOLD}&type=eq.sommeil&deleted_at=is.null`);
+  assert.ok(row.ended_at);
+  assert.deepEqual(row.data, { kind: other, kind_manuel: true });
+
+  // Nouveau sommeil, puis « Annuler » le réveil : elle dort toujours (rien n'est supprimé)
+  await B.page.click('[data-testid=action-dodo]');
+  await B.page.waitForSelector('[data-testid=sleep][data-state=dort]');
+  await B.page.click('[data-testid=action-dodo]');
+  await B.page.waitForSelector('[data-testid=sleep][data-state=eveillee]');
+  await B.page.click('[data-testid=toast-undo]');
+  await A.page.waitForSelector('[data-testid=sleep][data-state=dort]', { timeout: TIMEOUT });
+  assert.equal((await ongoingOnServer('sommeil')).length, 1);
+  await B.page.click('[data-testid=action-dodo]');
+  await waitStatus(B.page, 'Synchronisé');
+});
+
+test('chrono et sommeil en mode nuit : aucun blanc (Pixel 7)', async () => {
+  const N = await openApp(env, env.parent, 'N', { device: devices['Pixel 7'], theme: 'nuit' });
+  await N.page.click('[data-testid=action-tetee]');
+  await N.page.waitForTimeout(400);
+  await N.page.screenshot({ path: `${SHOTS}pixel-7-nuit-tetee.png`, animations: 'disabled' });
+  await checkNoWhite(N.page, 'choix du sein');
+  await N.page.click('[data-testid=tetee-start-G]');
+  await N.page.waitForSelector('[data-testid=chrono]');
+  await N.page.waitForTimeout(1200);
+  await N.page.screenshot({ path: `${SHOTS}pixel-7-nuit-chrono.png`, animations: 'disabled' });
+  await checkNoWhite(N.page, 'chrono');
+  await checkLayout(N.page, 'chrono nuit');
+  await N.page.click('[data-testid=chrono-stop]');
+  await waitStatus(N.page, 'Synchronisé');
+  await N.ctx.close();
+});
