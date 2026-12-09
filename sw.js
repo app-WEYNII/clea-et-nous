@@ -3,7 +3,7 @@
 // Seules les requêtes GET de la même origine sont gérées : Supabase (autre origine)
 // n'est donc JAMAIS mis en cache, ni intercepté.
 
-const CACHE = 'clea-et-nous-v1';
+const CACHE = 'clea-et-nous-v2';
 
 // App shell, chemins relatifs au scope du SW (sous-chemin GitHub Pages compatible).
 const PRECACHE = [
@@ -18,6 +18,10 @@ const PRECACHE = [
   './js/store.js',
   './js/sync.js',
   './js/calc.js',
+  './js/ui/dom.js',
+  './js/ui/login.js',
+  './js/ui/sync-status.js',
+  './js/ui/debug.js',
   './icons/apple-touch-icon-180.png',
   './icons/icon-192.png',
   './icons/icon-512.png',

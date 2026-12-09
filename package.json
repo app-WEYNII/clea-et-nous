@@ -1,0 +1,14 @@
+{
+  "name": "clea-et-nous",
+  "private": true,
+  "type": "module",
+  "description": "Dépendances de DÉVELOPPEMENT uniquement (tests). L'app n'a aucune étape de build et ne charge aucun de ces paquets.",
+  "scripts": {
+    "test": "node --test tests/",
+    "e2e": "node --test --test-concurrency=1 tests/e2e/sync.e2e.mjs"
+  },
+  "devDependencies": {
+    "bcryptjs": "3.0.3",
+    "playwright": "1.65.2"
+  }
+}

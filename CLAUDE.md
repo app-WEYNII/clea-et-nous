@@ -24,7 +24,7 @@ index.html
 style.css
 manifest.json
 sw.js
-config.js            # URL Supabase + clé anon (publique, protégée par RLS). JAMAIS la clé service_role.
+config.js            # URL Supabase + clé publishable (publique, protégée par RLS). JAMAIS de clé secrète / service_role.
 vendor/supabase.js
 js/
   app.js             # démarrage, routage, rôle, paramètre ?action=
@@ -36,10 +36,20 @@ js/
 icons/
 supabase/
   schema.sql         # script complet et rejouable
-  seed.example.sql   # création du foyer + rattachement des comptes
+  seed.example.sql   # création du foyer + rattachement des comptes (seed.sql réel : ignoré par git)
+  verif_rls.sql      # vérifications des droits par rôle
+  test_fixture.sql   # foyer « TEST e2e » + comptes de test (hash du mot de passe seulement)
 tests/
   calc.test.js       # node --test
+  e2e/               # Playwright (npm run e2e), foyer de TEST uniquement
+package.json         # dépendances de DÉVELOPPEMENT (playwright, bcryptjs) ; l'app n'en charge aucune
+.env.test            # identifiants des comptes de test, ignoré par git
 ```
+
+### Tests de bout en bout
+- `npm run e2e` : deux contextes Chromium connectés aux comptes de test (parent + garde) du foyer **« TEST e2e »**. La session est obtenue par mot de passe via l'API Auth puis injectée dans le stockage : **l'app elle-même ne contient que la connexion par code**.
+- Les comptes de test n'appartiennent qu'au foyer de test (vérifié au début des tests) : aucun test n'écrit dans le vrai foyer.
+- Les events de test sont supprimés en douceur avant et après chaque exécution.
 
 ## Utilisateurs et rôles
 - Inscription **fermée**. Les 4 comptes sont créés à la main dans Supabase et rattachés au foyer par le seed.

@@ -1,7 +1,10 @@
 // Clea & Nous — configuration Supabase.
-// La clé anon (publishable) est publique : la sécurité repose sur les policies RLS.
-// NE JAMAIS mettre ici la clé service_role.
-// Valeurs renseignées en phase 2.
+// Clé « publishable » (équivalent moderne de la clé anon) : publique par conception,
+// la sécurité repose entièrement sur les policies RLS.
+// NE JAMAIS mettre ici une clé secrète (sb_secret_… ou service_role).
 
-export const SUPABASE_URL = '';
-export const SUPABASE_ANON_KEY = '';
+export const SUPABASE_URL = 'https://ctddwfmvetoootnmzcib.supabase.co';
+export const SUPABASE_KEY = 'sb_publishable_4mcQCf7maAPnahc6xR0XAA_EnnDS1zB';
+
+// Clé de stockage de la session (localStorage).
+export const AUTH_STORAGE_KEY = 'clea-et-nous-auth';
