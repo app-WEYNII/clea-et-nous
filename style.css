@@ -1,0 +1,116 @@
+/* Clea & Nous — styles
+ * Thème piloté par l'attribut data-theme de <html> : "jour" ou "nuit".
+ * La valeur "auto" (selon la plage nuit du foyer) sera résolue en JS dans une phase ultérieure ;
+ * en attendant, "auto" suit le thème jour.
+ */
+
+/* ---------- Mode jour : clair et sobre ---------- */
+:root,
+:root[data-theme="jour"],
+:root[data-theme="auto"] {
+  color-scheme: light;
+
+  --bg: #faf8f5;
+  --surface: #ffffff;
+  --surface-2: #f1ede7;
+  --border: #e2dcd3;
+
+  --text: #1f1b16;
+  --text-muted: #6b6359;
+
+  --accent: #b8621b;          /* action principale */
+  --accent-text: #ffffff;
+
+  --alert-warn: #c98a00;      /* tétée : seuil bientôt atteint */
+  --alert-danger: #c0392b;    /* tétée : seuil dépassé, température ≥ 38 °C */
+
+  --ok: #2e7d4f;              /* synchronisé */
+  --offline: #8a8178;         /* hors ligne / en attente */
+}
+
+/* ---------- Mode nuit : fond noir, ambre/rouge peu lumineux, aucun blanc ---------- */
+:root[data-theme="nuit"] {
+  color-scheme: dark;
+
+  --bg: #000000;
+  --surface: #0d0804;
+  --surface-2: #160d05;
+  --border: #2a1808;
+
+  --text: #b8701e;            /* ambre atténué */
+  --text-muted: #6e4212;
+
+  --accent: #6e2a10;          /* rouge-brun sombre */
+  --accent-text: #d08a3a;
+
+  --alert-warn: #a8661a;
+  --alert-danger: #a3301c;
+
+  --ok: #6e5a1e;
+  --offline: #5a3a14;
+}
+
+/* ---------- Mesures communes ---------- */
+:root {
+  --tap: 56px;                /* hauteur minimale des boutons */
+  --radius: 14px;
+  --gap: 12px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* ---------- Base ---------- */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  min-height: 100dvh;
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
+}
+
+button {
+  min-height: var(--tap);
+  font: inherit;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--gap) 16px;
+}
+
+.app-title {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.sync-status {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+main {
+  padding: 16px;
+}
+
+.placeholder {
+  color: var(--text-muted);
+}

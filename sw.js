@@ -1,0 +1,72 @@
+// Clea & Nous — service worker
+// Stratégie « réseau d'abord » avec repli sur le cache.
+// Seules les requêtes GET de la même origine sont gérées : Supabase (autre origine)
+// n'est donc JAMAIS mis en cache, ni intercepté.
+
+const CACHE = 'clea-et-nous-v1';
+
+// App shell, chemins relatifs au scope du SW (sous-chemin GitHub Pages compatible).
+const PRECACHE = [
+  './',
+  './index.html',
+  './style.css',
+  './manifest.json',
+  './config.js',
+  './vendor/supabase.js',
+  './js/app.js',
+  './js/auth.js',
+  './js/store.js',
+  './js/sync.js',
+  './js/calc.js',
+  './icons/apple-touch-icon-180.png',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/icon-maskable-512.png',
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE)
+      .then((cache) => cache.addAll(PRECACHE))
+      .then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return; // Supabase et tout tiers : passe-plat
+
+  event.respondWith(networkFirst(req));
+});
+
+async function networkFirst(req) {
+  const cache = await caches.open(CACHE);
+  try {
+    const res = await fetch(req);
+    if (res.ok && res.type === 'basic') {
+      cache.put(req, res.clone());
+    }
+    return res;
+  } catch (err) {
+    // Navigation hors ligne (y compris ./?action=biberon, etc.) : on sert l'app shell.
+    if (req.mode === 'navigate') {
+      const shell = await cache.match('./', { ignoreSearch: true })
+        || await cache.match('./index.html');
+      if (shell) return shell;
+    }
+    const cached = await cache.match(req);
+    if (cached) return cached;
+    throw err;
+  }
+}
