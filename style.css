@@ -175,7 +175,15 @@ main {
 }
 .login-hint { color: var(--text-muted); margin: 0; }
 .login-links { display: flex; justify-content: space-between; }
-.form-error { min-height: 1.2em; margin: 0; color: var(--alert-danger); }
+.form-error { color: var(--alert-danger); }
+.form-error-message { margin: 0; }
+.form-error-detail {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;   /* les messages techniques peuvent être longs */
+}
 .form-error:empty { display: none; }
 
 .message { color: var(--text-muted); }

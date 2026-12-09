@@ -236,6 +236,45 @@ test('5. rendu iPhone 13 et Pixel 7 (connexion + debug)', async () => {
   }
 });
 
+test('6. envoi du code : erreur serveur ≠ coupure réseau', async () => {
+  // Aucune requête n'atteint Supabase Auth : elles sont toutes interceptées ici.
+  const ctx = await browser.newContext({ ...devices['Pixel 7'], serviceWorkers: 'block', locale: 'fr-FR' });
+  const page = await ctx.newPage();
+  let mode = 'server';
+  await page.route('**/auth/v1/otp*', (route) => (mode === 'server'
+    // Réponse réelle de GoTrue quand le SMTP échoue
+    ? route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({ code: 500, error_code: 'unexpected_failure', msg: 'Error sending magic link email' }),
+    })
+    : route.abort('internetdisconnected')));
+
+  await page.goto(server.url);
+  await page.waitForSelector('[data-testid=login]', { timeout: TIMEOUT });
+  await page.fill('#login-email', 'quelquun@clea-test.invalid');
+
+  // a) Erreur 500 du serveur
+  await page.click('button[type=submit]');
+  await page.waitForSelector('[data-testid=login-error-message]', { timeout: TIMEOUT });
+  assert.equal(await page.textContent('[data-testid=login-error-message]'),
+    "L'envoi du code a échoué, réessaie dans un instant.");
+  assert.equal(await page.textContent('[data-testid=login-error-detail]'),
+    'HTTP 500 · Error sending magic link email');
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: SHOTS + 'pixel-7-erreur-serveur.png' });
+
+  // b) Vraie coupure réseau
+  mode = 'network';
+  await page.click('button[type=submit]');
+  await page.waitForFunction(() => document.querySelector('[data-testid=login-error-message]')
+    ?.textContent.startsWith('Pas de connexion'), null, { timeout: TIMEOUT });
+  assert.equal(await page.locator('[data-testid=login-error-detail]').count(), 0,
+    'pas de détail technique pour une coupure réseau');
+
+  await ctx.close();
+});
+
 /** Pas de défilement horizontal, boutons d'au moins 56 px. */
 async function checkLayout(page, name) {
   const r = await page.evaluate(() => ({

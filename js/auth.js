@@ -3,6 +3,19 @@
 // Inscription fermée : shouldCreateUser: false.
 
 import { SUPABASE_URL, SUPABASE_KEY, AUTH_STORAGE_KEY } from '../config.js';
+import { authErrorMessage, isTransientAuthError } from './auth-errors.js';
+
+/** Erreur affichable : message en français + détail technique facultatif. */
+export class LoginError extends Error {
+  constructor({ message, detail }) {
+    super(message);
+    this.detail = detail;
+  }
+}
+
+function toLoginError(error, action) {
+  return new LoginError(authErrorMessage(error, action));
+}
 
 // supabase-js est chargé en script classique (vendor/supabase.js) : global `supabase`.
 export const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
@@ -21,22 +34,32 @@ export const lastEmail = () => localStorage.getItem(LAST_EMAIL_KEY) || '';
 /** Envoie le code de connexion par e-mail. */
 export async function sendCode(email) {
   email = email.trim().toLowerCase();
-  const { error } = await supabase.auth.signInWithOtp({
-    email,
-    options: { shouldCreateUser: false },
-  });
-  if (error) throw new Error(frenchError(error));
+  let error;
+  try {
+    ({ error } = await supabase.auth.signInWithOtp({
+      email,
+      options: { shouldCreateUser: false },
+    }));
+  } catch (err) {
+    error = err;
+  }
+  if (error) throw toLoginError(error, 'send');
   localStorage.setItem(LAST_EMAIL_KEY, email);
 }
 
 /** Vérifie le code reçu ; ouvre la session en cas de succès. */
 export async function verifyCode(email, code) {
-  const { data, error } = await supabase.auth.verifyOtp({
-    email: email.trim().toLowerCase(),
-    token: code.replace(/\D/g, ''),
-    type: 'email',
-  });
-  if (error) throw new Error(frenchError(error));
+  let data, error;
+  try {
+    ({ data, error } = await supabase.auth.verifyOtp({
+      email: email.trim().toLowerCase(),
+      token: code.replace(/\D/g, ''),
+      type: 'email',
+    }));
+  } catch (err) {
+    error = err;
+  }
+  if (error) throw toLoginError(error, 'verify');
   requestPersistentStorage();
   return data.session;
 }
@@ -45,15 +68,16 @@ export async function verifyCode(email, code) {
  * Session au démarrage.
  * @returns {Promise<{ session: object|null, networkError: boolean }>}
  *   networkError = true si la session existe peut-être mais n'a pas pu être
- *   renouvelée faute de réseau (l'app démarre alors hors ligne).
+ *   renouvelée (réseau coupé ou serveur indisponible) : l'app démarre alors
+ *   sur les données locales.
  */
 export async function getStartupSession() {
   try {
     const { data, error } = await supabase.auth.getSession();
     if (data?.session) return { session: data.session, networkError: false };
-    return { session: null, networkError: !!error && isNetworkError(error) };
+    return { session: null, networkError: !!error && isTransientAuthError(error) };
   } catch (err) {
-    return { session: null, networkError: isNetworkError(err) };
+    return { session: null, networkError: isTransientAuthError(err) };
   }
 }
 
@@ -78,22 +102,3 @@ export async function requestPersistentStorage() {
   } catch { /* non bloquant */ }
 }
 
-function isNetworkError(err) {
-  return err?.name === 'AuthRetryableFetchError' || err?.status === 0
-    || /fetch|network|load failed/i.test(err?.message || '');
-}
-
-function frenchError(error) {
-  const code = error.code || '';
-  const msg = error.message || '';
-  if (isNetworkError(error)) return 'Pas de connexion internet. Réessayez quand le réseau revient.';
-  if (error.status === 429 || code === 'over_email_send_rate_limit' || code === 'over_request_rate_limit') {
-    return 'Trop de demandes. Patientez une minute avant de réessayer.';
-  }
-  if (code === 'otp_expired' || /expired|invalid/i.test(msg)) return 'Code incorrect ou expiré.';
-  if (code === 'otp_disabled' || code === 'signup_disabled' || /signups not allowed/i.test(msg)) {
-    return "Cette adresse n'a pas accès à l'application.";
-  }
-  if (code === 'validation_failed' || /email/i.test(msg)) return 'Adresse e-mail invalide.';
-  return `Erreur : ${msg || 'inconnue'}`;
-}

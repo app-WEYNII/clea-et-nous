@@ -11,8 +11,15 @@ import { sendCode, verifyCode, lastEmail } from '../auth.js';
 export function renderLogin(root, onLoggedIn) {
   let email = lastEmail();
 
-  const error = h('p', { class: 'form-error', role: 'alert', 'data-testid': 'login-error' });
-  const showError = (msg) => { error.textContent = msg || ''; };
+  const error = h('div', { class: 'form-error', role: 'alert', 'data-testid': 'login-error' });
+  /** Message en clair, et éventuellement le détail technique en petit dessous. */
+  const showError = (msg, detail) => {
+    error.replaceChildren(...(msg ? [
+      h('p', { class: 'form-error-message', 'data-testid': 'login-error-message' }, msg),
+      detail ? h('small', { class: 'form-error-detail', 'data-testid': 'login-error-detail' }, detail) : null,
+    ] : []));
+  };
+  const showFailure = (err) => showError(err.message, err.detail);
 
   const busy = (btn, on, label) => {
     btn.disabled = on;
@@ -26,7 +33,7 @@ export function renderLogin(root, onLoggedIn) {
     });
     const submit = h('button', { type: 'submit', class: 'btn btn-primary' }, 'Recevoir le code');
     const form = h('form', { class: 'login-form', novalidate: true },
-      h('label', { for: 'login-email' }, 'Votre adresse e-mail'),
+      h('label', { for: 'login-email' }, 'Ton adresse e-mail'),
       input, error, submit);
 
     form.addEventListener('submit', async (e) => {
@@ -39,7 +46,7 @@ export function renderLogin(root, onLoggedIn) {
         email = input.value.trim().toLowerCase();
         stepCode();
       } catch (err) {
-        showError(err.message);
+        showFailure(err);
         busy(submit, false, 'Recevoir le code');
       }
     });
@@ -73,7 +80,7 @@ export function renderLogin(root, onLoggedIn) {
         await verifyCode(email, code);
         onLoggedIn();
       } catch (err) {
-        showError(err.message);
+        showFailure(err);
         busy(submit, false, 'Valider');
         input.select();
       }
@@ -81,7 +88,7 @@ export function renderLogin(root, onLoggedIn) {
     resend.addEventListener('click', async () => {
       showError('');
       try { await sendCode(email); showError('Nouveau code envoyé.'); }
-      catch (err) { showError(err.message); }
+      catch (err) { showFailure(err); }
     });
     change.addEventListener('click', () => { showError(''); stepEmail(); });
 
