@@ -88,7 +88,7 @@ export function openReglages(ctx, { onSignOut }) {
     if (!display.value.trim()) { status.textContent = 'Indique ton prénom affiché.'; status.dataset.kind = 'error'; return; }
     const grams = parseKg(weight.value);
     const cm = parseCm(length.value);
-    const invalid = weightError(grams, 'naissance') || lengthError(cm);
+    const invalid = weightError(grams, 'naissance') || lengthError(cm, 'naissance');
     if (invalid) { status.textContent = invalid; status.dataset.kind = 'error'; return; }
 
     saveBtn.disabled = true;

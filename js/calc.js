@@ -803,7 +803,8 @@ export function quotedReply(events, reply) {
 export const LIMITS = {
   poidsNaissance: { min: 300, max: 7000 },   // 0,300 – 7,000 kg
   poidsPesee: { min: 300, max: 30000 },      // 0,300 – 30,000 kg
-  taille: { min: 30, max: 130 },             // cm (naissance et mesures)
+  tailleNaissance: { min: 35, max: 65 },     // cm
+  taille: { min: 30, max: 130 },             // cm (mesures de croissance)
 };
 
 /**
@@ -826,9 +827,14 @@ export function parseCm(text) {
   return /^\d+(\.\d+)?$/.test(t) ? Number(t) : NaN;
 }
 
-/** Vérifie une taille (cm, null = non renseignée) ; message d'erreur ou null. */
-export function lengthError(cm) {
+/**
+ * Vérifie une taille (cm, null = non renseignée).
+ * @param {'naissance'|'mesure'} kind
+ * @returns {string|null} message d'erreur, ou null si valable
+ */
+export function lengthError(cm, kind = 'mesure') {
   if (cm === null) return null;
-  const { min, max } = LIMITS.taille;
-  return Number.isFinite(cm) && cm >= min && cm <= max ? null : `Taille : entre ${min} et ${max} cm.`;
+  const { min, max } = kind === 'naissance' ? LIMITS.tailleNaissance : LIMITS.taille;
+  if (Number.isFinite(cm) && cm >= min && cm <= max) return null;
+  return `${kind === 'naissance' ? 'Taille de naissance' : 'Taille'} : entre ${min} et ${max} cm.`;
 }
