@@ -633,11 +633,14 @@ export function dayLabel(day, nowMs) {
     .format(new Date(Date.UTC(day.y, day.mo - 1, day.d, 12)));
 }
 
-/** Events commencés ce jour-là (hors supprimés), du plus récent au plus ancien. */
-export function eventsOnDay(events, day) {
+/**
+ * Events commencés ce jour-là (hors supprimés), du plus récent au plus ancien. Avec nowMs,
+ * ce qui n'a pas encore eu lieu (RDV futur) est écarté : il apparaît une fois passé.
+ */
+export function eventsOnDay(events, day, nowMs = Infinity) {
   const { start, end } = dayBounds(day);
   return events
-    .filter((e) => isData(e) && toMs(e.started_at) >= start && toMs(e.started_at) < end)
+    .filter((e) => isData(e) && toMs(e.started_at) >= start && toMs(e.started_at) < end && toMs(e.started_at) <= nowMs)
     .sort((a, b) => toMs(b.started_at) - toMs(a.started_at));
 }
 
@@ -690,12 +693,12 @@ export function neutralizedDetail({ keys = [], allowed, by, type }) {
 const TITLES = {
   couche: 'Couche', tetee: 'Tétée', biberon: 'Biberon', tirage: 'Tire-lait', sommeil: 'Sommeil',
   croissance: 'Croissance', temperature: 'Température', medicament: 'Médicament', rdv: 'Rendez-vous',
-  soin: 'Soin', note: 'Note', reveil: 'Réveil',
+  soin: 'Soin', note: 'Note', reveil: 'Réveil', rappel_saute: "Pas aujourd'hui",
 };
 const LAIT = { maternel: 'lait maternel', infantile: 'lait infantile' };
 
-/** Titre et détail d'une saisie, pour l'historique. */
-export function describeEvent(e, nowMs, events = []) {
+/** Titre et détail d'une saisie, pour l'historique (reminders : libellé d'un « Pas aujourd'hui »). */
+export function describeEvent(e, nowMs, events = [], reminders = []) {
   const d = e.data || {};
   switch (e.type) {
     case 'couche':
@@ -722,6 +725,16 @@ export function describeEvent(e, nowMs, events = []) {
       return { title: 'Réveil', detail: e.ended_at ? `rendormie à ${formatClock(toMs(e.ended_at))}` : 'pas encore rendormie' };
     case 'note':
       return { title: 'Note', detail: String(d.texte || '').trim() };
+    case 'temperature':
+      return { title: 'Température', detail: formatCelsius(d.celsius) };
+    case 'medicament':
+      return { title: String(d.nom || 'Médicament').trim(), detail: String(d.dose || '').trim() };
+    case 'soin':
+      return { title: SOIN_LABEL[d.soin] || 'Soin', detail: '' };
+    case 'rdv':
+      return { title: `RDV ${RDV_LABEL[d.categorie] || 'autre'}`, detail: String(d.notes || '').trim() };
+    case 'rappel_saute':
+      return { title: `${reminders.find((r) => r.id === d.reminder_id)?.label || 'Rappel'} : pas aujourd'hui`, detail: '' };
     default:
       return { title: TITLES[e.type] || e.type, detail: '' };
   }
@@ -749,12 +762,16 @@ export function lastDays(nowMs, n = 7) {
 
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 
-/** Instant de la toute première saisie (hors supprimées), ou null. */
-export function firstEventMs(events) {
+/**
+ * Instant de la toute première saisie (hors supprimées), ou null. Ni un « Pas aujourd'hui »
+ * (pas une donnée sur le bébé), ni ce qui n'a pas encore eu lieu (RDV futur) ne comptent.
+ */
+export function firstEventMs(events, nowMs = Infinity) {
   let first = null;
   for (const e of events) {
-    if (!isData(e)) continue;
+    if (!isData(e) || e.type === 'rappel_saute') continue;
     const t = toMs(e.started_at);
+    if (t > nowMs) continue;
     if (first == null || t < first) first = t;
   }
   return first;
@@ -803,7 +820,7 @@ export function mealStats(events, nowMs) {
     teteeMoyenneMs: mean(durations),
     tetees: durations.length,
     seins,
-    firstMs: firstEventMs(events),
+    firstMs: firstEventMs(events, nowMs),
   };
 }
 
@@ -867,7 +884,7 @@ export function sleepStats(events, nowMs, nightStart, nightEnd) {
     if (start > nowMs) return { day, reveils: null, current: false };
     return { day, reveils: nightWakings(events, start, end), current: nowMs < end };
   });
-  const firstMs = firstEventMs(events);
+  const firstMs = firstEventMs(events, nowMs);
   const finished = nights.filter((n) => n.reveils != null && !n.current
     && firstMs != null && nightEndingOn(n.day, nightStart, nightEnd).end > firstMs);
 
@@ -890,7 +907,7 @@ export function diaperStats(events, nowMs) {
     const s = daySummary(events, day, nowMs);
     return { day, pipis: s.pipis, cacas: s.cacas };
   });
-  return { rows, firstMs: firstEventMs(events) };
+  return { rows, firstMs: firstEventMs(events, nowMs) };
 }
 
 /**
@@ -1051,4 +1068,214 @@ export function lengthError(cm, kind = 'mesure') {
   const { min, max } = kind === 'naissance' ? LIMITS.tailleNaissance : LIMITS.taille;
   if (Number.isFinite(cm) && cm >= min && cm <= max) return null;
   return `${kind === 'naissance' ? 'Taille de naissance' : 'Taille'} : entre ${min} et ${max} cm.`;
+}
+
+// ---------- santé (V2, bloc A) : température, médicaments et rappels, RDV, soins ----------
+
+export const SOIN_LABEL = { bain: 'Bain', cordon: 'Cordon', ongles: 'Ongles' };
+export const RDV_LABEL = { pediatre: 'pédiatre', pmi: 'PMI', vaccin: 'vaccin', autre: 'autre' };
+/** Limites de saisie de la température (l'app ; la base accepte 30 à 45 °C). */
+export const TEMP_MIN = 34;
+export const TEMP_MAX = 43;
+export const FEVER = 38;
+
+/** « 37,8 » ou « 37.8 » → 37.8 (une décimale) ; null si ce n'est pas un nombre. */
+export function parseCelsius(text) {
+  const t = String(text ?? '').trim().replace(/\s*°?\s*c?$/i, '').replace(',', '.');
+  if (!/^\d{2}(\.\d{1,2})?$/.test(t)) return null;
+  return Math.round(Number(t) * 10) / 10;
+}
+
+/** Message d'erreur d'une température saisie, ou null. */
+export function temperatureError(c) {
+  if (c == null || Number.isNaN(c)) return 'Indique la température, par exemple 37,5.';
+  if (c < TEMP_MIN || c > TEMP_MAX) return `La température doit être entre ${TEMP_MIN} et ${TEMP_MAX} °C.`;
+  return null;
+}
+
+/** 38 °C et plus : mise en évidence (sans commentaire). */
+export const isFever = (c) => Number(c) >= FEVER;
+
+/** 37.8 → « 37,8 °C ». */
+export function formatCelsius(c) {
+  const n = Number(c);
+  if (!Number.isFinite(n)) return '';
+  return `${n.toFixed(1).replace('.', ',')}${NBSP}°C`;
+}
+
+/** Nom de médicament comparable : sans majuscules, accents ni espaces (« Vitamine D » = « vitamined »). */
+export function normName(text) {
+  return String(text ?? '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/\s+/g, '');
+}
+
+/** Index d'un jour de Paris (pour comparer deux jours). */
+const dayNumber = (ms) => { const p = parisParts(ms); return Date.UTC(p.y, p.mo - 1, p.d) / DAY; };
+/** Même jour calendaire de Paris ? */
+export const sameParisDay = (a, b) => dayNumber(a) === dayNumber(b);
+
+/**
+ * Cette prise correspond-elle à ce médicament ? Le rappel d'abord (reminder_id), sinon le
+ * nom sans majuscules, accents ni espaces.
+ * @param {object} e event
+ * @param {{ reminderId?: string|null, nom: string }} med
+ */
+export function isTakeOf(e, med) {
+  if (e?.type !== 'medicament' || e.deleted_at) return false;
+  if (med.reminderId && e.data?.reminder_id === med.reminderId) return true;
+  return normName(e.data?.nom) !== '' && normName(e.data?.nom) === normName(med.nom);
+}
+
+/** Prises de ce médicament le même jour de Paris que atMs (déjà passées), de la plus ancienne à la plus récente. */
+export function takesOnDay(events, med, atMs, nowMs = Infinity, exceptId = null) {
+  return events
+    .filter((e) => e.id !== exceptId && isTakeOf(e, med) && toMs(e.started_at) <= nowMs && sameParisDay(toMs(e.started_at), atMs))
+    .sort((a, b) => toMs(a.started_at) - toMs(b.started_at));
+}
+
+/** Rappels actifs de ce bébé, rangés par heure. */
+export function activeReminders(reminders = [], babyId = null) {
+  return reminders
+    .filter((r) => r.active && (!babyId || r.baby_id === babyId))
+    .sort((a, b) => String(a.time_of_day || '').localeCompare(String(b.time_of_day || '')) || String(a.label).localeCompare(String(b.label)));
+}
+
+/** Instant de l'heure du rappel le jour de Paris de nowMs (00:00 si pas d'heure). */
+export function reminderDueMs(reminder, nowMs) {
+  const p = parisParts(nowMs);
+  const [h = 0, mi = 0] = String(reminder.time_of_day || '00:00').split(':').map(Number);
+  return parisWallToMs(p.y, p.mo, p.d, h, mi);
+}
+
+/** « Pas aujourd'hui » de ce rappel pour le jour de Paris de nowMs, ou null. */
+export function skipOfDay(events, reminderId, nowMs) {
+  return events.find((e) => e.type === 'rappel_saute' && !e.deleted_at && e.data?.reminder_id === reminderId
+    && sameParisDay(toMs(e.started_at), nowMs)) || null;
+}
+
+/**
+ * État d'un rappel aujourd'hui (jour de Paris) :
+ * - 'donne' : au moins une prise aujourd'hui (takes) ;
+ * - 'saute' : « Pas aujourd'hui » noté (skip) ;
+ * - 'du' : heure passée, rien de noté → bandeau ;
+ * - 'a-venir' : heure pas encore passée.
+ */
+export function reminderStatus(reminder, events, nowMs) {
+  const med = { reminderId: reminder.id, nom: reminder.label };
+  const takes = takesOnDay(events, med, nowMs, nowMs);
+  const skip = skipOfDay(events, reminder.id, nowMs);
+  const dueMs = reminderDueMs(reminder, nowMs);
+  const state = takes.length ? 'donne' : skip ? 'saute' : nowMs >= dueMs ? 'du' : 'a-venir';
+  return { reminder, state, dueMs, takes, skip };
+}
+
+/** Rappels dont le bandeau s'affiche maintenant (heure passée, ni donné, ni « pas aujourd'hui »). */
+export function dueReminders(reminders, events, nowMs, babyId = null) {
+  return activeReminders(reminders, babyId)
+    .map((r) => reminderStatus(r, events, nowMs))
+    .filter((st) => st.state === 'du');
+}
+
+/**
+ * Dernière prise de chaque médicament. Un médicament = un rappel (prises rattachées par
+ * reminder_id ou par nom) ou, sans rappel, un nom normalisé. sinceMs : prises à partir de
+ * cet instant (24 h sur l'accueil, 7 jours dans Santé) ; withReminders : les rappels actifs
+ * figurent même sans prise récente.
+ * @returns {{ key: string, nom: string, dose: string, reminder: object|null, last: object|null, today: number }[]}
+ */
+export function medicationSummary(events, reminders, nowMs, { sinceMs = -Infinity, withReminders = true, babyId = null } = {}) {
+  const active = activeReminders(reminders, babyId);
+  const groups = new Map();
+  const group = (key, init) => { if (!groups.has(key)) groups.set(key, { key, last: null, today: 0, ...init }); return groups.get(key); };
+  if (withReminders) for (const r of active) group(`r:${r.id}`, { nom: r.label, dose: r.dose || '', reminder: r });
+
+  const takes = events
+    .filter((e) => e.type === 'medicament' && !e.deleted_at && toMs(e.started_at) <= nowMs)
+    .sort((a, b) => toMs(a.started_at) - toMs(b.started_at));
+  for (const e of takes) {
+    const t = toMs(e.started_at);
+    const r = active.find((x) => isTakeOf(e, { reminderId: x.id, nom: x.label }));
+    if (!r && t < sinceMs) continue;
+    const g = r
+      ? group(`r:${r.id}`, { nom: r.label, dose: r.dose || '', reminder: r })
+      : group(`n:${normName(e.data?.nom)}`, { nom: String(e.data?.nom || '').trim(), dose: String(e.data?.dose || '').trim(), reminder: null });
+    if (r && t < sinceMs && !withReminders) continue;
+    g.last = e;
+    if (!r) { g.nom = String(e.data?.nom || '').trim() || g.nom; g.dose = String(e.data?.dose || '').trim(); }
+    if (sameParisDay(t, nowMs)) g.today++;
+  }
+  return [...groups.values()]
+    .filter((g) => g.reminder || (g.last && toMs(g.last.started_at) >= sinceMs))
+    .sort((a, b) => (b.last ? toMs(b.last.started_at) : -Infinity) - (a.last ? toMs(a.last.started_at) : -Infinity)
+      || a.nom.localeCompare(b.nom));
+}
+
+/** Médicaments récents sans rappel (pour la saisie en un tap), du plus récent au plus ancien. */
+export function recentMedications(events, reminders, nowMs, days = 7, babyId = null) {
+  return medicationSummary(events, reminders, nowMs, { sinceMs: nowMs - days * DAY, withReminders: false, babyId })
+    .filter((g) => !g.reminder);
+}
+
+/** Prochain RDV dans les withinMs à venir (7 jours par défaut), ou null. */
+export function nextRdv(events, nowMs, withinMs = 7 * DAY) {
+  let best = null;
+  for (const e of events) {
+    if (e.type !== 'rdv' || e.deleted_at) continue;
+    const t = toMs(e.started_at);
+    if (t <= nowMs || t > nowMs + withinMs) continue;
+    if (!best || t < toMs(best.started_at)) best = e;
+  }
+  return best;
+}
+
+/** RDV à venir (tous), du plus proche au plus lointain. */
+export function upcomingRdvs(events, nowMs) {
+  return events
+    .filter((e) => e.type === 'rdv' && !e.deleted_at && toMs(e.started_at) > nowMs)
+    .sort((a, b) => toMs(a.started_at) - toMs(b.started_at));
+}
+
+const weekdayFmt = new Intl.DateTimeFormat('fr-FR', { timeZone: TZ, weekday: 'long' });
+const longDayFmt = new Intl.DateTimeFormat('fr-FR', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'short' });
+
+/** RDV : « aujourd'hui 10:30 », « demain 10:30 », « jeudi 10:30 » (< 7 jours), « jeudi 18 déc. 10:30 » ; passé : formatWhen. */
+export function formatRdvWhen(ms, nowMs) {
+  if (ms <= nowMs) return formatWhen(ms, nowMs);
+  const diff = dayNumber(ms) - dayNumber(nowMs);
+  const clock = formatClock(ms);
+  if (diff === 0) return `aujourd'hui ${clock}`;
+  if (diff === 1) return `demain ${clock}`;
+  if (diff < 7) return `${weekdayFmt.format(new Date(ms))} ${clock}`;
+  return `${longDayFmt.format(new Date(ms))} ${clock}`;
+}
+
+/** Dernier soin de ce genre (bain, cordon, ongles), déjà passé, ou null. */
+export function lastSoin(events, soin, nowMs = Infinity) {
+  let best = null;
+  for (const e of events) {
+    if (e.type !== 'soin' || e.deleted_at || e.data?.soin !== soin) continue;
+    const t = toMs(e.started_at);
+    if (t > nowMs) continue;
+    if (!best || t > toMs(best.started_at)) best = e;
+  }
+  return best;
+}
+
+/** En jours de Paris : « aujourd'hui », « hier », « il y a 2 j ». */
+export function daysAgoLabel(ms, nowMs) {
+  const diff = dayNumber(nowMs) - dayNumber(ms);
+  if (diff <= 0) return "aujourd'hui";
+  if (diff === 1) return 'hier';
+  return `il y a ${diff}${NBSP}j`;
+}
+
+/** Dernière température des withinMs passées (24 h par défaut), ou null. */
+export function lastTemperature(events, nowMs, withinMs = DAY) {
+  let best = null;
+  for (const e of events) {
+    if (e.type !== 'temperature' || e.deleted_at) continue;
+    const t = toMs(e.started_at);
+    if (t > nowMs || t < nowMs - withinMs) continue;
+    if (!best || t > toMs(best.started_at)) best = e;
+  }
+  return best;
 }

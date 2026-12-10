@@ -45,11 +45,14 @@ test('garde : barre Biberon / Couche / Dodo / +, ni Tétée ni réglages du foye
     ['action-tetee', 'action-biberon', 'action-couche', 'action-dodo', 'action-plus']);
 
   await G.page.click('[data-testid=action-plus]');
-  assert.deepEqual(await testids(G.page, '[data-testid=sheet-plus] .menu button'), ['plus-note', 'plus-historique']);
+  assert.deepEqual(await testids(G.page, '[data-testid=sheet-plus] .menu button'), ['plus-note', 'plus-sante', 'plus-historique']);
+  // Santé (bloc A) : la garde saisit aussi température, médicament, RDV et soins.
+  assert.deepEqual(await testids(G.page, '[data-testid=sheet-plus] .tile'),
+    ['sante-temperature', 'sante-medicament', 'sante-rdv', 'soin-bain', 'soin-cordon', 'soin-ongles']);
   await G.page.click('.sheet-close');
   await P.page.click('[data-testid=action-plus]');
   assert.deepEqual(await testids(P.page, '[data-testid=sheet-plus] .menu button'),
-    ['plus-tirage', 'plus-tetee-passee', 'plus-note', 'plus-historique']);
+    ['plus-tirage', 'plus-tetee-passee', 'plus-note', 'plus-sante', 'plus-historique']);
   await P.page.click('.sheet-close');
 
   // Le bouton rond « réglages » de la garde n'ouvre que l'affichage de son téléphone.

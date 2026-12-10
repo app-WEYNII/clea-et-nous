@@ -12,13 +12,14 @@ import * as sync from '../sync.js';
 import * as store from '../store.js';
 import { lastEvent, summary24h, atClockTime, formatClock, MINUTE } from '../calc.js';
 import { openHistorique } from './historique.js';
+import { healthActions, openSante } from './sante.js';
 
 /**
  * Enregistre une saisie (maintenant ou à l'heure choisie), puis le toast « Annuler ·
  * Modifier l'heure » ; pendant un sommeil, il demande aussi « elle est réveillée ? »
  * (tétée, biberon, couche, bain : voir wake-prompt.js).
  */
-export async function record(ctx, fields, message, atMs = Date.now()) {
+export async function record(ctx, fields, message, atMs = Date.now(), { changeTime = true } = {}) {
   const row = await sync.save({
     baby_id: ctx.babies[0].id,
     started_at: new Date(atMs).toISOString(),
@@ -29,7 +30,7 @@ export async function record(ctx, fields, message, atMs = Date.now()) {
     event: row,
     question: await wakePrompt.questionFor(ctx, row),
     onUndo: () => { wakePrompt.forget(row.id); return sync.softDelete(row.id); },
-    onChangeTime: (ms) => sync.save({ id: row.id, started_at: new Date(ms).toISOString() }),
+    onChangeTime: changeTime ? (ms) => sync.save({ id: row.id, started_at: new Date(ms).toISOString() }) : null,
   });
   return row;
 }
@@ -237,6 +238,12 @@ export async function openTirage(ctx) {
  */
 export function openPlus(ctx, { openManualTetee } = {}) {
   const sheet = openSheet({ title: 'Autre saisie', testid: 'sheet-plus' });
+  // Santé : température, médicament, RDV, et les soins en un tap (tous les rôles). Les tuiles
+  // s'affichent tout de suite ; « il y a 2 j » sous les soins dès que la base locale répond.
+  const health = healthActions(ctx, () => sheet.close());
+  store.listEvents(ctx.householdId).then((events) => {
+    health.replaceWith(healthActions(ctx, () => sheet.close(), events.filter((e) => !e.deleted_at)));
+  });
   const parent = ctx.role === 'parent';
   const entry = (testid, theme, iconName, label, sub, onclick) => h('button', {
     type: 'button', class: `menu-row menu-row-${theme}`, 'data-testid': testid, onclick,
@@ -245,12 +252,15 @@ export function openPlus(ctx, { openManualTetee } = {}) {
   h('span', { class: 'menu-row-text' }, h('span', { class: 'menu-row-label' }, label), sub ? h('span', { class: 'menu-row-sub' }, sub) : null),
   icon('suivant', 18));
 
-  sheet.body.append(h('div', { class: 'menu' },
+  sheet.body.append(
+    health,
+    h('div', { class: 'menu' },
     parent ? entry('plus-tirage', 'repas', 'tirelait', 'Tire-lait', 'Quantité et sein', () => openTirage(ctx)) : null,
     parent && openManualTetee
       ? entry('plus-tetee-passee', 'repas', 'horloge', 'Tétée passée', 'Oublié le chrono ?', openManualTetee)
       : null,
     entry('plus-note', 'neutre', 'note', 'Note', 'Un mot pour la famille', () => openNote(ctx)),
+    entry('plus-sante', 'neutre', 'coeur', 'Santé', 'Médicaments, températures, RDV, soins', () => { sheet.close(); openSante(ctx); }),
     entry('plus-historique', 'neutre', 'horloge', 'Journée', 'Tout ce qui a été noté', () => openHistorique(ctx))));
 }
 

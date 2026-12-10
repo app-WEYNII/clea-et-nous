@@ -13,6 +13,8 @@ import * as store from './store.js';
 const OVERLAP_MS = 2 * 60 * 1000;
 // Un seul en cours à la fois (index uniques partiels) : en cas de doublon, on adopte l'existant.
 const ADOPTABLE = new Set(['tetee', 'sommeil', 'reveil']);
+// « Pas aujourd'hui » : un seul par rappel et par jour de Paris (index unique). Noté
+// ailleurs entre-temps : on reprend celui-là (même effet), et on le dit.
 const PAGE_SIZE = 1000;
 const RETRY_DELAYS = [2000, 5000, 15000, 30000, 60000];
 // Colonnes envoyées : updated_at, created_by et created_at sont posés par le serveur.
@@ -275,6 +277,21 @@ async function sendOne(entry) {
     return 'ok';
   }
 
+  if (error.code === '23505' && entry.isNew && row.type === 'rappel_saute') {
+    const day = new Date(row.started_at);
+    const cur = await sb.from('events').select('*').eq('type', 'rappel_saute').is('deleted_at', null)
+      .eq('household_id', row.household_id).eq('data->>reminder_id', row.data?.reminder_id)
+      .gte('started_at', new Date(day.getTime() - 86_400_000).toISOString())
+      .lte('started_at', new Date(day.getTime() + 86_400_000).toISOString());
+    if (cur.error && isTransient(cur.error, cur.status)) return 'retry';
+    const same = (cur.data || []).find((r) => parisDayKey(r.started_at) === parisDayKey(row.started_at));
+    await store.dropLocal(row.id);
+    if (same) await store.applyRemote([same]);
+    emitChange();
+    if (same) emitNotice({ kind: 'adopted', row: same });
+    return 'ok';
+  }
+
   // Refus définitif (droits, contrainte…) : on revient à l'état du serveur, et on le dit.
   console.warn('Saisie refusée par le serveur', error.code, error.message, row);
   const srv = await sb.from('events').select('*').eq('id', row.id).maybeSingle();
@@ -285,6 +302,10 @@ async function sendOne(entry) {
   emitNotice({ kind: 'refused', row, code: error.code });
   return 'ok';
 }
+
+const dayKeyFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' });
+/** Jour de Paris « 2026-12-10 » d'un horodatage. */
+const parisDayKey = (ts) => dayKeyFmt.format(new Date(toMs(ts)));
 
 // ---------- sync delta ----------
 
@@ -349,6 +370,9 @@ function subscribe() {
       () => contextListeners.forEach((cb) => cb()))
     .on('postgres_changes',
       { event: '*', schema: 'public', table: 'babies', filter: `household_id=eq.${hh}` },
+      () => contextListeners.forEach((cb) => cb()))
+    .on('postgres_changes',
+      { event: '*', schema: 'public', table: 'reminders', filter: `household_id=eq.${hh}` },
       () => contextListeners.forEach((cb) => cb()))
     .subscribe((status) => {
       realtime = status === 'SUBSCRIBED' ? 'on' : 'off';

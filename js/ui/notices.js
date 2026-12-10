@@ -27,6 +27,10 @@ export function noticeMessage(ctx, n) {
     if (n.row.type === 'sommeil') return { tone: 'info', message: `${name} dort déjà depuis ${since}${par}` };
     if (n.row.type === 'tetee') return { tone: 'info', message: `Une tétée est déjà en cours depuis ${since}${par}` };
     if (n.row.type === 'reveil') return { tone: 'info', message: `Réveil déjà noté à ${since}${par}` };
+    if (n.row.type === 'rappel_saute') {
+      const label = ctx.reminders?.find((r) => r.id === n.row.data?.reminder_id)?.label || 'Ce rappel';
+      return { tone: 'info', message: `${label} : « pas aujourd'hui » déjà noté${par}` };
+    }
     return null;
   }
   if (n.kind === 'neutralized') {

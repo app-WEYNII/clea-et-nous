@@ -10,7 +10,10 @@ import {
   lastEvent, summary24h, elapsedParts, formatElapsed, feedingLevel, describeCouche, describeEvent,
   toMs, ongoing, nextBreast, lastSein, teteeState, formatChrono, formatDuration, formatClock, formatWhen,
   awakeMs, nightBounds, nightWakings, parisDay, plural, isEntry, sleepState, HOUR, DAY,
+  dueReminders, medicationSummary, nextRdv, formatRdvWhen, lastTemperature, isFever, formatCelsius, RDV_LABEL,
+  skipOfDay,
 } from '../calc.js';
+import { openSante, giveMedication, skipReminder, takeLine } from './sante.js';
 import { openCouche, openBiberon, openPlus } from './entries.js';
 import { openTetee, openTeteeScreen, openManualTetee, SEIN, SEIN_NOM } from './tetee.js';
 import { toggleSommeil, endSleep, startWaking, resumeSleep, babyName, KIND_LABEL } from './sommeil.js';
@@ -34,6 +37,7 @@ let running = null;      // tétée en cours affichée dans la carte Repas
 let sleepingNow = null;  // { sleep, events } : sommeil en cours affiché dans le bandeau
 let signOutHandler = null;
 let head = null;         // éléments de l'en-tête mis à jour au rendu
+let bannersObserver = null; // hauteur des bandeaux → --banners-h
 
 /**
  * @param {HTMLElement} el
@@ -48,8 +52,17 @@ export function renderHome(el, context, { onSignOut }) {
   head = header();
   root.replaceChildren(
     h('div', { class: 'home', 'data-testid': 'home' }, head.el, h('div', { class: 'home-cards' })),
-    h('div', { class: 'sleep-banner-slot' }),
+    h('div', { class: 'banners', 'data-testid': 'banners' },
+      h('div', { class: 'reminder-banner-slot', style: 'display:contents' }),
+      h('div', { class: 'sleep-banner-slot', style: 'display:contents' })),
     actionBar());
+  // Place réservée sous les cartes et position des toasts : hauteur réelle des bandeaux.
+  const banners = root.querySelector('.banners');
+  bannersObserver = new ResizeObserver(() => {
+    const hgt = banners.offsetHeight;
+    document.documentElement.style.setProperty('--banners-h', `${hgt ? hgt + 8 : 0}px`);
+  });
+  bannersObserver.observe(banners);
   mountSyncStatus(head.status);
   stopChange = sync.onChange(refresh);
   tick = setInterval(refresh, 30_000);             // le temps écoulé avance tout seul
@@ -70,6 +83,9 @@ export function unmountHome() {
   clearInterval(tick);
   clearInterval(chronoTick);
   document.removeEventListener('visibilitychange', refresh);
+  bannersObserver?.disconnect();
+  bannersObserver = null;
+  document.documentElement.style.setProperty('--banners-h', '0px');
   keepAwake(false);
   running = null;
   sleepingNow = null;
@@ -97,6 +113,8 @@ async function refresh() {
   updateBar(Boolean(running), Boolean(sleeping));
   sleepingNow = sleeping ? { sleep: sleeping, events } : null;
   root.querySelector('.sleep-banner-slot').replaceChildren(...(sleeping ? [sleepBanner(sleeping)] : []));
+  root.querySelector('.reminder-banner-slot').replaceChildren(
+    ...dueReminders(ctx.reminders || [], events, now, ctx.babies[0]?.id).map((st) => reminderBanner(st)));
   if (sleeping) document.body.dataset.sleep = 'on'; else delete document.body.dataset.sleep;
   if (!sleeping) {
     delete document.body.dataset.sleepPrompt;
@@ -347,6 +365,25 @@ function updateSleepBanner() {
   }
 }
 
+// ---------- bandeau de rappel (santé) ----------
+// Une fois l'heure passée, tant que rien n'est noté aujourd'hui (jour de Paris) : ni prise,
+// ni « Pas aujourd'hui ». Une prise notée sur n'importe quel téléphone le fait disparaître.
+
+function reminderBanner({ reminder, dueMs }) {
+  const busy = (btn, run) => async () => { btn.disabled = true; try { await run(); } finally { btn.disabled = false; } };
+  const give = h('button', { type: 'button', class: 'rb-btn rb-btn-strong', 'data-testid': 'reminder-give' }, 'Donnée');
+  give.addEventListener('click', busy(give, () => giveMedication(ctx, { nom: reminder.label, dose: reminder.dose, reminderId: reminder.id })));
+  const skip = h('button', { type: 'button', class: 'rb-btn', 'data-testid': 'reminder-skip' }, "Pas aujourd'hui");
+  skip.addEventListener('click', busy(skip, () => skipReminder(ctx, reminder)));
+  return h('section', {
+    class: 'reminder-banner', 'data-testid': 'reminder-banner', 'data-id': reminder.id, 'aria-label': `Rappel : ${reminder.label}`,
+  },
+  h('span', { class: 'rb-icon' }, icon('pilule', 22)),
+  h('span', { class: 'rb-title' }, `${reminder.label} pas encore donnée aujourd'hui`),
+  h('span', { class: 'rb-detail' }, [reminder.dose, `rappel à ${formatClock(dueMs)}`].filter(Boolean).join(' · ')),
+  h('div', { class: 'rb-actions' }, give, skip));
+}
+
 // ---------- cartes Sommeil et Couche ----------
 
 function sleepCard(events, now, sleeping) {
@@ -411,7 +448,10 @@ function recentText(e, now, events) {
       if (!e.ended_at) return 'Endormie';
       return `${d.kind === 'nuit' ? 'Nuit' : 'Sieste'} · ${formatDuration(sleepState(e, events, now).sleptMs)}`;
     case 'note': return `Note · ${d.texte || ''}`;
-    default: return describeEvent(e, now).title;
+    default: {
+      const x = describeEvent(e, now, events, ctx.reminders || []);
+      return x.detail ? `${x.title} · ${x.detail}` : x.title;
+    }
   }
 }
 
@@ -446,15 +486,55 @@ function todayCard(events, now) {
       pill('couche', 'stat-pipis', String(s.pipis), s.pipis >= 2 ? 'pipis' : 'pipi'),
       pill('couche', 'stat-cacas', String(s.cacas), s.cacas >= 2 ? 'cacas' : 'caca'),
       fourth),
+    healthLines(events, now),
     h('ul', { class: 'recent' }, ...(recent.length
       ? recent.map((e) => {
         const by = authorName(ctx, e);
-        return h('li', { class: 'recent-row', 'data-testid': 'recent', 'data-type': e.type },
-          h('span', { class: `dot dot-${THEME_OF[e.type] || 'neutre'}`, 'aria-hidden': 'true' }),
+        const fever = e.type === 'temperature' && isFever(e.data?.celsius);
+        return h('li', { class: 'recent-row', 'data-testid': 'recent', 'data-type': e.type, 'data-fever': fever ? 'true' : null },
+          h('span', { class: `dot dot-${fever ? 'alerte' : THEME_OF[e.type] || 'neutre'}`, 'aria-hidden': 'true' }),
           h('span', { class: 'recent-text' }, recentText(e, now, events)),
           h('span', { class: 'recent-meta' }, `${formatClock(toMs(e.started_at))}${by ? ` · ${by}` : ''}`));
       })
       : [h('li', { class: 'recent-row recent-empty' }, 'Rien de noté pour l\'instant.')])));
+}
+
+/**
+ * Santé, dans la carte Aujourd'hui (gris neutre ; couleur d'alerte pour la fièvre et deux
+ * prises le même jour) : prochain RDV (7 jours), température des 24 h, rappels actifs et
+ * médicaments pris dans les 24 h. Un tap ouvre l'écran Santé.
+ */
+function healthLines(events, now) {
+  const rows = [];
+  const line = (testid, iconName, text, { alert = false, extra = null, attrs = {} } = {}) => rows.push(h('li', {
+    class: `health-row${alert ? ' health-row-alert' : ''}`, 'data-testid': testid, ...attrs,
+  }, h('button', { type: 'button', class: 'health-btn', onclick: () => openSante(ctx) },
+    h('span', { class: 'health-icon' }, icon(iconName, 18)),
+    h('span', { class: 'health-text' }, text),
+    extra)));
+
+  const rdv = nextRdv(events, now);
+  if (rdv) line('next-rdv', 'calendrier', `Prochain RDV : ${RDV_LABEL[rdv.data?.categorie] || 'autre'} ${formatRdvWhen(toMs(rdv.started_at), now)}`);
+
+  const temp = lastTemperature(events, now);
+  if (temp) {
+    const fever = isFever(temp.data?.celsius);
+    line('home-temp', 'thermometre', `Température ${formatCelsius(temp.data?.celsius)} · ${formatWhen(toMs(temp.started_at), now)}`,
+      { alert: fever, attrs: { 'data-fever': String(fever) } });
+  }
+
+  for (const g of medicationSummary(events, ctx.reminders || [], now, { sinceMs: now - DAY, babyId: ctx.babies[0]?.id })) {
+    const skip = g.reminder ? skipOfDay(events, g.reminder.id, now) : null;
+    const text = skip && !g.today
+      ? `${g.nom} : pas aujourd'hui${authorName(ctx, skip) ? ` · par ${authorName(ctx, skip)}` : ''}`
+      : `${g.nom} · ${takeLine(ctx, g, now)}`;
+    line('home-med', 'pilule', text, {
+      alert: g.today >= 2,
+      extra: g.today >= 2 ? h('span', { class: 'health-badge', 'data-testid': 'double-dose' }, `${g.today} prises aujourd'hui`) : null,
+      attrs: { 'data-key': g.key },
+    });
+  }
+  return rows.length ? h('ul', { class: 'health', 'data-testid': 'health' }, ...rows) : null;
 }
 
 // ---------- barre d'actions flottante ----------

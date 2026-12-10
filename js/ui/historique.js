@@ -17,6 +17,7 @@ import * as sync from '../sync.js';
 import {
   parisDay, shiftDay, dayLabel, eventsOnDay, daySummary, describeEvent, formatClock, formatDuration,
   toMs, wallTimeOnDay, teteeSetStart, teteeSetEnd, describeCouche, sleepWakings, wakingError, MINUTE,
+  isFever, parseCelsius, temperatureError, parisParts, parisWallToMs,
 } from '../calc.js';
 
 const iso = (ms) => new Date(ms).toISOString();
@@ -61,7 +62,7 @@ export function openHistorique(ctx) {
       pill('couche', s.cacas, s.cacas >= 2 ? 'cacas' : 'caca'),
       pill('sommeil', formatDuration(s.sommeilMs), 'dodo', true));
 
-    const items = eventsOnDay(events, day);
+    const items = eventsOnDay(events, day, now); // un RDV apparaît une fois passé
     list.replaceChildren(...(items.length
       ? items.map((e) => item(ctx, e, now, events))
       : [h('li', { class: 'timeline-empty' }, 'Rien de noté ce jour-là.')]));
@@ -72,7 +73,8 @@ export function openHistorique(ctx) {
 const COMMENT_MAX = 200;
 
 function item(ctx, e, now, events) {
-  const { title, detail } = describeEvent(e, now, events);
+  const { title, detail } = describeEvent(e, now, events, ctx.reminders || []);
+  const fever = e.type === 'temperature' && isFever(e.data?.celsius);
   const isNote = e.type === 'note';
   const comment = e.data?.commentaire;
   const by = authorName(ctx, e);
@@ -82,8 +84,8 @@ function item(ctx, e, now, events) {
     type: 'button', class: 'tl-btn', onclick: () => (isNote ? openNote(ctx, e) : openEdit(ctx, e)),
     'aria-label': `${title} à ${time}${isNote ? ', lire' : editable ? ', modifier' : ', lecture seule'}`,
   },
-  h('span', { class: `dot dot-${THEME_OF[e.type] || 'neutre'}`, 'aria-hidden': 'true' }),
-  h('span', { class: 'tl-main' },
+  h('span', { class: `dot dot-${fever ? 'alerte' : THEME_OF[e.type] || 'neutre'}`, 'aria-hidden': 'true' }),
+  h('span', { class: `tl-main${fever ? ' tl-fever' : ''}` },
     h('span', { class: 'tl-title' }, detail && !isNote ? `${title} · ${detail}` : title),
     isNote && detail ? h('span', { class: 'tl-note', 'data-testid': 'tl-note' }, detail) : null,
     by || !editable
@@ -95,6 +97,7 @@ function item(ctx, e, now, events) {
   onLongPress(btn, () => openReactionPicker(ctx, e));
   return h('li', {
     class: 'tl-item', 'data-testid': 'tl-item', 'data-id': e.id, 'data-type': e.type, 'data-editable': String(editable),
+    'data-fever': fever ? 'true' : null,
   }, btn, e.type === 'sommeil' ? wakingLines(ctx, e, events, now) : null,
   socialBlock(ctx, e, events, now)); // supprimés compris : citations
 }
@@ -215,7 +218,7 @@ export function openNote(ctx, note) {
 
 /** Suppression depuis la journée : confirmation, puis toast « Annuler ». */
 async function removeEvent(ctx, e, closeSheet) {
-  const { title } = describeEvent(e, Date.now());
+  const { title } = describeEvent(e, Date.now(), [], ctx.reminders || []);
   const label = e.type === 'couche' ? `la couche (${describeCouche(e.data)})` : e.type === 'note' ? 'cette note' : `cette saisie (${title.toLowerCase()})`;
   if (!confirm(`Supprimer ${label} de ${formatClock(toMs(e.started_at))} ?`)) return;
   closeSheet?.();
@@ -277,14 +280,19 @@ function withComment(data, text) {
   return c ? { ...rest, commentaire: c } : rest;
 }
 
+/** Ouvre une saisie pour la modifier (écran Santé, journée). */
+export const openEventEdit = (ctx, e) => (e.type === 'note' ? openNote(ctx, e) : openEdit(ctx, e));
+
+const pad2 = (n) => String(n).padStart(2, '0');
+
 async function openEdit(ctx, event) {
   const e = (await store.getEvent(event.id)) || event;
   const now = Date.now();
   const events = e.type === 'sommeil' ? await store.listEvents(ctx.householdId) : [];
-  const { title, detail } = describeEvent(e, now, events);
+  const { title, detail } = describeEvent(e, now, events, ctx.reminders || []);
   const by = authorName(ctx, e);
   const sheet = openSheet({
-    title: `${title} de ${formatClock(toMs(e.started_at))}`,
+    title: e.type === 'rappel_saute' ? title : `${title} de ${formatClock(toMs(e.started_at))}`,
     subtitle: by ? `Saisie de ${by}` : null,
     testid: 'sheet-edit',
   });
@@ -310,13 +318,29 @@ async function openEdit(ctx, event) {
 
   const day = parisDay(toMs(e.started_at));
   const start = timeField(e.type === 'sommeil' ? 'Endormissement' : 'Heure', toMs(e.started_at), 'edit-debut');
+  // RDV : la date aussi (il peut être à venir).
+  const p = parisParts(toMs(e.started_at));
+  const rdvDate = e.type === 'rdv'
+    ? h('input', { type: 'date', class: 'input', value: `${p.y}-${pad2(p.mo)}-${pad2(p.d)}`, 'aria-label': 'Date', 'data-testid': 'edit-date' })
+    : null;
   const end = e.ended_at
     ? timeField(e.type === 'sommeil' ? 'Réveil' : 'Fin', toMs(e.ended_at), 'edit-fin')
     : null;
   const d = { ...(e.data || {}) };
-  const fields = [end ? h('div', { class: 'field-row' }, start.field, end.field) : start.field];
+  const fields = e.type === 'rappel_saute' ? [] // le jour et le rappel visé ne changent pas
+    : rdvDate ? [h('div', { class: 'field-row' }, h('div', { class: 'field' }, h('p', { class: 'field-label' }, 'Date'), rdvDate), start.field)]
+      : [end ? h('div', { class: 'field-row' }, start.field, end.field) : start.field];
   let ml = null;
   let noteText = null;
+  let celsius = null;
+  let medNom = null;
+  let medDose = null;
+  let rdvNotes = null;
+  const textInput = (label, value, testid, max = 100) => {
+    const input = h('input', { type: 'text', class: 'input', maxlength: String(max), autocomplete: 'off', 'aria-label': label, 'data-testid': testid });
+    input.value = value ?? '';
+    return { input, field: h('div', { class: 'field' }, h('p', { class: 'field-label' }, label), input) };
+  };
 
   switch (e.type) {
     case 'couche':
@@ -345,17 +369,47 @@ async function openEdit(ctx, event) {
       noteText.value = d.texte || '';
       fields.push(h('div', { class: 'field' }, h('p', { class: 'field-label' }, 'Texte'), noteText));
       break;
+    case 'temperature':
+      celsius = textInput('Température (°C)', d.celsius == null ? '' : String(d.celsius).replace('.', ','), 'edit-celsius', 6);
+      celsius.input.setAttribute('inputmode', 'decimal');
+      fields.push(celsius.field);
+      break;
+    case 'medicament':
+      medNom = textInput('Médicament', d.nom, 'edit-med-nom');
+      medDose = textInput('Dose', d.dose, 'edit-med-dose');
+      fields.push(medNom.field, medDose.field);
+      break;
+    case 'soin':
+      fields.push(segmented('Soin', [['bain', 'Bain'], ['cordon', 'Cordon'], ['ongles', 'Ongles']], d.soin, (v) => { d.soin = v; }, 'edit-soin'));
+      break;
+    case 'rdv':
+      fields.push(segmented('Avec', [['pediatre', 'Pédiatre'], ['pmi', 'PMI'], ['vaccin', 'Vaccin'], ['autre', 'Autre']], d.categorie, (v) => { d.categorie = v; }, 'edit-rdv-cat'));
+      rdvNotes = h('textarea', { class: 'input textarea', rows: '3', maxlength: '1000', 'aria-label': 'Notes', 'data-testid': 'edit-rdv-notes' });
+      rdvNotes.value = d.notes || '';
+      fields.push(h('div', { class: 'field' }, h('p', { class: 'field-label' }, 'Notes'), rdvNotes));
+      break;
     default: break;
   }
   fields.push(comment.field);
 
   const error = h('p', { class: 'form-error', role: 'alert' });
   const save = async () => {
-    const startMs = wallTimeOnDay(day, start.input.value);
+    if (e.type === 'rappel_saute') {
+      sheet.close();
+      await sync.save({ id: e.id, data: withComment(e.data, comment.input.value) });
+      return;
+    }
+    let startMs;
+    if (rdvDate) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rdvDate.value);
+      const t = /^(\d{1,2}):(\d{2})$/.exec(start.input.value);
+      startMs = m && t ? parisWallToMs(+m[1], +m[2], +m[3], +t[1], +t[2]) : null;
+    } else startMs = wallTimeOnDay(day, start.input.value);
     if (startMs == null) { error.textContent = 'Heure invalide.'; return; }
     const endMs = end ? wallTimeOnDay(day, end.input.value, startMs) : null;
     if (end && endMs == null) { error.textContent = 'Heure de fin invalide.'; return; }
-    if (startMs > Date.now() || (endMs && endMs > Date.now())) { error.textContent = "Cette heure n'est pas encore passée."; return; }
+    // Un RDV peut être à venir ; le reste a forcément déjà eu lieu.
+    if (!rdvDate && (startMs > Date.now() || (endMs && endMs > Date.now()))) { error.textContent = "Cette heure n'est pas encore passée."; return; }
 
     let patch = { id: e.id, started_at: iso(startMs) };
     if (e.type === 'tetee') {
@@ -374,6 +428,19 @@ async function openEdit(ctx, event) {
         if (!texte) { error.textContent = 'La note est vide.'; return; }
         d.texte = texte;
       }
+      if (celsius) {
+        const c = parseCelsius(celsius.input.value);
+        const err = temperatureError(c);
+        if (err) { error.textContent = err; return; }
+        d.celsius = c;
+      }
+      if (medNom) {
+        const nom = medNom.input.value.trim();
+        if (!nom) { error.textContent = 'Indique le nom du médicament.'; return; }
+        d.nom = nom;
+        d.dose = medDose.input.value.trim() || undefined;
+      }
+      if (rdvNotes) d.notes = rdvNotes.value.trim() || undefined;
       if (e.type === 'couche' && !d.caca) { delete d.couleur; delete d.consistance; }
       patch.data = withComment(Object.fromEntries(Object.entries(d).filter(([, v]) => v !== undefined)), comment.input.value);
     }
@@ -383,11 +450,11 @@ async function openEdit(ctx, event) {
 
   const remove = () => removeEvent(ctx, e, () => sheet.close());
 
-  const theme = THEME_OF[e.type] || 'repas';
+  const saveClass = THEME_OF[e.type] ? `btn-${THEME_OF[e.type]}` : 'btn-primary';
   sheet.body.append(
     ...fields,
     error,
     h('div', { class: 'btn-pair' },
       h('button', { type: 'button', class: 'btn btn-danger', 'data-testid': 'edit-delete', onclick: remove }, 'Supprimer'),
-      h('button', { type: 'button', class: `btn btn-${theme}`, 'data-testid': 'edit-save', onclick: save }, 'Enregistrer')));
+      h('button', { type: 'button', class: `btn ${saveClass}`, 'data-testid': 'edit-save', onclick: save }, 'Enregistrer')));
 }

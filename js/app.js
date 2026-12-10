@@ -94,12 +94,13 @@ async function loadContext(userId) {
     if (!mine) return null;
 
     const hh = mine.household_id;
-    const [household, members, babies] = await Promise.all([
+    const [household, members, babies, reminders] = await Promise.all([
       supabase.from('households').select('*').eq('id', hh).single(),
       supabase.from('household_members').select('user_id, role, display_name').eq('household_id', hh),
       supabase.from('babies').select('*').eq('household_id', hh).order('created_at'),
+      supabase.from('reminders').select('*').eq('household_id', hh).order('created_at'),
     ]);
-    for (const r of [household, members, babies]) {
+    for (const r of [household, members, babies, reminders]) {
       if (r.error) throw Object.assign(new Error(r.error.message), { status: r.status });
     }
 
@@ -111,6 +112,7 @@ async function loadContext(userId) {
       household: household.data,
       members: members.data,
       babies: babies.data,
+      reminders: reminders.data, // rappels (bloc A) : gardés avec le contexte pour le hors-ligne
     };
     await store.metaSet('context', ctx);
     return ctx;

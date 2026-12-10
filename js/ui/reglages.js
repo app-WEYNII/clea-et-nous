@@ -7,6 +7,7 @@ import { h } from './dom.js';
 import { icon } from './icons.js';
 import { openScreen } from './screen.js';
 import { segmented } from './entries.js';
+import { openSheet } from './sheet.js';
 import { supabase } from '../auth.js';
 import * as sync from '../sync.js';
 import { parisParts, parisWallToMs, kgInput, parseKg, parseCm, weightError, lengthError } from '../calc.js';
@@ -135,7 +136,77 @@ export function openReglages(ctx, { onSignOut }) {
       field('Prénom affiché sur tes saisies', display)),
     status,
     saveBtn,
+    remindersSection(ctx),
     device);
+}
+
+// ---------- rappels (parents) ----------
+// Une heure par jour ; le bandeau s'affiche une fois l'heure passée, tant que rien n'est noté.
+// « Désactiver » plutôt que supprimer : les prises passées gardent leur rappel.
+
+function remindersSection(ctx) {
+  const list = h('ul', { class: 'sante-list', 'data-testid': 'reg-rappels' });
+  const draw = () => {
+    const all = [...(ctx.reminders || [])].sort((a, b) => Number(b.active) - Number(a.active)
+      || String(a.time_of_day || '').localeCompare(String(b.time_of_day || '')));
+    list.replaceChildren(...(all.length ? all.map((r) => h('li', { class: 'sante-row', 'data-testid': 'reg-rappel', 'data-id': r.id, 'data-active': String(r.active) },
+      h('button', { type: 'button', class: 'sante-btn', onclick: () => openReminder(ctx, r, draw) },
+        h('span', { class: 'sante-text' }, [r.label, r.dose].filter(Boolean).join(' · ')),
+        h('span', { class: 'sante-sub' }, r.active ? `chaque jour à ${String(r.time_of_day || '00:00').slice(0, 5)}` : 'désactivé'))))
+      : [h('li', { class: 'sante-empty' }, 'Aucun rappel. Par exemple : Vitamine D, chaque jour à 9:00.')]));
+  };
+  draw();
+  return section('Rappels',
+    list,
+    h('button', {
+      type: 'button', class: 'btn btn-neutral btn-wide', 'data-testid': 'reg-rappel-ajouter',
+      onclick: () => openReminder(ctx, null, draw),
+    }, 'Ajouter un rappel'));
+}
+
+function openReminder(ctx, reminder, redraw) {
+  const sheet = openSheet({ title: reminder ? 'Rappel' : 'Nouveau rappel', subtitle: 'Visible par toute la famille', testid: 'sheet-rappel' });
+  const label = input({ type: 'text', maxlength: '100', autocomplete: 'off', placeholder: 'Vitamine D', value: reminder?.label || '', 'data-testid': 'rappel-libelle' });
+  const dose = input({ type: 'text', maxlength: '100', autocomplete: 'off', placeholder: '1 goutte', value: reminder?.dose || '', 'data-testid': 'rappel-dose' });
+  const time = input({ type: 'time', value: String(reminder?.time_of_day || '09:00').slice(0, 5), 'data-testid': 'rappel-heure' });
+  const status = h('p', { class: 'form-status', role: 'status', 'data-testid': 'rappel-statut' });
+
+  const write = async (fields) => {
+    status.textContent = 'Enregistrement…';
+    status.dataset.kind = '';
+    const q = reminder
+      ? supabase.from('reminders').update(fields).eq('id', reminder.id)
+      : supabase.from('reminders').insert({ household_id: ctx.householdId, baby_id: ctx.babies[0].id, ...fields });
+    const { data, error } = await q.select().single().then((r) => r, (err) => ({ error: err }));
+    if (error) {
+      status.dataset.kind = 'error';
+      status.textContent = navigator.onLine ? `Enregistrement refusé : ${error.message}` : "Pas de connexion : le rappel n'est pas enregistré.";
+      return;
+    }
+    ctx.reminders = [...(ctx.reminders || []).filter((r) => r.id !== data.id), data];
+    redraw();
+    sheet.close();
+    sync.notifyContextChange();
+  };
+  const save = () => {
+    const l = label.value.trim();
+    if (!l) { status.textContent = 'Indique le nom du rappel.'; status.dataset.kind = 'error'; return; }
+    if (!time.value) { status.textContent = "Indique l'heure du rappel."; status.dataset.kind = 'error'; return; }
+    write({ label: l, dose: dose.value.trim() || null, time_of_day: time.value, ...(reminder ? {} : { active: true }) });
+  };
+
+  sheet.body.append(
+    field('Médicament ou soin', label),
+    h('div', { class: 'field-row' }, field('Dose', dose), field('Chaque jour à', time)),
+    status,
+    h('div', { class: 'btn-pair' },
+      reminder
+        ? h('button', {
+          type: 'button', class: 'btn btn-neutral', 'data-testid': reminder.active ? 'rappel-desactiver' : 'rappel-reactiver',
+          onclick: () => write({ active: !reminder.active }),
+        }, reminder.active ? 'Désactiver' : 'Réactiver')
+        : null,
+      h('button', { type: 'button', class: 'btn btn-primary', 'data-testid': 'rappel-enregistrer', onclick: save }, 'Enregistrer')));
 }
 
 /**

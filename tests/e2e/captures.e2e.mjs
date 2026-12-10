@@ -208,6 +208,22 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
         await shot(p, `${prefix}-${n}b-stats-${id}-bas`, `${name} ${theme} stats ${id} (bas)`, theme);
         await back(p);
       }
+
+      // Santé (bloc A) : menu « + » avec les tuiles, saisie de température, écran Santé
+      await p.click('[data-testid=action-plus]');
+      await p.waitForSelector('[data-testid=sheet-plus] [data-testid=soin-bain]');
+      await shot(p, `${prefix}-26-plus-sante`, `${name} ${theme} menu + (santé)`, theme);
+      await p.click('[data-testid=sante-temperature]');
+      await p.fill('[data-testid=temp-valeur]', '38,2');
+      await shot(p, `${prefix}-27-temperature`, `${name} ${theme} température`, theme);
+      await p.click('[data-testid=temp-save]');
+      await p.waitForSelector('[data-testid=toast]');
+      await p.evaluate(() => document.querySelector('[data-testid=toast]')?.remove());
+      await p.click('[data-testid=action-plus]');
+      await p.click('[data-testid=plus-sante]');
+      await p.waitForSelector('[data-testid=sante-temp]');
+      await shot(p, `${prefix}-28-sante`, `${name} ${theme} écran Santé`, theme);
+      await back(p);
       await waitStatus(p, 'Synchronisé');
       await P.ctx.close();
 

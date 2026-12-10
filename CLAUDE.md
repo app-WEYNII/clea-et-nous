@@ -34,7 +34,7 @@ js/
   sync.js            # file d'envoi, sync delta, Realtime, statut de synchro
   calc.js            # fonctions PURES (aucun accès DOM ni réseau)
   photo.js           # photo du bébé : compression, Storage, cache IndexedDB
-  ui/                # un module par écran ; icons.js : icônes SVG au trait ; notices.js : avis du serveur ; wake-prompt.js : « elle est réveillée ? »
+  ui/                # un module par écran ; icons.js : icônes SVG au trait ; notices.js : avis du serveur ; wake-prompt.js : « elle est réveillée ? » ; sante.js : santé (bloc A)
 icons/
 supabase/
   schema.sql         # script complet et rejouable
@@ -202,7 +202,8 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Barre flottante : **Tétée / Biberon / Couche / Dodo / +** (Dodo devient « Réveil » quand elle dort).
 - **Bandeau de sommeil** (V2, bloc 0) : tant qu'elle dort, un bandeau indigo permanent au-dessus de la barre : « Sieste 1:12:05 · dormi 58 min · 1 réveil », boutons **Réveillée** (réveil noté, le sommeil continue) / **Rendormie** et **Terminer**. Compteur à la seconde, calculé à partir des heures enregistrées (jamais un minuteur local) : juste après réouverture et identique sur tous les téléphones. Tous les rôles, garde comprise. Un tap sur le texte ouvre la page Sommeil.
 - **« Elle est réveillée ? »** : une tétée (lancée ou passée), un biberon, une couche ou un bain noté **pendant un sommeil, sans réveil ouvert**, n'est jamais bloqué ; son toast (10 s au lieu de 5) demande « Sommeil en cours : elle est réveillée ? » [Noter un réveil] (réveil ouvert à l'heure de la saisie) / [Non, elle dort]. Sans réponse, la question reste dans le bandeau **du téléphone qui a fait la saisie** (« Saisie à 03:12 : réveillée ? Oui / Non », mémorisée dans le `localStorage`) jusqu'à une réponse, la fin du sommeil, l'annulation de la saisie ou un réveil noté ailleurs. Rien n'est demandé si l'heure de la saisie précède l'endormissement ou tombe dans un réveil déjà noté. Tous les rôles. Calcul : `suggestsAwake`, `wakingPrompt`, `pendingWakingPrompt` (`tests/calc-wake-prompt.test.js`) ; interface : `js/ui/wake-prompt.js` ; e2e : `reveil-question.e2e.mjs`.
-- (V2) Bandeau de rappel : « Vitamine D pas encore donnée aujourd'hui » ; un tap l'enregistre.
+- **Bandeau de rappel** (V2, bloc A) : une fois l'heure du rappel passée, tant que rien n'est noté aujourd'hui (jour de Paris) : « Vitamine D pas encore donnée aujourd'hui · 1 goutte · rappel à 09:00 » [Donnée] [Pas aujourd'hui]. Au-dessus du bandeau de sommeil, dans le conteneur `.banners` dont la hauteur (`--banners-h`, mesurée par ResizeObserver) réserve la place sous les cartes et place les toasts au-dessus.
+- Carte « Aujourd'hui », lignes santé (gris neutre ; un tap ouvre l'écran Santé) : prochain RDV dans les 7 jours (« Prochain RDV : pédiatre jeudi 10:30 »), température des 24 h (en couleur d'alerte à ≥ 38 °C), rappels actifs et médicaments pris dans les 24 h (« Vitamine D · dernière prise à 09:02 par Maman (il y a 3 h) », « 2 prises aujourd'hui » en couleur d'alerte).
 
 ## Photo de Cléa (`js/photo.js`)
 - Réglages (parents) › fiche de Cléa : « Ajouter une photo » (le sélecteur du téléphone propose galerie et appareil photo), aperçu puis « Utiliser cette photo ».
@@ -218,12 +219,23 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Onglet « Stats » (tous les rôles) : la semaine + « Qui a fait quoi » (couches, biberons, couchers par personne).
 - Graphiques SVG faits main (`js/ui/charts.js`) : teintes `--chart-*` validées (chroma, daltonisme, contraste) en jour et en nuit ; légende dès 2 séries ; valeur du jour touché au-dessus du graphique ; moyenne en pointillé ; tableau équivalent pour les lecteurs d'écran.
 
+## Santé (V2, bloc A : `js/ui/sante.js`)
+- Depuis « + » : tuiles **Température**, **Médicament**, **Rendez-vous**, puis **Bain / Cordon / Ongles en un tap** (« il y a 2 j » sous chacun), et l'entrée **Santé** (écran : médicaments et températures des 7 jours, RDV à venir et des 7 derniers jours, derniers soins ; un tap ouvre la saisie). Tous les rôles.
+- Gris neutre ; **couleur d'alerte réservée** à la fièvre (≥ 38 °C) et à deux prises du même médicament le même jour. Aucune mention médicale.
+- Température à la virgule, limites de l'app 34–43 °C (`parseCelsius`, `temperatureError`, `isFever`).
+- Médicament : un tap sur un rappel actif ou un médicament récent (7 jours), sinon nom + dose. Une prise par un rappel porte `reminder_id`. Correspondance des prises : `reminder_id` d'abord, sinon le nom sans majuscules, accents ni espaces (`normName`, `isTakeOf`).
+- **Anti double dose** : une 2e prise du même médicament le même jour de Paris (depuis le bandeau ou la saisie) demande « Déjà donné aujourd'hui à 09:02 par Maman. Enregistrer quand même ? » (après un coup d'œil au serveur, 1,5 s au plus). Hors ligne, deux prises → « 2 prises aujourd'hui » en couleur d'alerte.
+- Rappels : Réglages › Rappels (**parents**) ; libellé, dose, une heure par jour ; « Désactiver » plutôt que supprimer. Écrits directement sur le serveur (réglages rares) ; chargés avec le contexte (`ctx.reminders`, gardés hors ligne), Realtime sur `reminders`. Garde : lecture seule.
+- « Pas aujourd'hui » (`rappel_saute`) : visible par tous (« Vitamine D : pas aujourd'hui · par Mamie »), masque le bandeau pour la journée, n'entre dans aucun total. Déjà noté ailleurs (23505) : l'app reprend celui-là et le dit (avis d'information).
+- RDV : date future possible ; n'apparaît dans la journée qu'une fois passé (`eventsOnDay(…, now)`). **RDV futurs et « Pas aujourd'hui » n'entrent dans aucun calcul** : résumé 24 h, récap de la journée, stats 7 jours, « Qui a fait quoi », date de première saisie (`firstEventMs(events, now)`). Tests : `tests/calc-sante.test.js` ; e2e : `tests/e2e/sante.e2e.mjs`.
+
 ## Mode garde (rôle `garde`)
 - Barre d'actions : **Biberon / Couche / Dodo / +** (ni tétée ni tire-lait) ; le biberon est l'action forte.
 - Carte Repas sans badge de sein : le dernier repas, tous types confondus.
 - Peut regarder le chrono d'une tétée en cours, sans le piloter.
 - **Pilote le sommeil en cours, quel que soit son auteur** : Réveillée / Rendormie / Terminer, sieste ou nuit, et Annuler / Modifier l'heure pendant 15 min après (appliqué par le trigger). Ajoute des réveils à tout sommeil ; ne modifie ensuite que les siens.
 - Peut écrire des notes libres, commenter, répondre et réagir sur toutes les saisies (lecture seule pour le reste de celles des autres).
+- Santé : saisit température, médicament, RDV et soins (modifie les siens), « Donnée » et « Pas aujourd'hui » depuis le bandeau ; rappels en lecture seule.
 - Voit la photo de Cléa, mais ne peut pas la changer.
 - Pas d'export ; le bouton rond Réglages n'ouvre que « Cet appareil » (affichage, déconnexion).
 
