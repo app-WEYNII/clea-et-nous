@@ -127,8 +127,14 @@ Décisions :
   tous, masque le bandeau pour la journée.
 - Capture Pixel 7 : bandeau sommeil + bandeau rappel affichés ensemble.
 
-### Bloc B : croissance
-Croissance + courbe SVG.
+### Bloc B : croissance (codé le 10 déc. 2026 ; migration en attente du « go »)
+Croissance + courbe SVG. Arbitrages :
+- la garde saisit les pesées et ne modifie que les siennes ;
+- pas de courbes OMS ;
+- périmètre crânien et écart depuis la dernière pesée (« +180 g en 7 j ») ;
+- CHECK de forme en base (`events_croissance_check`) : essai à blanc 25/25
+  (`supabase/essais/bloc_b_essai_a_blanc.sql`), migration dans
+  `supabase/migrations/_proposition/`, appliquée seulement après le « go ».
 
 ### Bloc C : export
 Export JSON + impression de la semaine pour le pédiatre (CSS print + `window.print()`).

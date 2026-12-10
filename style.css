@@ -88,6 +88,9 @@
   --chart-caca: #CE9042;
   --chart-base: #E3DAD0;
   --chart-avg: #6F655C;
+  /* Croissance (bloc B) : une série par courbe ; teinte validée seule (chroma, luminosité,
+     contraste ≥ 3:1 sur la carte), jamais sur le même graphique qu'un thème. */
+  --chart-croissance: #00769A;
 
   --tt-on-bg: #F8EEE8;
   --tt-on-border: #D98A63;
@@ -176,6 +179,7 @@
   --chart-caca: #9C5D21;
   --chart-base: #2C2629;
   --chart-avg: #8E8070;
+  --chart-croissance: #2CA0C8;
 
   --tt-on-bg: #3A2419;
   --tt-on-border: #B97A58;
@@ -1250,6 +1254,11 @@ body.has-screen .toast { bottom: calc(max(var(--sheet-h), var(--bar-bottom) + va
 .chart-fill-caca { fill: var(--chart-caca); background: var(--chart-caca); }
 .chart-bg-repas { background: var(--chart-repas); }
 .chart-bg-repas-2 { background: var(--chart-repas-2); }
+/* Courbe de croissance : trait 2 px, points 8 px, anneau de 2 px couleur carte sur le point choisi */
+.chart-line { fill: none; stroke: var(--chart-croissance); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart-dot { fill: var(--chart-croissance); stroke: var(--surface); stroke-width: 2; }
+.chart-grid { stroke: var(--chart-base); stroke-width: 1; stroke-dasharray: 2 4; }
+.chart-ylabel { font-size: 11px; fill: var(--ink-2); font-family: inherit; font-variant-numeric: tabular-nums; }
 
 /* Répartition gauche / droite : 2 px de fond entre les deux parts */
 .split { display: flex; gap: 2px; height: 14px; margin-top: 6px; overflow: hidden; border-radius: 4px; }
@@ -1505,3 +1514,9 @@ button.reply-quote { text-decoration: underline; text-decoration-color: var(--li
 .input-big { min-height: 64px; font-size: 28px; font-weight: 700; text-align: center; }
 .field-stack { display: flex; flex-direction: column; gap: 8px; }
 .tl-fever .tl-title { color: var(--alert); font-weight: 700; }
+
+/* ---------- Croissance (V2, bloc B) ---------- */
+.croissance { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.croissance .card-chart { gap: 4px; }
+.growth-big { margin: 0; font-size: 30px; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; }
+[data-testid=sante-croissance] .btn-pair { grid-template-columns: 1fr 1fr; margin-top: 8px; }

@@ -34,7 +34,7 @@ js/
   sync.js            # file d'envoi, sync delta, Realtime, statut de synchro
   calc.js            # fonctions PURES (aucun accès DOM ni réseau)
   photo.js           # photo du bébé : compression, Storage, cache IndexedDB
-  ui/                # un module par écran ; icons.js : icônes SVG au trait ; notices.js : avis du serveur ; wake-prompt.js : « elle est réveillée ? » ; sante.js : santé (bloc A)
+  ui/                # un module par écran ; icons.js : icônes SVG au trait ; notices.js : avis du serveur ; wake-prompt.js : « elle est réveillée ? » ; sante.js : santé (bloc A) ; croissance.js : croissance (bloc B)
 icons/
 supabase/
   schema.sql         # script complet et rejouable
@@ -112,7 +112,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 | `tirage` | instant | `{ml, sein: "G"\|"D"\|"2"}` |
 | `sommeil` | endormissement / réveil (null = dort) | `{kind: "nuit"\|"sieste", kind_manuel: bool}` |
 | `reveil` | réveil / rendormissement (null = réveillée en ce moment) | `{cible, commentaire?}` : réveil **pendant** un sommeil, qui ne le clôt pas. `cible` = id d'un `sommeil` du même foyer et du même bébé (vérifié par le trigger, jamais modifiée). Un seul réveil ouvert par sommeil (index unique partiel). Jamais affiché seul : sous son sommeil |
-| `croissance` | date | `{poids_g?, taille_cm?}` |
+| `croissance` | date de la mesure (maintenant si c'est aujourd'hui, sinon midi) | `{poids_g?, taille_cm?, perimetre_cm?}` : au moins une valeur. Poids en grammes entiers, taille et périmètre crânien en cm (une décimale) |
 | `temperature` | instant | `{celsius}` |
 | `medicament` | instant | `{nom, dose, reminder_id?}` : `reminder_id` absent, `null` ou id d'un rappel du même foyer et du même bébé (vérifié par le trigger) |
 | `rdv` | date du RDV | `{categorie: "pediatre"\|"pmi"\|"vaccin"\|"autre", notes?}` |
@@ -184,7 +184,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - **Mode nuit : la même app en tamisé** (voir `design/DESIGN.md`). Fond `#000`, aucun blanc, les mêmes couleurs par thème mais assourdies. Cette règle **remplace** l'ancienne (« texte ambre ou rouge uniquement »). Automatique selon la plage nuit du foyer ; bascule manuelle Auto / Jour / Nuit dans Réglages › Cet appareil (mémorisée par appareil).
 - Mode jour : fond lin `#F6F1EA`, cartes blanches, sobre.
 - **Poids en kilos** à la virgule française (« 3,250 kg »), saisis et affichés ainsi partout ; stockés en **grammes** (`formatKg`, `kgInput`, `parseKg` dans `calc.js`). La taille reste en cm, saisie à la virgule (« 49,5 »).
-- **Limites** (`LIMITS`, `weightError`, `lengthError` dans `calc.js`) : poids de naissance 0,300 – 7,000 kg ; pesées 0,300 – 30,000 kg ; taille de naissance 35 – 65 cm ; mesures de croissance 30 – 130 cm. Vérifiées dans l'app seulement : **pas de contraintes en base** (décision du 10 déc. 2026).
+- **Limites** (`LIMITS`, `weightError`, `lengthError` dans `calc.js`) : poids de naissance 0,300 – 7,000 kg ; pesées 0,300 – 30,000 kg ; taille de naissance 35 – 65 cm ; mesures de croissance 30 – 130 cm ; périmètre crânien 25 – 60 cm (`headError`). Fiche de naissance (`babies`) : vérifiée dans l'app seulement, **pas de contrainte en base** (décision du 10 déc. 2026). Mesures de croissance (`events`) : un CHECK de **forme** aux limites larges (`events_croissance_check`, bloc B : 200 – 40 000 g entiers, taille 20 – 150 cm, PC 15 – 80 cm), les limites fines restant dans l'app.
 - Libellés avec le prénom : « Cléa s'endort » / « Cléa se réveille », « éveillée depuis… ».
 - L'app est pour la famille : **aucune mention médicale** (pas de « Indicateurs informatifs… »). Une température ≥ 38 °C est mise en évidence, sans commentaire médical.
 - L'app tourne sur **Safari iOS et Chrome Android** : chaque fonction avancée est testée avant usage.
@@ -229,13 +229,21 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - « Pas aujourd'hui » (`rappel_saute`) : visible par tous (« Vitamine D : pas aujourd'hui · par Mamie »), masque le bandeau pour la journée, n'entre dans aucun total. Déjà noté ailleurs (23505) : l'app reprend celui-là et le dit (avis d'information).
 - RDV : date future possible ; n'apparaît dans la journée qu'une fois passé (`eventsOnDay(…, now)`). **RDV futurs et « Pas aujourd'hui » n'entrent dans aucun calcul** : résumé 24 h, récap de la journée, stats 7 jours, « Qui a fait quoi », date de première saisie (`firstEventMs(events, now)`). Tests : `tests/calc-sante.test.js` ; e2e : `tests/e2e/sante.e2e.mjs`.
 
+## Croissance (V2, bloc B : `js/ui/croissance.js`)
+- Saisie depuis « + › Pesée / mesure » (tous les rôles) : poids en kg à la virgule, taille et périmètre crânien en cm, date (aujourd'hui par défaut, jamais dans le futur) ; une seule valeur suffit. Toast « Pesée enregistrée · 3,400 kg (+180 g en 7 j) », sans « Modifier l'heure » (la date se règle dans la saisie) ; modification depuis la journée ou l'écran Croissance (date comprise).
+- Écran Croissance (depuis Santé, « Voir les courbes ») : pour le poids, la taille et le périmètre crânien, la dernière valeur, l'écart avec la précédente (« +180 g en 7 j depuis la précédente », jours de Paris) et une courbe SVG faite main ; puis la liste des mesures. Écran Santé : section Croissance (dernière valeur + écart de chaque mesure).
+- Le poids et la taille de **naissance de la fiche** servent de premier point (s'il y a une date de naissance). **Pas de courbes de référence (OMS)** ni de commentaire : les mesures, telles quelles.
+- Courbe (`lineChart`, `js/ui/charts.js`) : une série, pas de légende ; trait 2 px, points 8 px ; axe vertical ajusté aux valeurs, repères (plus petite et plus grande valeur) dans une marge à gauche ; un tap montre la valeur la plus proche (la dernière par défaut) ; tableau pour les lecteurs d'écran. Teinte `--chart-croissance` (#00769A jour, #2CA0C8 nuit) validée seule (chroma, luminosité, contraste), jamais sur le même graphique qu'un thème.
+- Droits : la garde saisit les mesures et ne modifie que les siennes (règle générale du trigger, rien de spécifique).
+- **La croissance n'entre dans aucun total** et ne fait pas démarrer les moyennes des stats (`firstEventMs` l'ignore : une pesée est souvent notée après coup, à la naissance ou au RDV). Calculs : `growthSeries`, `growthGain`, `formatGain`, `ageAt`, `growthSummary` (`tests/calc-croissance.test.js`) ; e2e : `tests/e2e/croissance.e2e.mjs`.
+
 ## Mode garde (rôle `garde`)
 - Barre d'actions : **Biberon / Couche / Dodo / +** (ni tétée ni tire-lait) ; le biberon est l'action forte.
 - Carte Repas sans badge de sein : le dernier repas, tous types confondus.
 - Peut regarder le chrono d'une tétée en cours, sans le piloter.
 - **Pilote le sommeil en cours, quel que soit son auteur** : Réveillée / Rendormie / Terminer, sieste ou nuit, et Annuler / Modifier l'heure pendant 15 min après (appliqué par le trigger). Ajoute des réveils à tout sommeil ; ne modifie ensuite que les siens.
 - Peut écrire des notes libres, commenter, répondre et réagir sur toutes les saisies (lecture seule pour le reste de celles des autres).
-- Santé : saisit température, médicament, RDV et soins (modifie les siens), « Donnée » et « Pas aujourd'hui » depuis le bandeau ; rappels en lecture seule.
+- Santé : saisit température, médicament, RDV, soins et mesures de croissance (modifie les siens), « Donnée » et « Pas aujourd'hui » depuis le bandeau ; rappels en lecture seule.
 - Voit la photo de Cléa, mais ne peut pas la changer.
 - Pas d'export ; le bouton rond Réglages n'ouvre que « Cet appareil » (affichage, déconnexion).
 

@@ -32,10 +32,10 @@ test('poids : kilos à la virgule française, grammes en base', () => {
 
 import { weightError, lengthError, parseCm, LIMITS } from '../js/calc.js';
 
-test('limites : poids de naissance 0,300–7,000 kg, pesées 0,300–30,000 kg, taille de naissance 35–65 cm, mesures 30–130 cm', () => {
+test('limites : poids de naissance 0,300–7,000 kg, pesées 0,300–30,000 kg, taille de naissance 35–65 cm, mesures 30–130 cm, périmètre crânien 25–60 cm', () => {
   assert.deepEqual(LIMITS, {
     poidsNaissance: { min: 300, max: 7000 }, poidsPesee: { min: 300, max: 30000 },
-    tailleNaissance: { min: 35, max: 65 }, taille: { min: 30, max: 130 },
+    tailleNaissance: { min: 35, max: 65 }, taille: { min: 30, max: 130 }, perimetre: { min: 25, max: 60 },
   });
   // naissance
   for (const g of [300, 3250, 7000, null]) assert.equal(weightError(g, 'naissance'), null, `${g} accepté`);

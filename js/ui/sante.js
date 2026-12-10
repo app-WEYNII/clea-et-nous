@@ -11,6 +11,7 @@ import { openScreen } from './screen.js';
 import { showToast } from './toast.js';
 import { record, whenPicker, segmented } from './entries.js';
 import { openEventEdit } from './historique.js';
+import { growthRows, openCroissance, openMeasure } from './croissance.js';
 import * as sync from '../sync.js';
 import * as store from '../store.js';
 import {
@@ -275,7 +276,16 @@ export function openSante(ctx) {
       block('Médicaments', 'sante-meds', meds, 'Aucune prise ces 7 derniers jours.'),
       block('Températures', 'sante-temps', temps, 'Aucune température ces 7 derniers jours.'),
       block('Rendez-vous', 'sante-rdvs', rdvs, 'Aucun rendez-vous à venir.'),
-      block('Soins', 'sante-soins', soins, ''));
+      block('Soins', 'sante-soins', soins, ''),
+      h('section', { class: 'card card-list', 'data-testid': 'sante-croissance' },
+        h('h3', { class: 'card-title' }, 'Croissance'),
+        h('ul', { class: 'sante-list' }, ...(() => {
+          const rows = growthRows(ctx, events, now);
+          return rows.length ? rows : [h('li', { class: 'sante-empty' }, 'Aucune mesure pour l\'instant.')];
+        })()),
+        h('div', { class: 'btn-pair' },
+          h('button', { type: 'button', class: 'btn btn-neutral', 'data-testid': 'sante-croissance-ajouter', onclick: () => openMeasure(ctx) }, 'Nouvelle mesure'),
+          h('button', { type: 'button', class: 'btn btn-neutral', 'data-testid': 'sante-croissance-courbes', onclick: () => openCroissance(ctx) }, 'Voir les courbes'))));
   }
   render();
   return screen;

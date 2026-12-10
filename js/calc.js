@@ -727,6 +727,8 @@ export function describeEvent(e, nowMs, events = [], reminders = []) {
       return { title: 'Note', detail: String(d.texte || '').trim() };
     case 'temperature':
       return { title: 'Température', detail: formatCelsius(d.celsius) };
+    case 'croissance':
+      return { title: d.poids_g != null && d.taille_cm == null && d.perimetre_cm == null ? 'Pesée' : 'Mesure', detail: describeGrowth(d) };
     case 'medicament':
       return { title: String(d.nom || 'Médicament').trim(), detail: String(d.dose || '').trim() };
     case 'soin':
@@ -769,7 +771,9 @@ const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : nu
 export function firstEventMs(events, nowMs = Infinity) {
   let first = null;
   for (const e of events) {
-    if (!isData(e) || e.type === 'rappel_saute') continue;
+    // « Pas aujourd'hui » et mesures de croissance (souvent notées après coup, à la date de
+    // la pesée : à la naissance, chez le pédiatre…) ne font pas démarrer les moyennes.
+    if (!isData(e) || e.type === 'rappel_saute' || e.type === 'croissance') continue;
     const t = toMs(e.started_at);
     if (t > nowMs) continue;
     if (first == null || t < first) first = t;
@@ -1036,6 +1040,7 @@ export const LIMITS = {
   poidsPesee: { min: 300, max: 30000 },      // 0,300 – 30,000 kg
   tailleNaissance: { min: 35, max: 65 },     // cm
   taille: { min: 30, max: 130 },             // cm (mesures de croissance)
+  perimetre: { min: 25, max: 60 },           // cm (périmètre crânien, V2 bloc B)
 };
 
 /**
@@ -1278,4 +1283,117 @@ export function lastTemperature(events, nowMs, withinMs = DAY) {
     if (!best || t > toMs(best.started_at)) best = e;
   }
   return best;
+}
+
+// ---------- croissance (V2, bloc B) : poids, taille, périmètre crânien ----------
+// Une mesure = une saisie « croissance » : { poids_g?, taille_cm?, perimetre_cm? } (au moins
+// une). Le poids et la taille de naissance de la fiche servent de premier point. Aucune
+// courbe de référence, aucun commentaire : les mesures de Cléa, telles quelles.
+
+/** Clés de mesure : poids (grammes), taille et périmètre crânien (cm). */
+export const GROWTH = {
+  poids: { key: 'poids_g', label: 'Poids', unit: 'kg' },
+  taille: { key: 'taille_cm', label: 'Taille', unit: 'cm' },
+  perimetre: { key: 'perimetre_cm', label: 'Périmètre crânien', unit: 'cm' },
+};
+
+/** Vérifie un périmètre crânien (cm, null = non renseigné) ; message d'erreur ou null. */
+export function headError(cm) {
+  if (cm === null) return null;
+  const { min, max } = LIMITS.perimetre;
+  if (Number.isFinite(cm) && cm >= min && cm <= max) return null;
+  return `Périmètre crânien : entre ${min} et ${max} cm.`;
+}
+
+/** 49.5 → « 49,5 cm » ; 52 → « 52 cm » ; null → ''. */
+export function formatCm(cm) {
+  const n = Number(cm);
+  if (cm == null || cm === '' || !Number.isFinite(n)) return '';
+  return `${String(Math.round(n * 10) / 10).replace('.', ',')}${NBSP}cm`;
+}
+
+/** Valeur lisible d'une mesure : « 3,450 kg », « 52 cm ». */
+export const formatGrowth = (kind, v) => (kind === 'poids' ? formatKg(v) : formatCm(v));
+
+/** « 3,450 kg, taille 52 cm, PC 36 cm » (détail d'une saisie de croissance). */
+export function describeGrowth(data = {}) {
+  return [
+    data.poids_g != null ? formatKg(data.poids_g) : null,
+    data.taille_cm != null ? `taille ${formatCm(data.taille_cm)}` : null,
+    data.perimetre_cm != null ? `PC ${formatCm(data.perimetre_cm)}` : null,
+  ].filter(Boolean).join(', ');
+}
+
+/**
+ * Série d'une mesure, de la plus ancienne à la plus récente : les saisies « croissance »
+ * déjà passées (hors supprimées, de ce bébé) qui la renseignent, précédées du point de
+ * naissance de la fiche (poids et taille, s'il y a une date de naissance).
+ * @param {'poids'|'taille'|'perimetre'} kind
+ * @returns {{ ms: number, value: number, event: object|null, birth: boolean }[]}
+ */
+export function growthSeries(events, baby, kind, nowMs = Infinity) {
+  const { key } = GROWTH[kind];
+  const pts = [];
+  for (const e of events) {
+    if (e.type !== 'croissance' || e.deleted_at) continue;
+    if (baby?.id && e.baby_id && e.baby_id !== baby.id) continue;
+    const v = Number(e.data?.[key]);
+    const t = toMs(e.started_at);
+    if (e.data?.[key] == null || !Number.isFinite(v) || t > nowMs) continue;
+    pts.push({ ms: t, value: v, event: e, birth: false });
+  }
+  const birthKey = { poids: 'birth_weight_g', taille: 'birth_length_cm' }[kind];
+  const birthMs = baby?.birth_at ? toMs(baby.birth_at) : null;
+  const birthV = birthKey ? Number(baby?.[birthKey]) : NaN;
+  if (birthMs != null && baby?.[birthKey] != null && Number.isFinite(birthV) && birthMs <= nowMs) {
+    pts.push({ ms: birthMs, value: birthV, event: null, birth: true });
+  }
+  // À instant égal, la saisie passe après la fiche (elle est plus récente).
+  return pts.sort((a, b) => a.ms - b.ms || Number(a.event != null) - Number(b.event != null));
+}
+
+/**
+ * Écart entre les deux derniers points d'une série : { delta, days, from, to }, ou null
+ * s'il y a moins de deux points. days : jours calendaires de Paris entre les deux.
+ */
+export function growthGain(series) {
+  if (!series || series.length < 2) return null;
+  const from = series[series.length - 2];
+  const to = series[series.length - 1];
+  return { delta: to.value - from.value, days: dayNumber(to.ms) - dayNumber(from.ms), from, to };
+}
+
+/** « +180 g en 7 j », « −50 g en 2 j », « +1,5 cm en 14 j », « +20 g le même jour ». */
+export function formatGain(kind, gain) {
+  if (!gain) return '';
+  const sign = gain.delta > 0 ? '+' : gain.delta < 0 ? '−' : '±';
+  const abs = Math.abs(gain.delta);
+  const amount = kind === 'poids'
+    ? `${sign}${Math.round(abs)}${NBSP}g`
+    : `${sign}${String(Math.round(abs * 10) / 10).replace('.', ',')}${NBSP}cm`;
+  return `${amount} ${gain.days > 0 ? `en ${gain.days}${NBSP}j` : 'le même jour'}`;
+}
+
+/**
+ * Âge à un instant, depuis la naissance : « naissance », « 12 j », « 5 sem. », « 4 mois ».
+ * Jours calendaires de Paris ; null sans date de naissance.
+ */
+export function ageAt(birthMs, ms) {
+  if (birthMs == null || !Number.isFinite(birthMs)) return null;
+  const days = dayNumber(ms) - dayNumber(birthMs);
+  if (days <= 0) return 'naissance';
+  if (days < 30) return `${days}${NBSP}j`;
+  if (days < 91) return `${Math.floor(days / 7)}${NBSP}sem.`;
+  const b = parisParts(birthMs);
+  const p = parisParts(ms);
+  const months = (p.y - b.y) * 12 + (p.mo - b.mo) - (p.d < b.d ? 1 : 0);
+  return `${months}${NBSP}mois`;
+}
+
+/** Dernière mesure de chaque sorte (poids, taille, PC) et son écart avec la précédente. */
+export function growthSummary(events, baby, nowMs = Infinity) {
+  return Object.keys(GROWTH).map((kind) => {
+    const series = growthSeries(events, baby, kind, nowMs);
+    return { kind, series, last: series[series.length - 1] || null, gain: growthGain(series) };
+  });
 }

@@ -33,6 +33,8 @@ const PATHS = {
   cordon: '<circle cx="12" cy="12" r="8"/><path d="M12 9.5a2.5 2.5 0 1 0 2.5 2.5"/>',
   ciseaux: '<circle cx="6" cy="7" r="2.5"/><circle cx="6" cy="17" r="2.5"/><path d="M8.2 8.3L20 17M8.2 15.7L20 7"/>',
   coeur: '<path d="M12 20s-7.5-4.6-7.5-10.2A4.2 4.2 0 0 1 12 7.3a4.2 4.2 0 0 1 7.5 2.5C19.5 15.4 12 20 12 20z"/>',
+  // Croissance (V2, bloc B) : pèse-bébé à cadran
+  balance: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M8.5 13.5a3.5 3.5 0 0 1 7 0M12 13.5l1.6-1.6M8 4h8"/>',
 };
 
 /**

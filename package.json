@@ -5,7 +5,7 @@
   "description": "Dépendances de DÉVELOPPEMENT uniquement (tests). L'app n'a aucune étape de build et ne charge aucun de ces paquets.",
   "scripts": {
     "test": "node --test tests/",
-    "e2e": "node --test --test-concurrency=1 tests/e2e/sync.e2e.mjs tests/e2e/ui.e2e.mjs tests/e2e/tetee-sommeil.e2e.mjs tests/e2e/garde-historique.e2e.mjs tests/e2e/stats.e2e.mjs tests/e2e/echanges-photo.e2e.mjs tests/e2e/sommeil-reveils.e2e.mjs tests/e2e/reveil-question.e2e.mjs tests/e2e/sante.e2e.mjs tests/e2e/captures.e2e.mjs"
+    "e2e": "node --test --test-concurrency=1 tests/e2e/sync.e2e.mjs tests/e2e/ui.e2e.mjs tests/e2e/tetee-sommeil.e2e.mjs tests/e2e/garde-historique.e2e.mjs tests/e2e/stats.e2e.mjs tests/e2e/echanges-photo.e2e.mjs tests/e2e/sommeil-reveils.e2e.mjs tests/e2e/reveil-question.e2e.mjs tests/e2e/sante.e2e.mjs tests/e2e/croissance.e2e.mjs tests/e2e/captures.e2e.mjs"
   },
   "devDependencies": {
     "bcryptjs": "3.0.3",

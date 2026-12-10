@@ -9,6 +9,7 @@ import { h, canEdit, authorName } from './dom.js';
 import { icon } from './icons.js';
 import { openScreen } from './screen.js';
 import { openSheet } from './sheet.js';
+import { measureFields } from './croissance.js';
 import { showToast } from './toast.js';
 import { segmented, COULEURS, CONSISTANCES } from './entries.js';
 import { socialBlock, onLongPress, openReactionPicker, openThread } from './social.js';
@@ -318,9 +319,9 @@ async function openEdit(ctx, event) {
 
   const day = parisDay(toMs(e.started_at));
   const start = timeField(e.type === 'sommeil' ? 'Endormissement' : 'Heure', toMs(e.started_at), 'edit-debut');
-  // RDV : la date aussi (il peut être à venir).
+  // RDV (il peut être à venir) et mesure de croissance (souvent notée après coup) : la date aussi.
   const p = parisParts(toMs(e.started_at));
-  const rdvDate = e.type === 'rdv'
+  const rdvDate = e.type === 'rdv' || e.type === 'croissance'
     ? h('input', { type: 'date', class: 'input', value: `${p.y}-${pad2(p.mo)}-${pad2(p.d)}`, 'aria-label': 'Date', 'data-testid': 'edit-date' })
     : null;
   const end = e.ended_at
@@ -336,6 +337,7 @@ async function openEdit(ctx, event) {
   let medNom = null;
   let medDose = null;
   let rdvNotes = null;
+  let measure = null;
   const textInput = (label, value, testid, max = 100) => {
     const input = h('input', { type: 'text', class: 'input', maxlength: String(max), autocomplete: 'off', 'aria-label': label, 'data-testid': testid });
     input.value = value ?? '';
@@ -388,6 +390,10 @@ async function openEdit(ctx, event) {
       rdvNotes.value = d.notes || '';
       fields.push(h('div', { class: 'field' }, h('p', { class: 'field-label' }, 'Notes'), rdvNotes));
       break;
+    case 'croissance':
+      measure = measureFields(d);
+      fields.push(measure.el);
+      break;
     default: break;
   }
   fields.push(comment.field);
@@ -409,7 +415,7 @@ async function openEdit(ctx, event) {
     const endMs = end ? wallTimeOnDay(day, end.input.value, startMs) : null;
     if (end && endMs == null) { error.textContent = 'Heure de fin invalide.'; return; }
     // Un RDV peut être à venir ; le reste a forcément déjà eu lieu.
-    if (!rdvDate && (startMs > Date.now() || (endMs && endMs > Date.now()))) { error.textContent = "Cette heure n'est pas encore passée."; return; }
+    if (e.type !== 'rdv' && (startMs > Date.now() || (endMs && endMs > Date.now()))) { error.textContent = "Cette heure n'est pas encore passée."; return; }
 
     let patch = { id: e.id, started_at: iso(startMs) };
     if (e.type === 'tetee') {
@@ -441,6 +447,11 @@ async function openEdit(ctx, event) {
         d.dose = medDose.input.value.trim() || undefined;
       }
       if (rdvNotes) d.notes = rdvNotes.value.trim() || undefined;
+      if (measure) {
+        const r = measure.read();
+        if (r.error) { error.textContent = r.error; return; }
+        for (const k of ['poids_g', 'taille_cm', 'perimetre_cm']) d[k] = r.data[k];
+      }
       if (e.type === 'couche' && !d.caca) { delete d.couleur; delete d.consistance; }
       patch.data = withComment(Object.fromEntries(Object.entries(d).filter(([, v]) => v !== undefined)), comment.input.value);
     }
