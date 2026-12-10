@@ -83,10 +83,40 @@ Ensuite, déploie avec le skill deployer-pwa.
 - Lancer une tétée sur un téléphone, verrouiller l'écran 10 min, rouvrir : le chrono est juste sur les deux.
 - Une nuit de test à blanc en mode nuit : rien n'éblouit.
 
-## V2 (une phase par ligne, même format de prompt)
-1. Santé : température, médicaments + table reminders + bandeau de rappel, RDV, soins.
-2. Croissance + courbe SVG.
-3. Vue 7 jours (jours calendaires) + export JSON + impression de la semaine pour le pédiatre.
+## V2 : 4 blocs, dans cet ordre (0, A, B, C)
+Règles de chaque bloc :
+1. **Avant de coder** : plan (fonctionnalités, tables / colonnes Supabase, policies RLS, écrans touchés), puis validation.
+2. Migrations Supabase **uniquement additives** (pas de DROP, pas de changement de type sur l'existant) ; RLS activée + policies sur chaque nouvelle table. Chaque migration est versionnée dans `supabase/migrations/` et reportée dans `schema.sql`.
+3. Pour chaque fonctionnalité : droits du rôle `parent` et du rôle `garde` (lecture / saisie / rien), **appliqués côté RLS / trigger**, pas seulement dans l'interface ; tests dans `verif_rls.sql`.
+4. Ne rien casser de la v1.1 (OTP, notes, réponses / réactions, stats 7 jours, photo, poids en kg) ; incrémenter la version du service worker.
+5. Fin de bloc : **STOP**, rapport (fait, migrations, policies, tests et comment, reste à tester sur iPhone / Android, TODO). Validation, tag, puis bloc suivant.
+6. Mettre à jour CLAUDE.md et PROMPTS.md à chaque bloc.
+
+### Bloc 0 : sommeil (fait le 10 déc. 2026, en attente de validation)
+```
+Lis CLAUDE.md. V2, bloc 0 — Sommeil (sieste / dodo) :
+- compteur bien visible (bandeau permanent sur l'accueil) quand un sommeil est en cours, avec
+  le temps écoulé et un bouton pour l'arrêter ; calculé depuis l'heure de début enregistrée
+  dans Supabase (juste après réouverture, visible sur tous les téléphones, garde comprise) ;
+- noter un réveil SANS clore le sommeil : heure de réveil + rendormissement (ou durée), note
+  optionnelle ; la garde ferme ou retire un réveil OUVERT noté par un autre (même règle que le
+  sommeil : en cours ou fermé depuis moins de 15 min) ;
+- historique et stats 7 jours : durée totale, temps réellement dormi, nombre de réveils ;
+- un seul sommeil en cours : si un autre téléphone l'a déjà lancé, l'app le montre ;
+- un refus ou une neutralisation du serveur s'affiche (toast d'erreur), pour toutes les saisies.
+```
+Choix validés : réveil = saisie séparée de type `reveil` (pas un tableau dans le sommeil) ;
+`events_type_check` supprimée puis recréée dans une transaction pour ajouter `reveil` ;
+fenêtre de 15 min pour la garde (colonne `closed_at`, heure serveur).
+
+### Bloc A : santé
+Température, médicaments + table reminders + bandeau de rappel, RDV, soins.
+
+### Bloc B : croissance
+Croissance + courbe SVG.
+
+### Bloc C : export
+Export JSON + impression de la semaine pour le pédiatre (CSS print + `window.print()`).
 
 ## V3
 Journal et « premières fois » avec photos compressées (Storage), sélecteur multi-bébés, éventuellement push.

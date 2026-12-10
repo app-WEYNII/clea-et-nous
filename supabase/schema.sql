@@ -72,10 +72,14 @@ create table if not exists public.events (
   created_at   timestamptz not null default now(),
   updated_at   timestamptz not null default now(),          -- posé par trigger, jamais par le client
   deleted_at   timestamptz,                                 -- suppression douce uniquement
+  closed_at    timestamptz,                                 -- trigger : dernier changement de ended_at / deleted_at
   constraint events_baby_fk foreign key (household_id, baby_id)
     references public.babies (household_id, id),
   constraint events_ended_after_started check (ended_at is null or ended_at >= started_at)
 );
+
+-- Base déjà créée : colonnes ajoutées ensuite (script rejouable).
+alter table public.events add column if not exists closed_at timestamptz;
 
 create table if not exists public.reminders (
   id           uuid primary key default gen_random_uuid(),
@@ -111,7 +115,14 @@ alter table public.household_members add constraint household_members_role_check
 alter table public.events drop constraint if exists events_type_check;
 alter table public.events add constraint events_type_check
   check (type in ('couche', 'tetee', 'biberon', 'tirage', 'sommeil', 'croissance',
-                  'temperature', 'medicament', 'rdv', 'soin', 'note', 'reponse', 'reaction'));
+                  'temperature', 'medicament', 'rdv', 'soin', 'note', 'reponse', 'reaction',
+                  'reveil'));
+
+-- Réveil pendant un sommeil (sans le clore) : data.cible = id du sommeil (même foyer,
+-- même bébé, vérifié par le trigger).
+alter table public.events drop constraint if exists events_reveil_check;
+alter table public.events add constraint events_reveil_check
+  check (type <> 'reveil' or coalesce(data->>'cible', '') <> '');
 
 -- Réponses et réactions : data.cible = id de la saisie visée (même foyer, vérifié par le
 -- trigger) ; réponse de 1 à 500 caractères ; réaction parmi 6 émojis fixes.
@@ -147,6 +158,9 @@ create unique index if not exists events_one_reaction on public.events
   where type = 'reaction' and deleted_at is null;
 create unique index if not exists events_one_sommeil_en_cours on public.events (baby_id)
   where type = 'sommeil' and ended_at is null and deleted_at is null;
+-- Un seul réveil ouvert (pas encore rendormie) par sommeil
+create unique index if not exists events_one_reveil_ouvert on public.events ((data->>'cible'))
+  where type = 'reveil' and ended_at is null and deleted_at is null;
 
 create index if not exists reminders_baby_idx on public.reminders (household_id, baby_id);
 
@@ -158,6 +172,8 @@ returns trigger
 language plpgsql
 set search_path = ''
 as $$
+declare
+  pilotage boolean;
 begin
   -- Horloge du serveur uniquement : c'est la référence de la sync delta.
   new.updated_at := now();
@@ -167,9 +183,9 @@ begin
     new.created_at   := old.created_at;
     new.household_id := old.household_id;
 
-    -- Réponses et réactions : seul leur auteur les modifie ou les retire, parents compris.
-    -- Leur type, leur cible et le message qu'elles citent (reponse_a) ne changent jamais.
     if old.type in ('reponse', 'reaction') then
+      -- Réponses et réactions : seul leur auteur les modifie ou les retire, parents compris.
+      -- Leur type, leur cible et le message qu'elles citent (reponse_a) ne changent jamais.
       if (select auth.uid()) is not null and old.created_by is distinct from (select auth.uid()) then
         raise exception 'Seul son auteur peut modifier ou retirer une réponse ou une réaction'
           using errcode = '42501';
@@ -181,53 +197,95 @@ begin
                      || case when old.data ? 'reponse_a'
                           then jsonb_build_object('reponse_a', old.data->'reponse_a')
                           else '{}'::jsonb end;
-      return new;
-    end if;
-    -- Une saisie ne devient pas une réponse ou une réaction.
-    if new.type in ('reponse', 'reaction') then
-      new.type := old.type;
-    end if;
+    else
+      -- Une saisie ne devient pas une réponse ou une réaction.
+      if new.type in ('reponse', 'reaction') then
+        new.type := old.type;
+      end if;
 
-    -- Un membre non parent (garde) sur la saisie d'un autre : il ne peut que la
-    -- commenter. Tout le reste reprend sa valeur d'origine (la RLS ne sait pas
-    -- restreindre une seule clé d'un jsonb). Sans utilisateur (postgres, service) : rien.
-    if (select auth.uid()) is not null
-       and old.created_by is distinct from (select auth.uid())
-       and not private.is_parent(old.household_id) then
-      new.baby_id    := old.baby_id;
-      new.type       := old.type;
-      new.started_at := old.started_at;
-      new.ended_at   := old.ended_at;
-      new.deleted_at := old.deleted_at;
-      new.data := case
-        when coalesce(new.data->>'commentaire', '') = '' then old.data - 'commentaire'
-        else (old.data - 'commentaire') || jsonb_build_object('commentaire', new.data->>'commentaire')
-      end;
+      -- Un membre non parent (garde) sur la saisie d'un autre : il ne peut que la
+      -- commenter. Tout le reste reprend sa valeur d'origine (la RLS ne sait pas
+      -- restreindre une seule clé d'un jsonb). Sans utilisateur (postgres, service) : rien.
+      -- Exception « pilotage » : un sommeil ou un réveil EN COURS, ou fermé / retiré depuis
+      -- moins de 15 min (closed_at, heure serveur) : la garde peut l'arrêter ou le rouvrir
+      -- (ended_at), changer sieste / nuit (sommeil), retirer ou remettre un réveil (deleted_at).
+      if (select auth.uid()) is not null
+         and old.created_by is distinct from (select auth.uid())
+         and not private.is_parent(old.household_id) then
+        pilotage := old.type in ('sommeil', 'reveil')
+          and ((old.ended_at is null and old.deleted_at is null)
+               or old.closed_at > now() - interval '15 minutes');
+        new.baby_id    := old.baby_id;
+        new.type       := old.type;
+        new.started_at := old.started_at;
+        if not pilotage then
+          new.ended_at := old.ended_at;
+        end if;
+        if not (pilotage and old.type = 'reveil') then
+          new.deleted_at := old.deleted_at;
+        end if;
+        new.data := (old.data - 'commentaire'
+                     - case when pilotage and old.type = 'sommeil' then array['kind', 'kind_manuel'] else '{}'::text[] end)
+          || case when pilotage and old.type = 'sommeil'
+               then jsonb_strip_nulls(jsonb_build_object('kind', new.data->'kind', 'kind_manuel', new.data->'kind_manuel'))
+               else '{}'::jsonb end
+          || case when coalesce(new.data->>'commentaire', '') = '' then '{}'::jsonb
+               else jsonb_build_object('commentaire', new.data->>'commentaire') end;
+      end if;
+
+      -- Le sommeil visé par un réveil ne change jamais.
+      if old.type = 'reveil' then
+        new.data := (coalesce(new.data, '{}'::jsonb) - 'cible') || jsonb_build_object('cible', old.data->'cible');
+      end if;
     end if;
   end if;
 
-  -- Création d'une réponse / réaction : elle vise une saisie (ni réponse, ni réaction) du
-  -- même foyer. La lecture passe par la RLS : on ne voit que les saisies de son foyer.
-  if tg_op = 'INSERT' and new.type in ('reponse', 'reaction') then
-    if not exists (
-      select 1 from public.events c
-      where c.id::text = new.data->>'cible'
-        and c.household_id = new.household_id
-        and c.type not in ('reponse', 'reaction')
-    ) then
-      raise exception 'Saisie visée introuvable dans ce foyer' using errcode = '23503';
+  if tg_op = 'INSERT' then
+    -- Création d'une réponse / réaction : elle vise une saisie (ni réponse, ni réaction) du
+    -- même foyer. La lecture passe par la RLS : on ne voit que les saisies de son foyer.
+    if new.type in ('reponse', 'reaction') then
+      if not exists (
+        select 1 from public.events c
+        where c.id::text = new.data->>'cible'
+          and c.household_id = new.household_id
+          and c.type not in ('reponse', 'reaction')
+      ) then
+        raise exception 'Saisie visée introuvable dans ce foyer' using errcode = '23503';
+      end if;
+      -- Réponse à une réponse : le fil reste à plat sous la saisie ; data.reponse_a cite
+      -- une réponse du même fil (même cible, même foyer).
+      if new.type = 'reponse' and coalesce(new.data->>'reponse_a', '') <> '' and not exists (
+        select 1 from public.events r
+        where r.id::text = new.data->>'reponse_a'
+          and r.type = 'reponse'
+          and r.household_id = new.household_id
+          and r.data->>'cible' = new.data->>'cible'
+      ) then
+        raise exception 'Réponse citée introuvable dans ce fil' using errcode = '23503';
+      end if;
     end if;
-    -- Réponse à une réponse : le fil reste à plat sous la saisie ; data.reponse_a cite
-    -- une réponse du même fil (même cible, même foyer).
-    if new.type = 'reponse' and coalesce(new.data->>'reponse_a', '') <> '' and not exists (
-      select 1 from public.events r
-      where r.id::text = new.data->>'reponse_a'
-        and r.type = 'reponse'
-        and r.household_id = new.household_id
-        and r.data->>'cible' = new.data->>'cible'
+    -- Un réveil vise un sommeil du même foyer et du même bébé.
+    if new.type = 'reveil' and not exists (
+      select 1 from public.events s
+      where s.id::text = new.data->>'cible'
+        and s.household_id = new.household_id
+        and s.baby_id = new.baby_id
+        and s.type = 'sommeil'
     ) then
-      raise exception 'Réponse citée introuvable dans ce fil' using errcode = '23503';
+      raise exception 'Sommeil visé introuvable' using errcode = '23503';
     end if;
+  end if;
+
+  -- closed_at : posé par le serveur quand ended_at ou deleted_at change (après les
+  -- restrictions ci-dessus). Un client ne peut pas le choisir ; postgres / service : libre.
+  if tg_op = 'INSERT' then
+    if (select auth.uid()) is not null then
+      new.closed_at := case when new.ended_at is not null or new.deleted_at is not null then now() end;
+    end if;
+  elsif new.ended_at is distinct from old.ended_at or new.deleted_at is distinct from old.deleted_at then
+    new.closed_at := now();
+  elsif (select auth.uid()) is not null then
+    new.closed_at := old.closed_at;
   end if;
   return new;
 end;

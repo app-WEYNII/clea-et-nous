@@ -9,11 +9,11 @@ import * as sync from '../sync.js';
 import {
   lastEvent, summary24h, elapsedParts, formatElapsed, feedingLevel, describeCouche, describeEvent,
   toMs, ongoing, nextBreast, lastSein, teteeState, formatChrono, formatDuration, formatClock, formatWhen,
-  awakeMs, nightBounds, nightWakings, parisDay, plural, isSocial, HOUR, DAY,
+  awakeMs, nightBounds, nightWakings, parisDay, plural, isEntry, sleepState, HOUR, DAY,
 } from '../calc.js';
 import { openCouche, openBiberon, openPlus } from './entries.js';
 import { openTetee, openTeteeScreen, openManualTetee, SEIN, SEIN_NOM } from './tetee.js';
-import { toggleSommeil, babyName, KIND_LABEL } from './sommeil.js';
+import { toggleSommeil, endSleep, startWaking, resumeSleep, babyName, KIND_LABEL } from './sommeil.js';
 import { openStatDetail, openStats } from './stats.js';
 import { keepAwake } from './wakelock.js';
 import { openHistorique } from './historique.js';
@@ -30,6 +30,7 @@ let stopChange = null;
 let tick = null;
 let chronoTick = null;
 let running = null;      // tétée en cours affichée dans la carte Repas
+let sleepingNow = null;  // { sleep, events } : sommeil en cours affiché dans le bandeau
 let signOutHandler = null;
 let head = null;         // éléments de l'en-tête mis à jour au rendu
 
@@ -46,6 +47,7 @@ export function renderHome(el, context, { onSignOut }) {
   head = header();
   root.replaceChildren(
     h('div', { class: 'home', 'data-testid': 'home' }, head.el, h('div', { class: 'home-cards' })),
+    h('div', { class: 'sleep-banner-slot' }),
     actionBar());
   mountSyncStatus(head.status);
   stopChange = sync.onChange(refresh);
@@ -69,6 +71,8 @@ export function unmountHome() {
   document.removeEventListener('visibilitychange', refresh);
   keepAwake(false);
   running = null;
+  sleepingNow = null;
+  delete document.body.dataset.sleep;
   root = null;
 }
 
@@ -89,6 +93,9 @@ async function refresh() {
     h('div', { class: 'card-pair' }, sleepCard(events, now, sleeping), coucheCard(events, now)),
     todayCard(events, now));
   updateBar(Boolean(running), Boolean(sleeping));
+  sleepingNow = sleeping ? { sleep: sleeping, events } : null;
+  root.querySelector('.sleep-banner-slot').replaceChildren(...(sleeping ? [sleepBanner(sleeping)] : []));
+  if (sleeping) document.body.dataset.sleep = 'on'; else delete document.body.dataset.sleep;
   updateChrono();
 }
 
@@ -230,8 +237,9 @@ function runningCard(t) {
     h('span', { class: 'meta-end meta-link' }, 'Ouvrir le chrono')));
 }
 
-/** Met à jour les chiffres du chrono sans reconstruire l'écran. */
+/** Met à jour les chiffres du chrono (tétée et bandeau de sommeil) sans reconstruire l'écran. */
 function updateChrono() {
+  updateSleepBanner();
   const el = root?.querySelector('[data-testid=chrono]');
   if (!el || !running) return;
   const st = teteeState(running, Date.now());
@@ -244,6 +252,76 @@ function updateChrono() {
   el.querySelector('[data-chrono=lead]').textContent = st.paused
     ? 'Tétée en pause'
     : `Tétée en cours, sein ${SEIN[st.activeSein]}`;
+}
+
+// ---------- bandeau de sommeil (permanent tant qu'elle dort) ----------
+// Calculé à partir des heures enregistrées (started_at du sommeil, des réveils) : juste après
+// fermeture / réouverture de l'app et identique sur tous les téléphones, garde comprise.
+
+function sleepBanner(sleep) {
+  const by = authorName(ctx, sleep);
+  const kind = sleep.data?.kind === 'nuit' ? 'nuit' : 'sieste';
+  const waking = h('button', {
+    type: 'button', class: 'sb-btn', 'data-testid': 'sleep-waking',
+    onclick: () => {
+      const st = sleepState(sleep, sleepingNow?.events || [], Date.now());
+      return st.open ? resumeSleep(ctx, st.open) : startWaking(ctx, sleep);
+    },
+  });
+  const stop = h('button', {
+    type: 'button', class: 'sb-btn sb-btn-strong', 'data-testid': 'sleep-stop',
+    'aria-label': `Terminer : ${babyName(ctx)} se réveille`,
+    onclick: () => endSleep(ctx, sleep),
+  }, 'Terminer');
+  return h('section', {
+    class: 'sleep-banner', 'data-testid': 'sleep-banner', 'data-id': sleep.id, 'data-kind': kind,
+    'aria-label': 'Sommeil en cours',
+  },
+  h('button', { type: 'button', class: 'sb-main', onclick: () => openStatDetail(ctx, 'sommeil'), 'aria-live': 'off' },
+    h('span', { class: 'sb-icon', 'data-sleep': 'icon' }),
+    h('span', { class: 'sb-text' },
+      h('span', { class: 'sb-title' },
+        h('span', { 'data-sleep': 'label' }), ' ',
+        h('span', { class: 'sb-chrono', 'data-sleep': 'chrono' })),
+      h('span', { class: 'sb-detail', 'data-sleep': 'detail' }),
+      h('span', { class: 'sr-only', 'data-sleep': 'by' }, by ? `lancé par ${by}` : ''))),
+  h('div', { class: 'sb-actions' }, waking, stop));
+}
+
+function updateSleepBanner() {
+  const el = root?.querySelector('[data-testid=sleep-banner]');
+  if (!el || !sleepingNow) return;
+  const { sleep, events } = sleepingNow;
+  const now = Date.now();
+  const st = sleepState(sleep, events, now);
+  const kind = sleep.data?.kind === 'nuit' ? 'nuit' : 'sieste';
+  const awake = Boolean(st.open);
+  el.dataset.state = awake ? 'reveillee' : 'dort';
+  const set = (k, v) => { const x = el.querySelector(`[data-sleep=${k}]`); if (x.textContent !== v) x.textContent = v; };
+  if (el.dataset.icon !== String(awake)) {
+    el.dataset.icon = String(awake);
+    el.querySelector('[data-sleep=icon]').replaceChildren(icon(awake ? 'soleil' : 'lune', 22));
+  }
+  const reveils = st.wakings ? ` · ${plural(st.wakings, 'réveil')}` : '';
+  if (awake) {
+    set('label', 'Réveillée');
+    set('chrono', formatChrono(now - st.openSinceMs));
+    set('detail', `${KIND_LABEL[kind]} · dormi ${formatDuration(st.sleptMs)}${reveils}`);
+  } else {
+    set('label', KIND_LABEL[kind]);
+    set('chrono', formatChrono(st.totalMs));
+    set('detail', st.wakings
+      ? `dormi ${formatDuration(st.sleptMs)}${reveils}`
+      : `depuis ${formatClock(toMs(sleep.started_at))}`);
+  }
+  const btn = el.querySelector('[data-testid=sleep-waking]');
+  const label = awake ? 'Rendormie' : 'Réveillée';
+  if (btn.textContent !== label) {
+    btn.textContent = label;
+    btn.setAttribute('aria-label', awake
+      ? `${babyName(ctx)} s'est rendormie`
+      : `${babyName(ctx)} se réveille un moment (le sommeil continue)`);
+  }
 }
 
 // ---------- cartes Sommeil et Couche ----------
@@ -264,9 +342,10 @@ function sleepCard(events, now, sleeping) {
   // Elle dort : le type en pastille (« Sieste » / « Nuit ») et l'heure d'endormissement.
   let detail;
   if (sleeping) {
+    const st = sleepState(sleeping, events, now);
     detail = h('span', { class: 'card-detail card-detail-row' },
       h('span', { class: 'kind-pill', 'data-kind': kind, 'data-testid': 'sleep-kind-pill' }, KIND_LABEL[kind]),
-      `depuis ${formatClock(toMs(sleeping.started_at))}`);
+      st.open ? 'réveillée' : st.wakings ? plural(st.wakings, 'réveil') : `depuis ${formatClock(toMs(sleeping.started_at))}`);
   } else {
     detail = h('span', { class: 'card-detail' }, wakings
       ? `${plural(wakings, 'réveil')} ${night.current ? 'cette nuit' : 'la nuit dernière'}`
@@ -298,7 +377,7 @@ function coucheCard(events, now) {
 const THEME_OF = { tetee: 'repas', biberon: 'repas', tirage: 'repas', sommeil: 'sommeil', couche: 'couche' };
 
 /** Libellé court d'une saisie récente : « Couche · pipi + caca », « Tétée · 18 min », « Endormie ». */
-function recentText(e, now) {
+function recentText(e, now, events) {
   const d = e.data || {};
   switch (e.type) {
     case 'couche': return `Couche · ${describeCouche(d)}`;
@@ -307,7 +386,7 @@ function recentText(e, now) {
     case 'tetee': return e.ended_at ? `Tétée · ${formatDuration(teteeState(e, now).totalMs)}` : 'Tétée · en cours';
     case 'sommeil':
       if (!e.ended_at) return 'Endormie';
-      return `${d.kind === 'nuit' ? 'Nuit' : 'Sieste'} · ${formatDuration(toMs(e.ended_at) - toMs(e.started_at))}`;
+      return `${d.kind === 'nuit' ? 'Nuit' : 'Sieste'} · ${formatDuration(sleepState(e, events, now).sleptMs)}`;
     case 'note': return `Note · ${d.texte || ''}`;
     default: return describeEvent(e, now).title;
   }
@@ -329,7 +408,7 @@ function todayCard(events, now) {
     : pill('sommeil', 'stat-sommeil', formatDuration(s.sommeilMs), 'dodo', true);
 
   const recent = [...events]
-    .filter((e) => !isSocial(e) && toMs(e.started_at) <= now)
+    .filter((e) => isEntry(e) && toMs(e.started_at) <= now)
     .sort((a, b) => toMs(b.started_at) - toMs(a.started_at))
     .slice(0, 2);
 
@@ -349,7 +428,7 @@ function todayCard(events, now) {
         const by = authorName(ctx, e);
         return h('li', { class: 'recent-row', 'data-testid': 'recent', 'data-type': e.type },
           h('span', { class: `dot dot-${THEME_OF[e.type] || 'neutre'}`, 'aria-hidden': 'true' }),
-          h('span', { class: 'recent-text' }, recentText(e, now)),
+          h('span', { class: 'recent-text' }, recentText(e, now, events)),
           h('span', { class: 'recent-meta' }, `${formatClock(toMs(e.started_at))}${by ? ` · ${by}` : ''}`));
       })
       : [h('li', { class: 'recent-row recent-empty' }, 'Rien de noté pour l\'instant.')])));

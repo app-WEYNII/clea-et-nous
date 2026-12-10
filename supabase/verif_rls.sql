@@ -22,6 +22,11 @@ declare
   x_garde  uuid := gen_random_uuid();
   r_parent uuid := gen_random_uuid();
   t1 uuid := gen_random_uuid();
+  s1    uuid := gen_random_uuid();  -- sommeil en cours du parent
+  s_old uuid := gen_random_uuid();  -- sommeil du parent terminé il y a 2 h
+  w1    uuid := gen_random_uuid();  -- réveil du parent pendant s1
+  w_old uuid := gen_random_uuid();  -- réveil du parent pendant s_old
+  wg    uuid := gen_random_uuid();  -- réveil de la garde
   nb int;
   res text;
   r_test text[] := '{}'; r_att text[] := '{}'; r_obt text[] := '{}';
@@ -549,6 +554,236 @@ begin
   exception when sqlstate 'P0001' then null;
   end;
   reset role;
+
+  -- ======================= SOMMEIL ET RÉVEILS (V2, bloc 0) =======================
+  -- La garde « pilote » un sommeil ou un réveil d'un autre tant qu'il est en cours ou
+  -- fermé / retiré depuis moins de 15 min (closed_at, heure serveur) : arrêter, rouvrir,
+  -- sieste / nuit, rendormie, retirer un réveil. Rien d'autre.
+  -- Préparation (en postgres) : s1 = sommeil en cours du parent ; s_old = sommeil du parent
+  -- terminé il y a 2 h ; w_old = réveil du parent fermé il y a 2 h 20.
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  insert into public.events (id, household_id, baby_id, type, started_at, ended_at, closed_at, created_by, data) values
+    (s1,    hh, b, 'sommeil', now() - interval '1 hour', null, null, P, '{"kind":"sieste","kind_manuel":false}'),
+    (s_old, hh, b, 'sommeil', now() - interval '3 hours', now() - interval '2 hours', now() - interval '2 hours', P, '{"kind":"sieste","kind_manuel":false}');
+  insert into public.events (id, household_id, baby_id, type, started_at, ended_at, closed_at, created_by, data) values
+    (w_old, hh, b, 'reveil', now() - interval '150 minutes', now() - interval '140 minutes', now() - interval '140 minutes', P,
+     jsonb_build_object('cible', s_old));
+
+  -- 38. Garde : sieste → nuit sur le sommeil en cours du parent
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set data = data || '{"kind":"nuit","kind_manuel":true}' where id = s1;
+    reset role;
+    select data->>'kind' into res from public.events where id = s1;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : sieste → nuit, sommeil en cours d''un parent'::text; r_att := r_att || 'nuit'::text; r_obt := r_obt || res;
+
+  -- 39. Garde : changer l'heure d'endormissement du sommeil du parent
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set started_at = now() - interval '5 hours' where id = s1;
+    reset role;
+    select case when started_at = now() - interval '1 hour' then 'heure inchangée' else 'heure modifiée' end
+      into res from public.events where id = s1;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : heure d''endormissement d''un parent'::text; r_att := r_att || 'heure inchangée'::text; r_obt := r_obt || res;
+
+  -- 40. Garde : supprimer le sommeil en cours du parent
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set deleted_at = now() where id = s1;
+    reset role;
+    select case when deleted_at is null then 'non supprimé' else 'supprimé' end into res from public.events where id = s1;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : supprimer le sommeil d''un parent'::text; r_att := r_att || 'non supprimé'::text; r_obt := r_obt || res;
+
+  -- 41. Parent note un réveil (ouvert) pendant son sommeil
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (id, household_id, baby_id, type, started_at, data)
+      values (w1, hh, b, 'reveil', now() - interval '10 minutes', jsonb_build_object('cible', s1));
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Parent : noter un réveil (témoin)'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+  -- 42. Garde : 2e réveil ouvert sur le même sommeil
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, data)
+      values (hh, b, 'reveil', now(), jsonb_build_object('cible', s1));
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || '2 réveils ouverts, même sommeil'::text; r_att := r_att || 'refusé (23505)'::text; r_obt := r_obt || res;
+
+  -- 43. Garde : « Rendormie » sur le réveil ouvert du parent
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set ended_at = now() where id = w1;
+    reset role;
+    select case when ended_at = now() then 'rendormie notée' else 'inchangé' end into res from public.events where id = w1;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : Rendormie, réveil ouvert d''un parent'::text; r_att := r_att || 'rendormie notée'::text; r_obt := r_obt || res;
+
+  -- 44. Garde : Annuler (rouvrir le réveil fermé à l'instant)
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set ended_at = null where id = w1;
+    reset role;
+    select case when ended_at is null then 'rouvert' else 'inchangé' end into res from public.events where id = w1;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : rouvrir ce réveil (< 15 min)'::text; r_att := r_att || 'rouvert'::text; r_obt := r_obt || res;
+
+  -- 45. Garde : retirer le réveil ouvert du parent (Terminer pendant un réveil)
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set deleted_at = now() where id = w1;
+    reset role;
+    select case when deleted_at is not null then 'retiré' else 'inchangé' end into res from public.events where id = w1;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : retirer le réveil ouvert d''un parent'::text; r_att := r_att || 'retiré'::text; r_obt := r_obt || res;
+
+  -- 46. Garde : arrêter le sommeil en cours du parent
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set ended_at = now() - interval '10 minutes' where id = s1;
+    reset role;
+    select case when ended_at is not null then 'arrêté' else 'inchangé' end into res from public.events where id = s1;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : arrêter le sommeil en cours d''un parent'::text; r_att := r_att || 'arrêté'::text; r_obt := r_obt || res;
+
+  -- 47. Garde : Annuler (rouvrir le sommeil arrêté à l'instant)
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set ended_at = null where id = s1;
+    reset role;
+    select case when ended_at is null then 'rouvert' else 'inchangé' end into res from public.events where id = s1;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : rouvrir ce sommeil (< 15 min)'::text; r_att := r_att || 'rouvert'::text; r_obt := r_obt || res;
+
+  -- 48. Garde : modifier la fin d'un sommeil du parent terminé il y a 2 h
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set ended_at = null, data = data || '{"kind":"nuit"}' where id = s_old;
+    reset role;
+    select case when ended_at = now() - interval '2 hours' and data->>'kind' = 'sieste' then 'inchangé' else 'modifié' end
+      into res from public.events where id = s_old;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : sommeil d''un parent fermé depuis 2 h'::text; r_att := r_att || 'inchangé'::text; r_obt := r_obt || res;
+
+  -- 49. Garde : rouvrir ou retirer un réveil du parent fermé depuis plus de 15 min
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set ended_at = null, deleted_at = now() where id = w_old;
+    reset role;
+    select case when ended_at is not null and deleted_at is null then 'inchangé' else 'modifié' end
+      into res from public.events where id = w_old;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : réveil d''un parent fermé depuis 2 h 20'::text; r_att := r_att || 'inchangé'::text; r_obt := r_obt || res;
+
+  -- 50. Réveil qui vise une saisie qui n'est pas un sommeil
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, ended_at, data)
+      values (hh, b, 'reveil', now(), now(), jsonb_build_object('cible', e_garde));
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Réveil sur une couche'::text; r_att := r_att || 'refusé (23503)'::text; r_obt := r_obt || res;
+
+  -- 51. Réveil sans cible (le trigger refuse avant le CHECK events_reveil_check, qui reste un
+  --     second rempart pour les écritures sans utilisateur)
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, data)
+      values (hh, b, 'reveil', now(), '{}');
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Réveil sans cible'::text; r_att := r_att || 'refusé (23503)'::text; r_obt := r_obt || res;
+
+  -- 52. Garde : son propre réveil (fermé), puis tentative de changer sa cible
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (id, household_id, baby_id, type, started_at, ended_at, data)
+      values (wg, hh, b, 'reveil', now() - interval '30 minutes', now() - interval '25 minutes', jsonb_build_object('cible', s1));
+    update public.events set data = jsonb_build_object('cible', s_old, 'commentaire', 'pleurs') where id = wg;
+    reset role;
+    select case when data->>'cible' = s1::text then 'cible inchangée, ' else 'cible modifiée, ' end || coalesce(data->>'commentaire', '-')
+      into res from public.events where id = wg;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : changer la cible de son réveil'::text; r_att := r_att || 'cible inchangée, pleurs'::text; r_obt := r_obt || res;
+
+  -- 53. Un client ne choisit pas closed_at (fenêtre de 15 min)
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set closed_at = now() where id = w_old;
+    update public.events set closed_at = '2000-01-01' where id = wg;
+    reset role;
+    select (select case when closed_at = now() - interval '140 minutes' then 'w_old inchangé' else 'w_old modifié' end from public.events where id = w_old)
+      || ', ' || (select case when closed_at = now() then 'wg serveur' else 'wg modifié' end from public.events where id = wg)
+      into res;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Client : choisir closed_at'::text; r_att := r_att || 'w_old inchangé, wg serveur'::text; r_obt := r_obt || res;
+
+  -- 54. Hors foyer : noter un réveil sur le sommeil du foyer (le trigger ne voit pas le
+  --     sommeil à travers la RLS : 23503 avant même la policy)
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', O, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, ended_at, data)
+      values (hh, b, 'reveil', now(), now(), jsonb_build_object('cible', s1));
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Hors foyer : noter un réveil'::text; r_att := r_att || 'refusé (23503)'::text; r_obt := r_obt || res;
 
   -- ---------- Résultats puis nettoyage (en postgres) ----------
   reset role;

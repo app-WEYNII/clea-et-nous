@@ -111,3 +111,31 @@ export function showToast({ message, event, baseMs: base, onUndo, onChangeTime, 
   current = handle;
   return handle;
 }
+
+/**
+ * Avis sans action d'annulation : erreur (saisie refusée ou neutralisée par le serveur) ou
+ * information (« Cléa dort déjà depuis 21:40 · par Maman »). Reste 7 s, ou jusqu'à « OK ».
+ * @param {{ message: string, detail?: string, tone?: 'error'|'info' }} opts
+ */
+export function showNotice({ message, detail, tone = 'info' }) {
+  current?.dismiss();
+  const el = h('div', {
+    class: `toast toast-notice toast-${tone}`, role: tone === 'error' ? 'alert' : 'status',
+    'aria-live': tone === 'error' ? 'assertive' : 'polite', 'data-testid': 'notice', dataset: { tone },
+  },
+  h('p', { class: 'toast-text', 'data-testid': 'notice-text' }, message),
+  detail ? h('p', { class: 'toast-detail', 'data-testid': 'notice-detail' }, detail) : null,
+  h('div', { class: 'toast-actions' },
+    h('button', { class: 'toast-btn', type: 'button', 'data-testid': 'notice-ok', onclick: () => dismiss() }, 'OK')));
+  const timeout = setTimeout(() => dismiss(), 7000);
+  function dismiss() {
+    clearTimeout(timeout);
+    el.remove();
+    if (current === handle) current = null;
+  }
+  document.body.append(el);
+  if (tone === 'error' && 'vibrate' in navigator) navigator.vibrate([40, 60, 40]);
+  const handle = { dismiss };
+  current = handle;
+  return handle;
+}

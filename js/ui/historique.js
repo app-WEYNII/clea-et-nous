@@ -16,7 +16,7 @@ import * as store from '../store.js';
 import * as sync from '../sync.js';
 import {
   parisDay, shiftDay, dayLabel, eventsOnDay, daySummary, describeEvent, formatClock, formatDuration,
-  toMs, wallTimeOnDay, teteeSetStart, teteeSetEnd, describeCouche,
+  toMs, wallTimeOnDay, teteeSetStart, teteeSetEnd, describeCouche, sleepWakings, wakingError, MINUTE,
 } from '../calc.js';
 
 const iso = (ms) => new Date(ms).toISOString();
@@ -72,7 +72,7 @@ export function openHistorique(ctx) {
 const COMMENT_MAX = 200;
 
 function item(ctx, e, now, events) {
-  const { title, detail } = describeEvent(e, now);
+  const { title, detail } = describeEvent(e, now, events);
   const isNote = e.type === 'note';
   const comment = e.data?.commentaire;
   const by = authorName(ctx, e);
@@ -95,7 +95,112 @@ function item(ctx, e, now, events) {
   onLongPress(btn, () => openReactionPicker(ctx, e));
   return h('li', {
     class: 'tl-item', 'data-testid': 'tl-item', 'data-id': e.id, 'data-type': e.type, 'data-editable': String(editable),
-  }, btn, socialBlock(ctx, e, events, now)); // supprimés compris : citations
+  }, btn, e.type === 'sommeil' ? wakingLines(ctx, e, events, now) : null,
+  socialBlock(ctx, e, events, now)); // supprimés compris : citations
+}
+
+/** Réveils d'un sommeil, sous sa ligne : « Réveil 3:10 → 3:25 · 15 min · par Mamie ». */
+function wakingLines(ctx, sleep, events, now) {
+  const ws = sleepWakings(events, sleep, now);
+  if (!ws.length) return null;
+  return h('ul', { class: 'tl-reveils', 'data-testid': 'tl-reveils' }, ...ws.map((w) => {
+    const by = authorName(ctx, w.event);
+    return h('li', { class: 'tl-reveil', 'data-testid': 'tl-reveil', 'data-id': w.id },
+      `Réveil ${formatClock(w.start)} → ${w.end ? `${formatClock(w.end)} · ${formatDuration(w.end - w.start)}` : 'pas encore rendormie'}${by ? ` · par ${by}` : ''}`,
+      w.event.data?.commentaire ? h('span', { class: 'wake-note' }, w.event.data.commentaire) : null);
+  }));
+}
+
+/** Réveils d'un sommeil dans son éditeur : un tap en ouvre un ; « Ajouter un réveil ». */
+function wakingsField(ctx, sleep, events, close) {
+  const now = Date.now();
+  const ws = sleepWakings(events, sleep, now);
+  return h('div', { class: 'field', 'data-testid': 'edit-reveils' },
+    h('p', { class: 'field-label' }, ws.length ? `Réveils (${ws.length})` : 'Réveils'),
+    ...ws.map((w) => h('button', {
+      type: 'button', class: 'btn btn-neutral btn-wide wake-row', 'data-testid': 'edit-reveil', 'data-id': w.id,
+      onclick: () => { close(); openWakingEdit(ctx, sleep, w.event); },
+    }, `${formatClock(w.start)} → ${w.end ? formatClock(w.end) : '…'}${w.event.data?.commentaire ? ` · ${w.event.data.commentaire}` : ''}`)),
+    h('button', {
+      type: 'button', class: 'btn btn-neutral btn-wide', 'data-testid': 'edit-reveil-ajouter',
+      onclick: () => { close(); openWakingEdit(ctx, sleep, null); },
+    }, icon('plus', 18, 2.2), 'Ajouter un réveil'));
+}
+
+/**
+ * Réveil pendant un sommeil, saisi ou corrigé à la main : heure du réveil, puis heure de
+ * rendormissement OU durée, note optionnelle. Tout membre en ajoute ; on ne modifie que les
+ * siens (parents : tous), comme le serveur.
+ */
+export async function openWakingEdit(ctx, sleepEvent, waking) {
+  const sleep = (await store.getEvent(sleepEvent.id)) || sleepEvent;
+  const w = waking ? ((await store.getEvent(waking.id)) || waking) : null;
+  const editable = !w || canEdit(ctx, w);
+  const by = w ? authorName(ctx, w) : null;
+  const sheet = openSheet({
+    title: w ? `Réveil de ${formatClock(toMs(w.started_at))}` : 'Ajouter un réveil',
+    subtitle: by ? `Saisie de ${by}` : `Pendant ${sleep.data?.kind === 'nuit' ? 'la nuit' : 'la sieste'} de ${formatClock(toMs(sleep.started_at))}`,
+    testid: 'sheet-reveil',
+  });
+  const comment = commentField(w?.data?.commentaire);
+  if (!editable) {
+    sheet.body.append(
+      h('p', { class: 'sheet-note', 'data-testid': 'edit-readonly' },
+        `Réveil noté par ${by || 'un parent'} : seuls les parents peuvent le modifier, mais tu peux le commenter.`),
+      comment.field,
+      h('button', {
+        type: 'button', class: 'btn btn-primary btn-wide', 'data-testid': 'edit-comment-save',
+        onclick: async () => { sheet.close(); await sync.save({ id: w.id, data: withComment(w.data, comment.input.value) }); },
+      }, 'Enregistrer le commentaire'));
+    return;
+  }
+
+  const s0 = toMs(sleep.started_at);
+  const day = parisDay(s0);
+  const now = Date.now();
+  const startDefault = w ? toMs(w.started_at) : Math.min(now, sleep.ended_at ? toMs(sleep.ended_at) : now);
+  const start = timeField('Réveil', startDefault, 'reveil-debut');
+  const end = timeField('Rendormie à', w?.ended_at ? toMs(w.ended_at) : startDefault, 'reveil-fin');
+  if (!w?.ended_at) end.input.value = ''; // pas encore rendormie, ou à saisir
+  const duree = h('input', {
+    type: 'number', inputmode: 'numeric', min: '0', max: '600', step: '1', class: 'input',
+    'aria-label': 'Ou durée en minutes', placeholder: 'min', 'data-testid': 'reveil-duree',
+  });
+  // Rendormie à… OU durée : remplir l'un vide l'autre.
+  duree.addEventListener('input', () => { if (duree.value) end.input.value = ''; });
+  end.input.addEventListener('input', () => { if (end.input.value) duree.value = ''; });
+  const error = h('p', { class: 'form-error', role: 'alert' });
+
+  const save = async () => {
+    const startMs = wallTimeOnDay(day, start.input.value, s0 - 1);
+    let endMs = null;
+    if (duree.value) endMs = startMs == null ? null : startMs + Number(duree.value) * MINUTE;
+    else if (end.input.value) endMs = wallTimeOnDay(day, end.input.value, startMs == null ? s0 - 1 : startMs - 1);
+    const err = wakingError(sleep, startMs, endMs, Date.now());
+    if (err) { error.textContent = err; return; }
+    sheet.close();
+    const data = withComment(w ? w.data : { cible: sleep.id }, comment.input.value);
+    await sync.save(w
+      ? { id: w.id, started_at: iso(startMs), ended_at: endMs == null ? null : iso(endMs), data }
+      : { baby_id: sleep.baby_id, type: 'reveil', started_at: iso(startMs), ended_at: endMs == null ? null : iso(endMs), data });
+  };
+  const remove = async () => {
+    if (!confirm(`Supprimer le réveil de ${formatClock(toMs(w.started_at))} ?`)) return;
+    sheet.close();
+    const row = await sync.softDelete(w.id);
+    showToast({ message: 'Réveil supprimé', event: row, onUndo: () => sync.save({ id: w.id, deleted_at: null }) });
+  };
+  sheet.body.append(
+    start.field,
+    h('div', { class: 'field-row' }, end.field,
+      h('div', { class: 'field' }, h('p', { class: 'field-label' }, 'ou durée (min)'), duree)),
+    comment.field,
+    error,
+    w
+      ? h('div', { class: 'btn-pair' },
+        h('button', { type: 'button', class: 'btn btn-danger', 'data-testid': 'reveil-delete', onclick: remove }, 'Supprimer'),
+        h('button', { type: 'button', class: 'btn btn-sommeil', 'data-testid': 'reveil-save', onclick: save }, 'Enregistrer'))
+      : h('button', { type: 'button', class: 'btn btn-sommeil btn-wide', 'data-testid': 'reveil-save', onclick: save }, 'Ajouter le réveil'));
 }
 
 /** Lire une note : texte complet, auteur et heure, échanges ; Modifier / Supprimer si on en a le droit. */
@@ -175,7 +280,8 @@ function withComment(data, text) {
 async function openEdit(ctx, event) {
   const e = (await store.getEvent(event.id)) || event;
   const now = Date.now();
-  const { title, detail } = describeEvent(e, now);
+  const events = e.type === 'sommeil' ? await store.listEvents(ctx.householdId) : [];
+  const { title, detail } = describeEvent(e, now, events);
   const by = authorName(ctx, e);
   const sheet = openSheet({
     title: `${title} de ${formatClock(toMs(e.started_at))}`,
@@ -194,6 +300,7 @@ async function openEdit(ctx, event) {
     sheet.body.append(
       h('p', { class: 'sheet-note', 'data-testid': 'edit-readonly' },
         `${detail || title}. Saisie de ${by || 'un parent'} : seuls les parents peuvent la modifier, mais tu peux la commenter.`),
+      e.type === 'sommeil' ? wakingsField(ctx, e, events, () => sheet.close()) : null,
       comment.field,
       h('button', {
         type: 'button', class: 'btn btn-primary btn-wide', 'data-testid': 'edit-comment-save', onclick: saveComment,
@@ -227,7 +334,9 @@ async function openEdit(ctx, event) {
       fields.push(ml.field, segmented('Sein', [['G', 'Gauche'], ['D', 'Droit'], ['2', 'Les deux']], d.sein, (v) => { d.sein = v; }, 'edit-sein'));
       break;
     case 'sommeil':
-      fields.push(segmented('Type', [['sieste', 'Sieste'], ['nuit', 'Nuit']], d.kind, (v) => { d.kind = v; d.kind_manuel = true; }, 'edit-kind'));
+      fields.push(
+        segmented('Type', [['sieste', 'Sieste'], ['nuit', 'Nuit']], d.kind, (v) => { d.kind = v; d.kind_manuel = true; }, 'edit-kind'),
+        wakingsField(ctx, e, events, () => sheet.close()));
       break;
     case 'note':
       noteText = h('textarea', {

@@ -571,6 +571,71 @@ body[data-screen="home"]::after {
   pointer-events: none;
 }
 
+.tl-reveils { display: flex; flex-direction: column; gap: 2px; margin: -4px 0 6px 30px; padding: 0; list-style: none; font-size: 14px; color: var(--ink-2); }
+.wake-row { justify-content: flex-start; margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+.wake-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 14px; color: var(--ink-2); }
+.wake-note { display: block; font-style: italic; }
+
+/* ---------- Bandeau de sommeil (accueil, permanent tant qu'elle dort) ---------- */
+.sleep-banner {
+  position: fixed;
+  right: 12px;
+  bottom: calc(var(--bar-bottom) + var(--bar-h) + 8px);
+  left: 12px;
+  z-index: 11;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(var(--page-max) - 24px);
+  margin: 0 auto;
+  padding: 8px 8px 8px 6px;
+  border-radius: 24px;
+  background: var(--sommeil-strong);
+  color: var(--sommeil-strong-ink);
+  box-shadow: var(--shadow-bar);
+}
+:root[data-theme="nuit"] .sleep-banner { border: 1px solid var(--line-strong); }
+.sb-main {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 52px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 18px;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+.sb-icon { display: flex; flex: none; }
+.sb-text { display: flex; flex-direction: column; min-width: 0; }
+.sb-title { font-size: 16px; font-weight: 700; white-space: nowrap; }
+.sb-chrono { font-variant-numeric: tabular-nums; }
+.sb-detail { overflow: hidden; font-size: 13px; opacity: 0.85; text-overflow: ellipsis; white-space: nowrap; }
+.sb-actions { display: flex; flex: none; gap: 6px; }
+.sb-btn {
+  min-width: 44px;
+  min-height: 48px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 16px;
+  background: var(--sommeil-soft);
+  color: var(--sommeil-soft-ink);
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.sb-btn-strong { background: var(--surface); color: var(--sommeil-soft-ink); }
+.sleep-banner[data-state="reveillee"] .sb-icon { color: var(--sommeil-soft-ink); }
+.sleep-banner[data-state="reveillee"] { background: var(--sommeil-soft); color: var(--sommeil-soft-ink); }
+.sleep-banner[data-state="reveillee"] .sb-btn:not(.sb-btn-strong) { background: var(--sommeil-strong); color: var(--sommeil-strong-ink); }
+/* La place du bandeau sous les cartes (rien de masqué en bas de l'accueil). */
+body[data-sleep="on"] .home { padding-bottom: calc(var(--bar-bottom) + var(--bar-h) + 96px); }
+/* Avis et toasts au-dessus du bandeau quand elle dort. */
+body[data-sleep="on"] .toast { bottom: calc(max(var(--sheet-h), var(--bar-bottom) + var(--bar-h) + 76px) + 10px); }
+
 /* ---------- Feuilles (panneaux du bas) ---------- */
 .sheet-backdrop {
   position: fixed;
@@ -852,6 +917,10 @@ body[data-screen="home"]::after {
 }
 :root[data-theme="nuit"] .toast { border: 1px solid var(--line-strong); }
 .toast-text { margin: 0 0 10px; font-size: 16px; font-weight: 700; }
+.toast-detail { margin: -4px 0 12px; font-size: 15px; line-height: 1.35; color: var(--ink-2); }
+.toast-error { border: 2px solid var(--alert); }
+.toast-error .toast-text { color: var(--alert); }
+:root[data-theme="nuit"] .toast-error { border: 2px solid var(--alert); }
 .toast-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .toast-actions:empty { display: none; }
 .toast-actions:has(.toast-shifts) { flex-direction: column; }

@@ -4,9 +4,12 @@
 // Magasins :
 //   events : copie locale des events du foyer (clé : id). Champ local `_pending`
 //            = modification pas encore confirmée par le serveur.
-//   outbox : une entrée par event à envoyer { id, row, rev, queued_at }.
+//   outbox : une entrée par event à envoyer { id, row, rev, queued_at, isNew, touched }.
 //            `rev` augmente à chaque modification locale : un envoi ne retire
 //            l'entrée que si elle n'a pas changé pendant le trajet.
+//            `isNew` : création (pas encore connue du serveur) ; `touched` : colonnes et
+//            clés de data réellement modifiées (« ended_at », « data.kind »…), pour
+//            repérer ce que le serveur aurait neutralisé.
 //   meta   : { key, value } (contexte du foyer, dernier sync…).
 
 const DB_NAME = 'clea-et-nous';
@@ -75,8 +78,9 @@ export function listEvents(householdId) {
 /**
  * Saisie locale : écrit l'event (marqué _pending) et l'ajoute à l'outbox, atomiquement.
  * @param {object} row ligne complète au format serveur (sans updated_at / created_*)
+ * @param {string[]} [touched] colonnes / clés de data modifiées par cette saisie
  */
-export function enqueue(row) {
+export function enqueue(row, touched = []) {
   return withTx(['events', 'outbox'], 'readwrite', async ({ events, outbox }) => {
     const prev = await reqP(outbox.get(row.id));
     const local = await reqP(events.get(row.id));
@@ -85,6 +89,8 @@ export function enqueue(row) {
       row,
       rev: (prev?.rev || 0) + 1,
       queued_at: prev?.queued_at ?? Date.now(),
+      isNew: prev ? Boolean(prev.isNew) : !local,
+      touched: [...new Set([...(prev?.touched || []), ...touched])],
     });
     events.put({ ...local, ...row, _pending: true });
   });

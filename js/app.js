@@ -11,6 +11,7 @@ import { closeSheet } from './ui/sheet.js';
 import { startTheme, setHousehold } from './theme.js';
 import { unmountSyncStatus } from './ui/sync-status.js';
 import { h } from './ui/dom.js';
+import { mountNotices, unmountNotices } from './ui/notices.js';
 
 const root = document.getElementById('app');
 let stopContextWatch = null;
@@ -56,12 +57,14 @@ async function startApp(userId) {
     return;
   }
 
+  let current = ctx;
+  mountNotices(() => current); // refus / neutralisation / « déjà en cours » : on le dit
   await sync.start(supabase, ctx.householdId);
   stopContextWatch?.();
   stopContextWatch = sync.onContextChange(async () => {
     try {
       const fresh = await loadContext(userId);
-      if (fresh) { setHousehold(fresh.household); updateHomeContext(fresh); }
+      if (fresh) { current = fresh; setHousehold(fresh.household); updateHomeContext(fresh); }
     } catch { /* hors ligne : on garde le cache */ }
   });
   setHousehold(ctx.household);
@@ -129,6 +132,7 @@ async function teardown() {
   closeScreen();
   unmountHome();
   unmountSyncStatus();
+  unmountNotices();
   await sync.stop();
   await signOut();
   await store.clearAll();

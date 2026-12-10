@@ -11,6 +11,8 @@
 import * as store from './store.js';
 
 const OVERLAP_MS = 2 * 60 * 1000;
+// Un seul en cours à la fois (index uniques partiels) : en cas de doublon, on adopte l'existant.
+const ADOPTABLE = new Set(['tetee', 'sommeil', 'reveil']);
 const PAGE_SIZE = 1000;
 const RETRY_DELAYS = [2000, 5000, 15000, 30000, 60000];
 // Colonnes envoyées : updated_at, created_by et created_at sont posés par le serveur.
@@ -30,6 +32,7 @@ let realtime = 'off'; // 'on' quand le canal Realtime est abonné
 const changeListeners = new Set();
 const statusListeners = new Set();
 const contextListeners = new Set();
+const noticeListeners = new Set();
 
 // ---------- abonnements de l'interface ----------
 
@@ -40,7 +43,18 @@ export function onStatus(cb) { statusListeners.add(cb); cb(getStatus()); return 
 /** Appelé quand le foyer ou un bébé a changé côté serveur. */
 export function onContextChange(cb) { contextListeners.add(cb); return () => contextListeners.delete(cb); }
 
+/**
+ * Appelé quand le serveur n'a pas pris une saisie telle quelle :
+ * - { kind: 'adopted', row }      : une tétée / un sommeil / un réveil était déjà en cours
+ *                                   (lancé ailleurs) : on affiche celui-là ;
+ * - { kind: 'neutralized', row }  : modification acceptée mais remise à l'état d'origine
+ *                                   par le trigger (droits) ; row = ligne du serveur ;
+ * - { kind: 'refused', row, code }: refus (droits, contrainte) ; on revient à l'état du serveur.
+ */
+export function onNotice(cb) { noticeListeners.add(cb); return () => noticeListeners.delete(cb); }
+
 const emitChange = () => changeListeners.forEach((cb) => cb());
+const emitNotice = (n) => noticeListeners.forEach((cb) => cb(n));
 
 /** Réglages modifiés depuis cet appareil : relire le contexte (les membres ne passent pas par Realtime). */
 export function notifyContextChange() { contextListeners.forEach((cb) => cb()); }
@@ -132,7 +146,7 @@ export async function save(fields) {
   merged.household_id = merged.household_id || householdId;
   const row = Object.fromEntries(COLUMNS.map((c) => [c, merged[c] ?? null]));
   if (!row.baby_id || !row.type || !row.started_at) throw new Error('Saisie incomplète');
-  await store.enqueue(row);
+  await store.enqueue(row, existing ? touchedKeys(existing, row) : []);
   await refreshStatus();
   emitChange();
   flush();
@@ -142,6 +156,43 @@ export async function save(fields) {
 /** Suppression douce (jamais de DELETE). */
 export function softDelete(id) {
   return save({ id, deleted_at: new Date().toISOString() });
+}
+
+// ---------- comparaison saisie / serveur ----------
+
+const sameTime = (a, b) => (a == null || b == null ? a == b : toMs(a) === toMs(b)); // eslint-disable-line eqeqeq
+const TIME_COLUMNS = new Set(['started_at', 'ended_at', 'deleted_at']);
+/** JSON stable (clés triées) : deux jsonb égaux s'écrivent pareil. */
+const canon = (v) => (v && typeof v === 'object'
+  ? (Array.isArray(v) ? `[${v.map(canon).join(',')}]`
+    : `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}`)
+  : JSON.stringify(v ?? null));
+
+function sameColumn(col, a, b) {
+  return TIME_COLUMNS.has(col) ? sameTime(a, b) : canon(a) === canon(b);
+}
+
+/** Colonnes (et clés de data, « data.kind ») qu'une saisie change par rapport à la copie locale. */
+export function touchedKeys(before, after) {
+  const out = [];
+  for (const c of COLUMNS) {
+    if (c === 'id' || c === 'household_id') continue;
+    if (c === 'data') {
+      const a = before.data || {};
+      const b = after.data || {};
+      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+        if (canon(a[k]) !== canon(b[k])) out.push(`data.${k}`);
+      }
+    } else if (!sameColumn(c, before[c] ?? null, after[c] ?? null)) out.push(c);
+  }
+  return out;
+}
+
+/** Ce que le serveur n'a pas pris : les clés modifiées dont la valeur renvoyée diffère. */
+export function neutralizedKeys(sent, server, touched) {
+  return touched.filter((k) => (k.startsWith('data.')
+    ? canon(sent.data?.[k.slice(5)]) !== canon(server.data?.[k.slice(5)])
+    : !sameColumn(k, sent[k] ?? null, server[k] ?? null)));
 }
 
 // ---------- envoi de l'outbox ----------
@@ -193,6 +244,13 @@ async function sendOne(entry) {
   if (!error) {
     setNetwork(true);
     if (await store.completeOutbox(row.id, entry.rev, data)) emitChange();
+    // Le trigger a pu remettre à l'origine une partie de la modification (droits de la
+    // garde, fenêtre de 15 min dépassée…) : on le dit au lieu de revenir en silence.
+    const lost = entry.isNew ? [] : neutralizedKeys(row, data, entry.touched || []);
+    if (lost.length) {
+      console.warn('Modification neutralisée par le serveur', lost, row.id);
+      emitNotice({ kind: 'neutralized', row: data, keys: lost });
+    }
     return 'ok';
   }
 
@@ -202,26 +260,29 @@ async function sendOne(entry) {
   }
   setNetwork(true);
 
-  // Une tétée / un sommeil est déjà en cours (index unique partiel) : on adopte
-  // l'event existant, sans afficher d'erreur.
-  if (error.code === '23505' && (row.type === 'tetee' || row.type === 'sommeil') && !row.ended_at) {
-    const cur = await sb.from('events').select('*')
-      .eq('baby_id', row.baby_id).eq('type', row.type)
-      .is('ended_at', null).is('deleted_at', null).maybeSingle();
+  // Création d'une tétée / d'un sommeil / d'un réveil alors qu'un autre est déjà en cours
+  // (index unique partiel), lancé sur un autre téléphone : on adopte l'event existant et
+  // on le dit (« Cléa dort déjà depuis 21:40 · par Maman »), sans erreur.
+  if (error.code === '23505' && entry.isNew && !row.ended_at && ADOPTABLE.has(row.type)) {
+    let q = sb.from('events').select('*').eq('type', row.type).is('ended_at', null).is('deleted_at', null);
+    q = row.type === 'reveil' ? q.eq('data->>cible', row.data?.cible) : q.eq('baby_id', row.baby_id);
+    const cur = await q.maybeSingle();
     if (cur.error && isTransient(cur.error, cur.status)) return 'retry';
     await store.dropLocal(row.id);
     if (cur.data) await store.applyRemote([cur.data]);
     emitChange();
+    if (cur.data) emitNotice({ kind: 'adopted', row: cur.data });
     return 'ok';
   }
 
-  // Refus définitif (droits, contrainte…) : on revient à l'état du serveur.
+  // Refus définitif (droits, contrainte…) : on revient à l'état du serveur, et on le dit.
   console.warn('Saisie refusée par le serveur', error.code, error.message, row);
   const srv = await sb.from('events').select('*').eq('id', row.id).maybeSingle();
   if (srv.error && isTransient(srv.error, srv.status)) return 'retry';
   await store.dropLocal(row.id);
   if (srv.data) await store.applyRemote([srv.data]);
   emitChange();
+  emitNotice({ kind: 'refused', row, code: error.code });
   return 'ok';
 }
 

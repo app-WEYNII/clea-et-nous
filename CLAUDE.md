@@ -34,10 +34,11 @@ js/
   sync.js            # file d'envoi, sync delta, Realtime, statut de synchro
   calc.js            # fonctions PURES (aucun accès DOM ni réseau)
   photo.js           # photo du bébé : compression, Storage, cache IndexedDB
-  ui/                # un module par écran ; icons.js : icônes SVG au trait
+  ui/                # un module par écran ; icons.js : icônes SVG au trait ; notices.js : avis du serveur
 icons/
 supabase/
   schema.sql         # script complet et rejouable
+  migrations/        # migrations appliquées depuis la V2 (additives ; leur contenu est aussi dans schema.sql)
   seed.example.sql   # création du foyer + rattachement des comptes (seed.sql réel : ignoré par git)
   verif_rls.sql      # vérifications des droits par rôle
   test_fixture.sql   # foyer « TEST e2e » + comptes de test (hash du mot de passe seulement)
@@ -88,6 +89,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 | `biberon` | instant | `{ml, lait: "maternel"\|"infantile"}` |
 | `tirage` | instant | `{ml, sein: "G"\|"D"\|"2"}` |
 | `sommeil` | endormissement / réveil (null = dort) | `{kind: "nuit"\|"sieste", kind_manuel: bool}` |
+| `reveil` | réveil / rendormissement (null = réveillée en ce moment) | `{cible, commentaire?}` : réveil **pendant** un sommeil, qui ne le clôt pas. `cible` = id d'un `sommeil` du même foyer et du même bébé (vérifié par le trigger, jamais modifiée). Un seul réveil ouvert par sommeil (index unique partiel). Jamais affiché seul : sous son sommeil |
 | `croissance` | date | `{poids_g?, taille_cm?}` |
 | `temperature` | instant | `{celsius}` |
 | `medicament` | instant | `{nom, dose, reminder_id?}` |
@@ -100,7 +102,8 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 **Réponses et réactions** sont des échanges, pas des données sur le bébé : `calc.js` (`isSocial`), les totaux, la journée, l'accueil, les stats et « Qui a fait quoi » les **ignorent** (tests : `tests/calc-social.test.js`). `data.cible` vise une saisie du même foyer qui n'est ni une réponse ni une réaction (vérifié par le trigger) ; type, cible et `reponse_a` ne changent jamais. Affichage : compteurs et fil chronologique (auteur · heure) sous l'élément de la journée ; appui long (ou bouton) pour réagir ; un tap sur un compteur montre qui a réagi (`js/ui/social.js`).
 
 ### Contraintes en base
-- Index unique partiel : **une seule tétée en cours par bébé** (`type = 'tetee' and ended_at is null and deleted_at is null`). Idem pour `sommeil`. Si un insert échoue sur cette contrainte, l'app récupère l'événement déjà en cours et l'affiche, sans afficher d'erreur.
+- Index unique partiel : **une seule tétée en cours par bébé** (`type = 'tetee' and ended_at is null and deleted_at is null`). Idem pour `sommeil`, et **un seul réveil ouvert par sommeil** (`events_one_reveil_ouvert`, sur `data->>'cible'`). Si la **création** échoue sur cette contrainte, l'app récupère l'événement déjà en cours, l'affiche et le dit par un avis d'information (« Cléa dort déjà depuis 21:40 · par Maman »), sans erreur.
+- `events.closed_at` : heure **serveur** du dernier changement de `ended_at` ou `deleted_at` (posée par le trigger, jamais par le client). Elle sert à la fenêtre de 15 min de la garde (voir RLS).
 - Index sur `(household_id, updated_at)` et `(baby_id, type, started_at desc)`.
 - CHECK sur `type` (liste ci-dessus) et sur `role` ; `events_social_check` (cible, longueur des réponses, liste des émojis).
 
@@ -111,13 +114,15 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
   - select : membre du foyer ;
   - insert : membre et `created_by = auth.uid()` (notes comprises, pour tous les rôles) ;
   - update : membre (la suppression douce passe par un update). Le trigger `events_before_write` limite un membre **non parent** sur la saisie d'**un autre** au seul `data.commentaire` : tout le reste reprend sa valeur d'origine (une policy ne sait pas restreindre une clé d'un jsonb) ;
+  - **pilotage du sommeil** (exception à la règle précédente) : sur un `sommeil` ou un `reveil` d'un autre **en cours, ou fermé / retiré depuis moins de 15 min** (`closed_at`), la garde peut aussi changer `ended_at` (Terminer, Rendormie, Annuler, Modifier l'heure), sieste / nuit (`data.kind`, `kind_manuel`) d'un sommeil, et retirer ou remettre un réveil (`deleted_at`). Ni l'heure de début, ni la suppression d'un sommeil, ni la cible d'un réveil ;
   - réponses et réactions : **seul leur auteur** les modifie ou les retire, parents compris (le trigger refuse avec 42501) ;
   - **aucune policy delete**.
 - Storage, bucket **privé** `avatars` (JPEG, 100 Ko max) : lecture si membre, dépôt et remplacement (upsert = select + insert + update) si parent, aucune suppression. `private.avatar_household(name)` ne reconnaît que le chemin exact `<household_id>/<baby_id>.jpg` d'un bébé existant.
-- Vérifications par rôle : `supabase/verif_rls.sql` (43 tests, photo et échanges compris).
+- Vérifications par rôle : `supabase/verif_rls.sql` (60 tests, photo et échanges compris).
 - Realtime : ajouter `events`, `babies` et `households` à la publication `supabase_realtime`.
 
 ## Synchronisation (le cœur technique)
+- **Jamais de retour silencieux** : quand le serveur refuse une saisie (erreur 42501, 23514…) ou la **neutralise** (le trigger remet des champs à leur valeur d'origine), l'app revient à l'état du serveur **et l'affiche** (avis d'erreur, `js/ui/notices.js`). L'outbox retient les clés réellement modifiées (`touched` : « ended_at », « data.kind »…) ; seules celles-là sont comparées à la ligne renvoyée par le serveur.
 - **IndexedDB est la source de vérité de l'affichage.** L'interface lit toujours en local, jamais directement depuis Supabase.
 - Chaque saisie est écrite en local et ajoutée à l'**outbox**, puis envoyée en `upsert` (onConflict `id`). Rejouer un envoi ne crée jamais de doublon.
 - L'outbox est vidée au démarrage, au retour du réseau (`online`), au retour au premier plan (`visibilitychange`) et après chaque saisie.
@@ -131,8 +136,9 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - **Prochain sein conseillé** = opposé du sein du dernier segment de la dernière tétée (en cours ou terminée). Aucune tétée enregistrée : pas d'affichage.
 - Durée par sein = somme de ses segments. Pause = aucun segment ouvert alors que `ended_at` est null.
 - **Sieste ou nuit** : déterminé par l'heure d'endormissement comparée à la plage nuit du foyer. Modifiable à la main : `kind_manuel: true` fige la valeur.
-- **Réveils nocturnes** d'une nuit = nombre de fins de sommeil tombant strictement dans la plage nuit.
-- **Temps d'éveil en cours** = maintenant − fin du dernier sommeil.
+- **Réveils nocturnes** d'une nuit = fins de sommeil **+ réveils notés** (`reveil` d'un sommeil vivant) tombant strictement dans la plage nuit.
+- **Temps d'éveil en cours** = maintenant − fin du dernier sommeil (un réveil noté pendant un sommeil ne le clôt pas : elle « dort » toujours).
+- **Temps dormi** = durée du sommeil − réveils notés (bornés au sommeil, fusionnés s'ils se chevauchent) : `sleepState`, `sleepPieces`, `sleptOverlap`. Totaux de l'accueil, de la journée et des stats = **temps dormi** ; la durée totale (réveils compris) est donnée à côté. « Terminer » pendant un réveil ouvert clôt le sommeil à l'heure de ce réveil et retire ce réveil (`endSleepPlan`). Tests : `tests/calc-reveils.test.js`.
 - **Accueil : 24 h glissantes. Historique et vue 7 jours : jours calendaires** (00:00–24:00, Europe/Paris). Un sommeil à cheval sur minuit est réparti sur les deux jours au prorata.
 - Tous les horodatages sont en `timestamptz` ; affichage via `Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris' })`. Attention aux changements d'heure.
 - Tests `node --test tests/` : sein conseillé, totaux de sommeil (chevauchement de minuit et changement d'heure compris), résumé 24 h, réveils nocturnes.
@@ -162,6 +168,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Après « Dodo », le toast propose de basculer : « Nuit commencée · Changer en sieste ».
 - Carte « Aujourd'hui » (24 h glissantes : repas, pipis, cacas, sommeil) ; pendant la plage nuit, « Cette nuit » (depuis le début de la nuit : repas, pipis, cacas, réveils). Puis les 2 dernières saisies (heure · auteur) et « Tout voir ».
 - Barre flottante : **Tétée / Biberon / Couche / Dodo / +** (Dodo devient « Réveil » quand elle dort).
+- **Bandeau de sommeil** (V2, bloc 0) : tant qu'elle dort, un bandeau indigo permanent au-dessus de la barre : « Sieste 1:12:05 · dormi 58 min · 1 réveil », boutons **Réveillée** (réveil noté, le sommeil continue) / **Rendormie** et **Terminer**. Compteur à la seconde, calculé à partir des heures enregistrées (jamais un minuteur local) : juste après réouverture et identique sur tous les téléphones. Tous les rôles, garde comprise. Un tap sur le texte ouvre la page Sommeil.
 - (V2) Bandeau de rappel : « Vitamine D pas encore donnée aujourd'hui » ; un tap l'enregistre.
 
 ## Photo de Cléa (`js/photo.js`)
@@ -174,7 +181,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 ## Statistiques (7 jours calendaires, Europe/Paris)
 - Calculs dans `calc.js` (`mealStats`, `sleepStats`, `diaperStats`, `whoDidWhat`, `dailyAverage`), testés dans `tests/calc-stats.test.js`.
 - Moyennes par jour : **jours complets seulement** (aujourd'hui exclu), à partir du premier jour où quelque chose a été noté ; à défaut, la valeur du jour.
-- Repas : repas par jour, intervalle moyen, durée moyenne des tétées, gauche / droite, ml de biberon par jour. Sommeil : total par jour (nuit / siestes), plus longue période, réveils par nuit (rangés au jour du réveil), siestes. Couches : pipis et cacas par jour.
+- Repas : repas par jour, intervalle moyen, durée moyenne des tétées, gauche / droite, ml de biberon par jour. Sommeil : temps dormi par jour (nuit / siestes, réveils déduits) et durée totale (réveils compris), plus longue période dormie d'une traite, réveils par nuit (rangés au jour du réveil, réveils notés compris), siestes. Couches : pipis et cacas par jour.
 - Onglet « Stats » (tous les rôles) : la semaine + « Qui a fait quoi » (couches, biberons, couchers par personne).
 - Graphiques SVG faits main (`js/ui/charts.js`) : teintes `--chart-*` validées (chroma, daltonisme, contraste) en jour et en nuit ; légende dès 2 séries ; valeur du jour touché au-dessus du graphique ; moyenne en pointillé ; tableau équivalent pour les lecteurs d'écran.
 
@@ -182,6 +189,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Barre d'actions : **Biberon / Couche / Dodo / +** (ni tétée ni tire-lait) ; le biberon est l'action forte.
 - Carte Repas sans badge de sein : le dernier repas, tous types confondus.
 - Peut regarder le chrono d'une tétée en cours, sans le piloter.
+- **Pilote le sommeil en cours, quel que soit son auteur** : Réveillée / Rendormie / Terminer, sieste ou nuit, et Annuler / Modifier l'heure pendant 15 min après (appliqué par le trigger). Ajoute des réveils à tout sommeil ; ne modifie ensuite que les siens.
 - Peut écrire des notes libres, commenter, répondre et réagir sur toutes les saisies (lecture seule pour le reste de celles des autres).
 - Voit la photo de Cléa, mais ne peut pas la changer.
 - Pas d'export ; le bouton rond Réglages n'ouvre que « Cet appareil » (affichage, déconnexion).
@@ -197,7 +205,7 @@ Notifications push, photos dans les notes (V3), sélecteur multi-bébés dans l'
 
 ## Feuille de route
 - **V1** (à utiliser dès la maternité) : connexion, foyer, couches, tétée, biberon, tire-lait, sommeil, accueil, timeline modifiable, hors-ligne, mode nuit, mode garde, raccourcis Android, réglages minimum.
-- **V2** : santé (température, médicaments avec rappels en bandeau, RDV, soins), croissance avec courbe SVG, vue 7 jours, export JSON, impression/PDF de la semaine (CSS print + `window.print()`).
+- **V2** (en 4 blocs, voir `PROMPTS.md`) : **0) sommeil** (bandeau, réveils sans clore le sommeil, temps dormi — fait), santé (température, médicaments avec rappels en bandeau, RDV, soins), croissance avec courbe SVG, vue 7 jours, export JSON, impression/PDF de la semaine (CSS print + `window.print()`).
 - **V3** : journal et « premières fois » avec photos compressées (Storage), sélecteur multi-bébés, éventuellement push.
 
 ## Méthode de travail

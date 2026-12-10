@@ -20,8 +20,12 @@ const isLive = (e) => !e.deleted_at;
 /** Réponses et réactions : des échanges, pas des données sur le bébé. */
 export const SOCIAL_TYPES = new Set(['reponse', 'reaction']);
 export const isSocial = (e) => SOCIAL_TYPES.has(e.type);
-/** Saisie qui compte (ni supprimée, ni réponse, ni réaction). */
-const isData = (e) => isLive(e) && !isSocial(e);
+/** Réveil pendant un sommeil (type « reveil ») : rattaché à son sommeil, jamais affiché seul. */
+export const isWaking = (e) => e.type === 'reveil';
+/** Saisie affichée pour elle-même (ni réponse, ni réaction, ni réveil rattaché à un sommeil). */
+export const isEntry = (e) => !isSocial(e) && !isWaking(e);
+/** Saisie qui compte (ni supprimée, ni réponse, ni réaction, ni réveil). */
+const isData = (e) => isLive(e) && isEntry(e);
 
 // ---------- sélection d'events ----------
 
@@ -45,25 +49,20 @@ export function lastEvent(events, types) {
 
 /**
  * Résumé des 24 dernières heures, glissantes : ]now - 24 h ; now].
- * Le sommeil compte au prorata de la partie comprise dans la fenêtre ; un sommeil
- * en cours (ended_at null) compte jusqu'à maintenant.
+ * Le sommeil (temps réellement dormi : réveils notés déduits) compte au prorata de la
+ * partie comprise dans la fenêtre ; un sommeil en cours (ended_at null) compte jusqu'à maintenant.
  * @returns {{ repas: number, tetees: number, biberons: number, biberonMl: number,
  *             pipis: number, cacas: number, tirages: number, tirageMl: number, sommeilMs: number }}
  */
 export function summary24h(events, nowMs) {
   const from = nowMs - DAY;
   const s = { repas: 0, tetees: 0, biberons: 0, biberonMl: 0, pipis: 0, cacas: 0, tirages: 0, tirageMl: 0, sommeilMs: 0 };
+  // Sommeil : temps réellement dormi (réveils notés déduits), au prorata de la fenêtre.
+  for (const p of sleepPieces(events, nowMs)) s.sommeilMs += sleptOverlap(p, from, nowMs);
 
   for (const e of events) {
-    if (!isData(e)) continue;
+    if (!isData(e) || e.type === 'sommeil') continue;
     const start = toMs(e.started_at);
-
-    if (e.type === 'sommeil') {
-      const end = e.ended_at ? toMs(e.ended_at) : nowMs;
-      const overlap = Math.min(end, nowMs) - Math.max(start, from);
-      if (overlap > 0) s.sommeilMs += overlap;
-      continue;
-    }
 
     if (start <= from || start > nowMs) continue;
     const d = e.data || {};
@@ -353,7 +352,7 @@ export function sleepKind(startMs, nightStart, nightEnd) {
 
 /** Temps d'éveil en cours = maintenant − fin du dernier sommeil ; null si elle dort ou si aucun sommeil. */
 export function awakeMs(events, nowMs) {
-  if (ongoing(events, 'sommeil')) return null;
+  if (ongoing(events, 'sommeil')) return null; // même réveillée un instant : le sommeil continue
   let lastEnd = null;
   for (const e of events) {
     if (!isLive(e) || e.type !== 'sommeil' || !e.ended_at) continue;
@@ -387,34 +386,163 @@ export function nightBounds(nowMs, nightStart, nightEnd) {
   return null;
 }
 
-/** Réveils nocturnes = fins de sommeil strictement dans la plage nuit [start, end]. */
+/**
+ * Réveils nocturnes = fins de sommeil + réveils notés pendant un sommeil (vivant), dont
+ * l'heure tombe strictement dans la plage nuit ]start, end[.
+ */
 export function nightWakings(events, start, end) {
+  const sleeps = new Set(events.filter((e) => isLive(e) && e.type === 'sommeil').map((e) => e.id));
   let n = 0;
   for (const e of events) {
-    if (!isLive(e) || e.type !== 'sommeil' || !e.ended_at) continue;
-    const t = toMs(e.ended_at);
-    if (t > start && t < end) n++;
+    if (!isLive(e)) continue;
+    let t = null;
+    if (e.type === 'sommeil' && e.ended_at) t = toMs(e.ended_at);
+    else if (isWaking(e) && sleeps.has(e.data?.cible)) t = toMs(e.started_at);
+    if (t != null && t > start && t < end) n++;
   }
   return n;
 }
 
 /**
- * Sommeil compris dans un jour calendaire de Paris (00:00–24:00, 23 h ou 25 h les jours
- * de changement d'heure). Un sommeil à cheval sur minuit est réparti au prorata.
+ * Temps réellement dormi dans un jour calendaire de Paris (00:00–24:00, 23 h ou 25 h les
+ * jours de changement d'heure), réveils notés déduits. Un sommeil (ou un réveil) à cheval
+ * sur minuit est réparti au prorata.
  */
 export function sleepOnDay(events, y, mo, d, nowMs) {
   const next = addDays({ y, mo, d }, 1);
   const from = parisWallToMs(y, mo, d, 0, 0);
   const to = parisWallToMs(next.y, next.mo, next.d, 0, 0);
   let total = 0;
-  for (const e of events) {
-    if (!isLive(e) || e.type !== 'sommeil') continue;
-    const start = toMs(e.started_at);
-    const end = e.ended_at ? toMs(e.ended_at) : nowMs;
-    const overlap = Math.min(end, to) - Math.max(start, from);
-    if (overlap > 0) total += overlap;
-  }
+  for (const p of sleepPieces(events, nowMs)) total += sleptOverlap(p, from, to);
   return total;
+}
+
+// ---------- réveils pendant un sommeil (type « reveil ») ----------
+// Un réveil = { started_at : réveil, ended_at : rendormie (null = réveillée en ce moment),
+// data: { cible: id du sommeil, commentaire? } }. Il ne clôt pas le sommeil.
+
+const overlapMs = (a, b, from, to) => Math.max(0, Math.min(b, to) - Math.max(a, from));
+
+/**
+ * Réveils vivants d'un sommeil, triés, bornés au sommeil ([début, fin ou maintenant]).
+ * @returns {{ id: string, start: number, end: number|null, event: object }[]}
+ *   end null = réveil ouvert (pas encore rendormie)
+ */
+export function sleepWakings(events, sleep, nowMs) {
+  const s0 = toMs(sleep.started_at);
+  const s1 = sleep.ended_at ? toMs(sleep.ended_at) : nowMs;
+  return events
+    .filter((e) => isLive(e) && isWaking(e) && e.data?.cible === sleep.id)
+    .map((e) => {
+      const start = Math.min(Math.max(toMs(e.started_at), s0), s1);
+      const end = e.ended_at ? Math.min(Math.max(toMs(e.ended_at), start), s1) : null;
+      return { id: e.id, start, end, event: e };
+    })
+    .sort((a, b) => a.start - b.start || String(a.id).localeCompare(String(b.id)));
+}
+
+/** Réveil ouvert (réveillée, pas encore rendormie) d'un sommeil, ou null. */
+export function openWaking(events, sleep, nowMs) {
+  return sleepWakings(events, sleep, nowMs).find((w) => w.end == null)?.event || null;
+}
+
+/** Trous (réveils) d'un sommeil, fusionnés s'ils se chevauchent : [[a, b], …]. */
+function wakingGaps(wakings, sleepEnd) {
+  const gaps = [];
+  for (const w of wakings) {
+    const a = w.start;
+    const b = w.end ?? sleepEnd;
+    if (b <= a) continue;
+    const last = gaps[gaps.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else gaps.push([a, b]);
+  }
+  return gaps;
+}
+
+/**
+ * Sommeils vivants découpés pour les calculs : bornes, type, réveils (trous) fusionnés.
+ * @returns {{ id, start, end, ongoing, kind: 'sieste'|'nuit', gaps: number[][], wakings: number }[]}
+ */
+export function sleepPieces(events, nowMs) {
+  const byCible = new Map();
+  for (const e of events) {
+    if (!isLive(e) || !isWaking(e)) continue;
+    const k = e.data?.cible;
+    if (!byCible.has(k)) byCible.set(k, []);
+    byCible.get(k).push(e);
+  }
+  return events
+    .filter((e) => isLive(e) && e.type === 'sommeil')
+    .map((e) => {
+      const start = toMs(e.started_at);
+      const end = e.ended_at ? toMs(e.ended_at) : nowMs;
+      const ws = sleepWakings(byCible.get(e.id) || [], e, nowMs);
+      return {
+        id: e.id, start, end, ongoing: !e.ended_at,
+        kind: e.data?.kind === 'nuit' ? 'nuit' : 'sieste',
+        gaps: wakingGaps(ws, end), wakings: ws.length,
+      };
+    });
+}
+
+/** Temps dormi d'un sommeil découpé, dans la fenêtre [from, to[. */
+export function sleptOverlap(p, from, to) {
+  let ms = overlapMs(p.start, p.end, from, to);
+  for (const [a, b] of p.gaps) ms -= overlapMs(a, b, from, to);
+  return Math.max(0, ms);
+}
+
+/**
+ * État d'un sommeil : durée totale, temps réellement dormi (durée − réveils), réveils.
+ * @returns {{ totalMs: number, awakeMs: number, sleptMs: number, wakings: number,
+ *             open: object|null, openSinceMs: number|null }}
+ *   open : le réveil en cours (réveillée, pas encore rendormie), s'il y en a un.
+ */
+export function sleepState(sleep, events, nowMs) {
+  const start = toMs(sleep.started_at);
+  const end = sleep.ended_at ? toMs(sleep.ended_at) : nowMs;
+  const ws = sleepWakings(events, sleep, nowMs);
+  const gaps = wakingGaps(ws, end);
+  const totalMs = Math.max(0, end - start);
+  const awake = gaps.reduce((acc, [a, b]) => acc + (b - a), 0);
+  const open = sleep.ended_at ? null : (ws.find((w) => w.end == null) || null);
+  return {
+    totalMs,
+    awakeMs: awake,
+    sleptMs: Math.max(0, totalMs - awake),
+    wakings: ws.length,
+    open: open?.event || null,
+    openSinceMs: open ? open.start : null,
+  };
+}
+
+/**
+ * « Terminer » un sommeil : à maintenant, ou, si elle est réveillée (réveil ouvert), à
+ * l'heure de ce réveil (elle ne s'est pas rendormie) ; ce réveil ouvert est alors retiré.
+ * @returns {{ endedMs: number, removeWakingId: string|null }}
+ */
+export function endSleepPlan(sleep, events, nowMs) {
+  const open = sleepState(sleep, events, nowMs).open;
+  if (!open) return { endedMs: Math.max(nowMs, toMs(sleep.started_at)), removeWakingId: null };
+  return { endedMs: Math.max(toMs(open.started_at), toMs(sleep.started_at)), removeWakingId: open.id };
+}
+
+/**
+ * Vérifie un réveil saisi à la main (heures en ms ; end null = pas encore rendormie).
+ * @returns {string|null} message d'erreur, ou null si tout va bien
+ */
+export function wakingError(sleep, startMs, endMs, nowMs) {
+  const s0 = toMs(sleep.started_at);
+  const s1 = sleep.ended_at ? toMs(sleep.ended_at) : nowMs;
+  if (startMs == null || Number.isNaN(startMs)) return 'Heure de réveil invalide.';
+  if (startMs > nowMs || (endMs != null && endMs > nowMs)) return "Cette heure n'est pas encore passée.";
+  if (startMs < s0) return 'Le réveil doit suivre l\'endormissement.';
+  if (startMs > s1) return 'Le réveil doit précéder la fin du sommeil.';
+  if (endMs != null && endMs < startMs) return 'Elle se rendort après s\'être réveillée.';
+  if (endMs != null && endMs > s1) return 'Le rendormissement doit précéder la fin du sommeil.';
+  if (endMs == null && sleep.ended_at) return "Heure de rendormissement manquante.";
+  return null;
 }
 
 /** Nouvelle heure de début d'une tétée : le premier segment démarre avec elle. */
@@ -490,12 +618,12 @@ export function daySummary(events, day, nowMs) {
 const TITLES = {
   couche: 'Couche', tetee: 'Tétée', biberon: 'Biberon', tirage: 'Tire-lait', sommeil: 'Sommeil',
   croissance: 'Croissance', temperature: 'Température', medicament: 'Médicament', rdv: 'Rendez-vous',
-  soin: 'Soin', note: 'Note',
+  soin: 'Soin', note: 'Note', reveil: 'Réveil',
 };
 const LAIT = { maternel: 'lait maternel', infantile: 'lait infantile' };
 
 /** Titre et détail d'une saisie, pour l'historique. */
-export function describeEvent(e, nowMs) {
+export function describeEvent(e, nowMs, events = []) {
   const d = e.data || {};
   switch (e.type) {
     case 'couche':
@@ -512,9 +640,14 @@ export function describeEvent(e, nowMs) {
     }
     case 'sommeil': {
       const title = d.kind === 'nuit' ? 'Nuit' : 'Sieste';
-      if (!e.ended_at) return { title, detail: 'dort encore' };
-      return { title, detail: `${formatDuration(toMs(e.ended_at) - toMs(e.started_at))}, réveil à ${formatClock(toMs(e.ended_at))}` };
+      const st = sleepState(e, events, nowMs);
+      const w = st.wakings ? `, ${plural(st.wakings, 'réveil')}` : '';
+      if (!e.ended_at) return { title, detail: st.open ? `réveillée${w}` : `dort encore${w}` };
+      const slept = st.wakings ? `, dormi ${formatDuration(st.sleptMs)}` : '';
+      return { title, detail: `${formatDuration(st.totalMs)}${slept}${w}, réveil à ${formatClock(toMs(e.ended_at))}` };
     }
+    case 'reveil':
+      return { title: 'Réveil', detail: e.ended_at ? `rendormie à ${formatClock(toMs(e.ended_at))}` : 'pas encore rendormie' };
     case 'note':
       return { title: 'Note', detail: String(d.texte || '').trim() };
     default:
@@ -621,31 +754,40 @@ export function nightEndingOn(day, nightStart, nightEnd) {
 export function sleepStats(events, nowMs, nightStart, nightEnd) {
   const days = lastDays(nowMs);
   const from = dayBounds(days[0]).start;
-  const sleeps = events
-    .filter((e) => isLive(e) && e.type === 'sommeil')
-    .map((e) => ({
-      start: toMs(e.started_at),
-      end: e.ended_at ? toMs(e.ended_at) : nowMs,
-      ongoing: !e.ended_at,
-      kind: e.data?.kind === 'nuit' ? 'nuit' : 'sieste',
-    }));
+  const sleeps = sleepPieces(events, nowMs);
 
+  // Par jour : temps réellement dormi (siesteMs, nuitMs, totalMs), durée totale réveils
+  // compris (dureeMs) et réveils notés commencés ce jour-là.
   const rows = days.map((day) => {
     const { start, end } = dayBounds(day);
-    const r = { day, siesteMs: 0, nuitMs: 0, totalMs: 0 };
+    const r = { day, siesteMs: 0, nuitMs: 0, totalMs: 0, dureeMs: 0, reveils: 0 };
     for (const s of sleeps) {
-      const overlap = Math.min(s.end, end) - Math.max(s.start, start);
-      if (overlap > 0) r[`${s.kind}Ms`] += overlap;
+      r[`${s.kind}Ms`] += sleptOverlap(s, start, end);
+      r.dureeMs += overlapMs(s.start, s.end, start, end);
     }
     r.totalMs = r.siesteMs + r.nuitMs;
     return r;
   });
+  const sleepIds = new Set(sleeps.map((s) => s.id));
+  for (const e of events) {
+    if (!isLive(e) || !isWaking(e) || !sleepIds.has(e.data?.cible)) continue;
+    const t = toMs(e.started_at);
+    const r = rows.find((x) => { const b = dayBounds(x.day); return t >= b.start && t < b.end; });
+    if (r) r.reveils++;
+  }
 
+  // Plus longue période dormie d'une traite (entre deux réveils).
   let plusLongue = null;
   const recent = sleeps.filter((s) => s.end > from);
   for (const s of recent) {
-    const ms = s.end - s.start;
-    if (!plusLongue || ms > plusLongue.ms) plusLongue = { ms, startMs: s.start, ongoing: s.ongoing };
+    let a = s.start;
+    const stretches = [];
+    for (const [g0, g1] of s.gaps) { stretches.push([a, g0, false]); a = g1; }
+    stretches.push([a, s.end, s.ongoing && !(s.gaps.length && s.gaps[s.gaps.length - 1][1] >= s.end)]);
+    for (const [x, y, live] of stretches) {
+      const ms = y - x;
+      if (ms > 0 && (!plusLongue || ms > plusLongue.ms)) plusLongue = { ms, startMs: x, ongoing: live };
+    }
   }
 
   const nights = days.map((day) => {
@@ -665,7 +807,7 @@ export function sleepStats(events, nowMs, nightStart, nightEnd) {
     plusLongue,
     reveilsMoyen: mean(finished.map((n) => n.reveils)),
     siestes: siestes.length,
-    siesteMoyenneMs: mean(siestes.filter((s) => !s.ongoing).map((s) => s.end - s.start)),
+    siesteMoyenneMs: mean(siestes.filter((s) => !s.ongoing).map((s) => sleptOverlap(s, s.start, s.end))),
     firstMs,
   };
 }
