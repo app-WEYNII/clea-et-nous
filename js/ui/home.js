@@ -20,6 +20,7 @@ import { openHistorique } from './historique.js';
 import { openReglages } from './reglages.js';
 import { mountSyncStatus } from './sync-status.js';
 import { fillAvatar } from '../photo.js';
+import { openPhotoViewer } from './photo-viewer.js';
 
 const isParent = () => ctx?.role === 'parent';
 
@@ -103,7 +104,14 @@ function header() {
   const age = h('span', { class: 'home-age' });
   const status = h('span', { id: 'sync-status', class: 'sync-pill', role: 'status', 'aria-live': 'polite' },
     h('span', { class: 'sync-dot', 'aria-hidden': 'true' }), h('span', { class: 'sync-label' }));
-  const initial = h('div', { class: 'avatar', 'aria-hidden': 'true', 'data-testid': 'avatar' });
+  // Pastille : photo de Cléa (un tap l'ouvre en grand) ou son initiale.
+  const initial = h('button', {
+    type: 'button', class: 'avatar avatar-btn', 'data-testid': 'avatar',
+    onclick: () => {
+      const img = initial.querySelector('img');
+      if (img) openPhotoViewer(img.src, babyName(ctx));
+    },
+  });
   // Mode garde : pas de réglages du foyer, seulement l'affichage de cet appareil.
   const settingsLabel = () => (isParent() ? 'Réglages' : 'Affichage');
   const settings = h('button', {
@@ -142,6 +150,9 @@ function updateHeader(now) {
   const name = babyName(ctx);
   head.name.textContent = name;
   fillAvatar(head.initial, ctx.babies[0], name.charAt(0).toUpperCase());
+  const hasPhoto = Boolean(ctx.babies[0]?.photo_path);
+  head.initial.setAttribute('aria-label', hasPhoto ? `Voir la photo de ${name}` : name);
+  head.initial.setAttribute('aria-disabled', String(!hasPhoto));
   const age = ageLabel(ctx.babies[0]?.birth_at, now);
   head.age.textContent = age || '';
   head.settings.setAttribute('aria-label', head.settingsLabel());

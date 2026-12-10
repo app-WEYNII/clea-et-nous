@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import {
   MINUTE, HOUR, parisWallToMs, parisDay, summary24h, daySummary, eventsOnDay, lastEvent, firstEventMs,
   mealStats, sleepStats, diaperStats, whoDidWhat, nextBreast, ongoing,
-  REACTIONS, SOCIAL_TYPES, isSocial, canReply, repliesOf, reactionsOf, ownReaction, replyCount,
+  REACTIONS, SOCIAL_TYPES, isSocial, canReply, repliesOf, reactionsOf, ownReaction, replyCount, quotedReply,
 } from '../js/calc.js';
 
 const iso = (ms) => new Date(ms).toISOString();
@@ -112,6 +112,19 @@ describe('fil et réactions', () => {
     const m = /data->>'emoji' in \(([^)]*)\)/.exec(sql);
     assert.ok(m, 'contrainte sur les émojis trouvée');
     assert.deepEqual(m[1].split(',').map((x) => x.trim().replace(/'/g, '')), REACTIONS);
+  });
+
+  test('quotedReply : le message cité, même supprimé ; rien sinon', () => {
+    const [first, second] = repliesOf(all, note.id);
+    const answer = ev('reponse', at(10, 15), { data: { cible: note.id, texte: 'Oui', reponse_a: first.id }, created_by: G });
+    assert.equal(quotedReply([...all, answer], answer).id, first.id);
+    assert.equal(quotedReply(all, second), null, 'pas de citation');
+    const gone = { ...first, deleted_at: iso(NOW) };
+    assert.equal(quotedReply([gone, answer], answer).id, first.id, 'citation d\'un message supprimé');
+    const bad = ev('reponse', at(10, 15), { data: { cible: note.id, texte: 'x', reponse_a: note.id } });
+    assert.equal(quotedReply(all, bad), null, 'seule une réponse peut être citée');
+    // Une réponse à une réponse reste dans le fil à plat de la saisie
+    assert.ok(repliesOf([...all, answer], note.id).some((r) => r.id === answer.id));
   });
 
   void MINUTE; void HOUR;

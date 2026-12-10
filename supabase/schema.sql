@@ -168,7 +168,7 @@ begin
     new.household_id := old.household_id;
 
     -- Réponses et réactions : seul leur auteur les modifie ou les retire, parents compris.
-    -- Leur type et leur cible ne changent jamais.
+    -- Leur type, leur cible et le message qu'elles citent (reponse_a) ne changent jamais.
     if old.type in ('reponse', 'reaction') then
       if (select auth.uid()) is not null and old.created_by is distinct from (select auth.uid()) then
         raise exception 'Seul son auteur peut modifier ou retirer une réponse ou une réaction'
@@ -176,7 +176,11 @@ begin
       end if;
       new.type    := old.type;
       new.baby_id := old.baby_id;
-      new.data    := coalesce(new.data, '{}'::jsonb) || jsonb_build_object('cible', old.data->'cible');
+      new.data    := (coalesce(new.data, '{}'::jsonb) - 'cible' - 'reponse_a')
+                     || jsonb_build_object('cible', old.data->'cible')
+                     || case when old.data ? 'reponse_a'
+                          then jsonb_build_object('reponse_a', old.data->'reponse_a')
+                          else '{}'::jsonb end;
       return new;
     end if;
     -- Une saisie ne devient pas une réponse ou une réaction.
@@ -212,6 +216,17 @@ begin
         and c.type not in ('reponse', 'reaction')
     ) then
       raise exception 'Saisie visée introuvable dans ce foyer' using errcode = '23503';
+    end if;
+    -- Réponse à une réponse : le fil reste à plat sous la saisie ; data.reponse_a cite
+    -- une réponse du même fil (même cible, même foyer).
+    if new.type = 'reponse' and coalesce(new.data->>'reponse_a', '') <> '' and not exists (
+      select 1 from public.events r
+      where r.id::text = new.data->>'reponse_a'
+        and r.type = 'reponse'
+        and r.household_id = new.household_id
+        and r.data->>'cible' = new.data->>'cible'
+    ) then
+      raise exception 'Réponse citée introuvable dans ce fil' using errcode = '23503';
     end if;
   end if;
   return new;

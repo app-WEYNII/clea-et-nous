@@ -99,6 +99,9 @@ test('photo : un parent l\'ajoute (carré 512 px, JPEG < 100 Ko), la garde la vo
   const [{ first_name: prenom }] = await rest(env.parent, `babies?select=first_name&id=eq.${babyId}`);
   assert.equal(await text(P.page, '[data-testid=avatar]'), prenom.charAt(0).toUpperCase(), 'initiale tant qu\'il n\'y a pas de photo');
   assert.equal(await P.page.locator('[data-testid=avatar] img').count(), 0);
+  assert.equal(await P.page.getAttribute('[data-testid=avatar]', 'aria-disabled'), 'true');
+  await P.page.click('[data-testid=avatar]', { force: true });
+  assert.equal(await P.page.locator('[data-testid=photo-plein-ecran]').count(), 0, 'sans photo, rien à agrandir');
 
   await P.page.click('[data-testid=open-reglages]');
   await P.page.waitForSelector('[data-testid=reg-photo]');
@@ -146,6 +149,43 @@ test('photo : un parent l\'ajoute (carré 512 px, JPEG < 100 Ko), la garde la vo
   await P.page.screenshot({ path: `${SHOTS}iphone-13-jour-accueil-photo.png`, animations: 'disabled' });
   await G.page.screenshot({ path: `${SHOTS}pixel-7-nuit-accueil-photo.png`, animations: 'disabled' });
   await checkNoWhite(G.page, 'accueil photo nuit');
+
+  // Un tap sur la photo l'ouvre en grand ; un tap la ferme.
+  const viewer = '[data-testid=photo-plein-ecran]';
+  assert.match(await P.page.getAttribute('[data-testid=avatar]', 'aria-label'), /^Voir la photo de /);
+  await P.page.click('[data-testid=avatar]');
+  await P.page.waitForSelector(`${viewer} img`);
+  const box = await P.page.locator(`${viewer} img`).boundingBox();
+  const vp = P.page.viewportSize();
+  assert.ok(Math.round(box.width) === vp.width, `photo sur toute la largeur (${box.width} / ${vp.width})`);
+  await P.page.screenshot({ path: `${SHOTS}iphone-13-jour-photo-plein-ecran.png`, animations: 'disabled' });
+  await P.page.click(viewer);
+  await P.page.waitForSelector(viewer, { state: 'detached' });
+  // Balayage vers le bas : fermée.
+  await P.page.click('[data-testid=avatar]');
+  await P.page.waitForSelector(`${viewer} img`);
+  await P.page.mouse.move(vp.width / 2, vp.height / 2);
+  await P.page.mouse.down();
+  for (let y = 1; y <= 8; y++) await P.page.mouse.move(vp.width / 2, vp.height / 2 + y * 20);
+  await P.page.mouse.up();
+  await P.page.waitForSelector(viewer, { state: 'detached' });
+  // Petit glissement : elle reste ouverte (et ce n'est pas un tap).
+  await P.page.click('[data-testid=avatar]');
+  await P.page.waitForSelector(`${viewer} img`);
+  await P.page.mouse.move(vp.width / 2, vp.height / 2);
+  await P.page.mouse.down();
+  await P.page.mouse.move(vp.width / 2, vp.height / 2 + 40, { steps: 4 });
+  await P.page.mouse.up();
+  await P.page.waitForTimeout(300);
+  assert.equal(await P.page.locator(viewer).count(), 1, 'un petit glissement ne ferme pas');
+  await P.page.keyboard.press('Escape');
+  await P.page.waitForSelector(viewer, { state: 'detached' });
+  // La garde aussi peut l'agrandir (nuit : rien de blanc autour).
+  await G.page.click('[data-testid=avatar]');
+  await G.page.waitForSelector(`${viewer} img`);
+  await checkNoWhite(G.page, 'photo plein écran nuit');
+  await G.page.click(viewer);
+  await G.page.waitForSelector(viewer, { state: 'detached' });
 
   // Copie locale pour le hors-ligne, à la clé de la photo actuelle.
   const cached = await G.page.evaluate(async (id) => {
@@ -279,25 +319,66 @@ test('réponses : fil chronologique avec auteur et heure ; chacun ne modifie que
 
   // Le parent la voit sous la saisie, puis répond à son tour.
   const fil = `${couche} [data-testid=fil] [data-testid=reponse]`;
+  const lines = (page) => page.$$eval(fil, (els) => els.map((e) => [
+    e.querySelector('.reply-quote')?.textContent || '', e.querySelector('.reply-meta').textContent, e.querySelector('.reply-text').textContent,
+  ]));
   await P.page.waitForSelector(fil, { timeout: TIMEOUT });
-  assert.match(await text(P.page, fil), /^Garde test · \d\d:\d\d ?Crème mise à 14 h$/);
+  let [first] = await lines(P.page);
+  assert.equal(first[0], '', 'pas de citation');
+  assert.match(first[1], /^Garde test · \d\d:\d\d$/);
+  assert.equal(first[2], 'Crème mise à 14 h');
   assert.equal(await P.page.getAttribute(fil, 'data-mine'), 'false');
-  assert.equal(await P.page.locator(`${fil} button`).count(), 0, 'pas de modification de la réponse d\'un autre');
+  assert.equal(await P.page.locator(`${fil} [data-testid=reponse-modifier]`).count(), 0, 'pas de modification de la réponse d\'un autre');
+  assert.equal(await P.page.locator(`${fil} [data-testid=reponse-repondre]`).count(), 1, '« Répondre » sur chaque réponse');
   await P.page.click(`${couche} [data-testid=repondre]`);
+  assert.equal(await P.page.isHidden('[data-testid=reponse-a]'), true, 'réponse à la saisie : pas de citation');
   await P.page.fill('[data-testid=reponse-texte]', 'Merci !');
   await P.page.click('[data-testid=reponse-envoyer]');
   await closeSheet(P.page);
   await G.page.waitForFunction((sel) => document.querySelectorAll(sel).length === 2, fil, { timeout: TIMEOUT });
-  const thread = await G.page.$$eval(fil, (els) => els.map((e) => e.textContent.replace(/\s+/g, ' ').trim()));
-  assert.match(thread[0], /^Garde test · \d\d:\d\d ?Crème mise à 14 h$/);
-  assert.match(thread[1], /^Parent test · \d\d:\d\d ?Merci !$/, 'ordre chronologique');
+
+  // La garde répond à la réponse du parent : même fil à plat, avec « ↳ en réponse à ».
+  await G.page.click(`${fil}:has-text("Merci !") [data-testid=reponse-repondre]`);
+  await G.page.waitForSelector('[data-testid=sheet-fil] [data-testid=reponse-a]:visible');
+  assert.match(await text(G.page, '[data-testid=reponse-a]'), /^↳ En réponse à Parent test : « Merci ! »$/);
+  // On peut renoncer à citer, puis citer à nouveau depuis le fil de la feuille.
+  await G.page.click('[data-testid=reponse-a-annuler]');
+  assert.equal(await G.page.isHidden('[data-testid=reponse-a]'), true);
+  await G.page.click('[data-testid=sheet-fil] [data-testid=reponse]:has-text("Merci !") [data-testid=reponse-repondre]');
+  await G.page.waitForSelector('[data-testid=sheet-fil] [data-testid=reponse-a]:visible');
+  await checkLayout(G.page, 'réponse citée');
+  await G.page.fill('[data-testid=reponse-texte]', 'Avec plaisir');
+  await G.page.click('[data-testid=reponse-envoyer]');
+  assert.equal(await G.page.isHidden('[data-testid=reponse-a]'), true, 'citation remise à zéro après envoi');
+  await closeSheet(G.page);
+
+  await P.page.waitForFunction((sel) => document.querySelectorAll(sel).length === 3, fil, { timeout: TIMEOUT });
+  const thread = await lines(P.page);
+  assert.deepEqual(thread.map((l) => [l[0], l[1].replace(/\d\d:\d\d/, 'HH:MM'), l[2]]), [
+    ['', 'Garde test · HH:MM', 'Crème mise à 14 h'],
+    ['', 'Parent test · HH:MM', 'Merci !'],
+    ['↳ en réponse à Parent test', 'Garde test · HH:MM', 'Avec plaisir'],
+  ], 'fil à plat, chronologique');
+  const srv = await waitServer(async () => (await rest(env.parent,
+    `events?select=id,data&type=eq.reponse&data->>cible=eq.${ids.couche}&order=started_at`)).filter((r) => r.data.reponse_a)[0], 'réponse citée');
+  const parentReply = await P.page.getAttribute(`${fil}:has-text("Merci !")`, 'data-id');
+  assert.equal(srv.data.reponse_a, parentReply);
+  assert.equal(srv.data.cible, ids.couche, 'rattachée à la même saisie');
+
+  // Un tap sur « ↳ en réponse à » ramène au message cité et le met en évidence.
+  await P.page.evaluate(() => document.querySelector('.screen').scrollTo(0, 0));
+  await P.page.click(`${fil} [data-testid=reponse-citation]`);
+  await P.page.waitForSelector(`${fil}[data-id="${parentReply}"].reply-flash`);
+  assert.ok(await P.page.locator(`${fil}[data-id="${parentReply}"]`).isVisible());
+  await P.page.screenshot({ path: `${SHOTS}iphone-13-jour-journee-echanges.png`, animations: 'disabled' });
+  await G.page.locator(`${fil} [data-testid=reponse-citation]`).scrollIntoViewIfNeeded();
   await G.page.screenshot({ path: `${SHOTS}pixel-7-nuit-journee-echanges.png`, animations: 'disabled' });
   await checkNoWhite(G.page, 'journée échanges nuit');
   await checkLayout(G.page, 'journée échanges');
-  await P.page.screenshot({ path: `${SHOTS}iphone-13-jour-journee-echanges.png`, animations: 'disabled' });
+  await checkLayout(P.page, 'journée échanges (jour)');
 
-  // Le parent modifie sa propre réponse.
-  await P.page.click(`${fil}[data-mine=true] button`);
+  // Le parent modifie sa propre réponse (la citation qui la vise reste).
+  await P.page.click(`${fil}[data-mine=true] [data-testid=reponse-modifier]`);
   await P.page.fill('[data-testid=reponse-modifier-texte]', 'Merci beaucoup !');
   await P.page.click('[data-testid=reponse-enregistrer]');
   await G.page.waitForSelector(`${fil}:has-text("Merci beaucoup !")`, { timeout: TIMEOUT });
@@ -311,10 +392,10 @@ test('réponses : fil chronologique avec auteur et heure ; chacun ne modifie que
   });
   assert.equal(patch.status, 403);
 
-  // La garde retire sa réponse (avec confirmation) : elle disparaît chez le parent.
-  await G.page.click(`${fil}[data-mine=true] button`);
+  // La garde retire sa première réponse (avec confirmation) : elle disparaît chez le parent.
+  await G.page.locator(`${fil}[data-mine=true] [data-testid=reponse-modifier]`).first().click();
   await G.page.click('[data-testid=reponse-supprimer]');
-  await P.page.waitForFunction((sel) => document.querySelectorAll(sel).length === 1, fil, { timeout: TIMEOUT });
+  await P.page.waitForFunction((sel) => document.querySelectorAll(sel).length === 2, fil, { timeout: TIMEOUT });
 });
 
 test('les échanges ne comptent nulle part (accueil, journée, stats)', async () => {

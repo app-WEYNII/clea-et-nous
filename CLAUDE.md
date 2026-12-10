@@ -94,10 +94,10 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 | `rdv` | date du RDV | `{categorie: "pediatre"\|"pmi"\|"vaccin"\|"autre", notes?}` |
 | `soin` | instant | `{soin: "bain"\|"cordon"\|"ongles"}` |
 | `note` | instant | `{texte, premiere_fois, photo_path?}` (note libre depuis « + », affichée dans la journée ; un tap l'ouvre en entier) |
-| `reponse` | instant | `{cible, texte}` : réponse sous une note ou une saisie commentée (1 à 500 caractères en base) |
+| `reponse` | instant | `{cible, texte, reponse_a?}` : réponse sous une note ou une saisie commentée (1 à 500 caractères en base). Fil **à plat** sous la saisie : une réponse à une réponse garde la même `cible` et cite l'autre par `reponse_a` (même fil, vérifié par le trigger), affichée « ↳ en réponse à Mamie » (un tap ramène au message cité) |
 | `reaction` | instant | `{cible, emoji}` : ❤️ 😂 😮 😢 👍 🙏 ; une par personne, par saisie et par émoji (index unique partiel) ; un nouveau tap la retire (suppression douce, la même ligne est réactivée ensuite) |
 
-**Réponses et réactions** sont des échanges, pas des données sur le bébé : `calc.js` (`isSocial`), les totaux, la journée, l'accueil, les stats et « Qui a fait quoi » les **ignorent** (tests : `tests/calc-social.test.js`). `data.cible` vise une saisie du même foyer qui n'est ni une réponse ni une réaction (vérifié par le trigger) ; type et cible ne changent jamais. Affichage : compteurs et fil chronologique (auteur · heure) sous l'élément de la journée ; appui long (ou bouton) pour réagir ; un tap sur un compteur montre qui a réagi (`js/ui/social.js`).
+**Réponses et réactions** sont des échanges, pas des données sur le bébé : `calc.js` (`isSocial`), les totaux, la journée, l'accueil, les stats et « Qui a fait quoi » les **ignorent** (tests : `tests/calc-social.test.js`). `data.cible` vise une saisie du même foyer qui n'est ni une réponse ni une réaction (vérifié par le trigger) ; type, cible et `reponse_a` ne changent jamais. Affichage : compteurs et fil chronologique (auteur · heure) sous l'élément de la journée ; appui long (ou bouton) pour réagir ; un tap sur un compteur montre qui a réagi (`js/ui/social.js`).
 
 ### Contraintes en base
 - Index unique partiel : **une seule tétée en cours par bébé** (`type = 'tetee' and ended_at is null and deleted_at is null`). Idem pour `sommeil`. Si un insert échoue sur cette contrainte, l'app récupère l'événement déjà en cours et l'affiche, sans afficher d'erreur.
@@ -114,7 +114,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
   - réponses et réactions : **seul leur auteur** les modifie ou les retire, parents compris (le trigger refuse avec 42501) ;
   - **aucune policy delete**.
 - Storage, bucket **privé** `avatars` (JPEG, 100 Ko max) : lecture si membre, dépôt et remplacement (upsert = select + insert + update) si parent, aucune suppression. `private.avatar_household(name)` ne reconnaît que le chemin exact `<household_id>/<baby_id>.jpg` d'un bébé existant.
-- Vérifications par rôle : `supabase/verif_rls.sql` (40 tests, photo et échanges compris).
+- Vérifications par rôle : `supabase/verif_rls.sql` (43 tests, photo et échanges compris).
 - Realtime : ajouter `events`, `babies` et `households` à la publication `supabase_realtime`.
 
 ## Synchronisation (le cœur technique)
@@ -145,6 +145,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Confirmation uniquement pour la suppression depuis l'historique.
 - **Mode nuit : la même app en tamisé** (voir `design/DESIGN.md`). Fond `#000`, aucun blanc, les mêmes couleurs par thème mais assourdies. Cette règle **remplace** l'ancienne (« texte ambre ou rouge uniquement »). Automatique selon la plage nuit du foyer ; bascule manuelle Auto / Jour / Nuit dans Réglages › Cet appareil (mémorisée par appareil).
 - Mode jour : fond lin `#F6F1EA`, cartes blanches, sobre.
+- **Poids en kilos** à la virgule française (« 3,250 kg »), saisis et affichés ainsi partout ; stockés en **grammes** (`formatKg`, `kgInput`, `parseKg` dans `calc.js`). La taille reste en cm.
 - Libellés avec le prénom : « Cléa s'endort » / « Cléa se réveille », « éveillée depuis… ».
 - L'app est pour la famille : **aucune mention médicale** (pas de « Indicateurs informatifs… »). Une température ≥ 38 °C est mise en évidence, sans commentaire médical.
 - L'app tourne sur **Safari iOS et Chrome Android** : chaque fonction avancée est testée avant usage.
@@ -166,6 +167,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Réglages (parents) › fiche de Cléa : « Ajouter une photo » (le sélecteur du téléphone propose galerie et appareil photo), aperçu puis « Utiliser cette photo ».
 - Sur le téléphone, avant l'envoi : carré centré (`squareCrop` dans `calc.js`), 512 × 512 au plus, JPEG ~80 %, **moins de 100 Ko** (qualité puis taille réduites si besoin).
 - Envoi en upsert vers `avatars/<household_id>/<baby_id>.jpg` (`cacheControl: '0'`), puis `babies.photo_path` et `photo_updated_at` : le Realtime sur `babies` la fait apparaître chez tout le monde.
+- Un tap sur la photo de l'en-tête l'ouvre en grand (plein écran sur fond sombre, fermeture par un tap, un balayage vers le bas ou Échap ; `js/ui/photo-viewer.js`).
 - Affichage : téléchargement authentifié, copie dans IndexedDB (`meta`, clé `photo:<baby_id>`, avec `photo_updated_at`) pour le hors-ligne ; l'initiale tant qu'il n'y a pas de photo. Tamisée en mode nuit.
 
 ## Statistiques (7 jours calendaires, Europe/Paris)

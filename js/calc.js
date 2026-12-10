@@ -760,3 +760,39 @@ export function squareCrop(w, h, max = 512) {
     out: Math.min(side, max),
   };
 }
+
+// ---------- poids : saisi et affiché en kilos (virgule française), stocké en grammes ----------
+
+/** 3250 → « 3,250 kg » ; null / vide → ''. */
+export function formatKg(grams) {
+  if (grams == null || grams === '' || !Number.isFinite(Number(grams))) return '';
+  return `${kgInput(grams)} kg`;
+}
+
+/** 3250 → « 3,250 » (valeur d'un champ de saisie) ; null → ''. */
+export function kgInput(grams) {
+  if (grams == null || grams === '' || !Number.isFinite(Number(grams))) return '';
+  return (Number(grams) / 1000).toFixed(3).replace('.', ',');
+}
+
+/**
+ * Saisie en kilos → grammes entiers. Accepte « 3,25 », « 3.250 », « 3,250 kg ».
+ * Un nombre ≥ 100 est compris comme des grammes (« 3250 »).
+ * @returns {number|null} null si vide ; NaN si illisible
+ */
+export function parseKg(text) {
+  const t = String(text ?? '').trim().toLowerCase().replace(/\s+/g, '').replace(/kg$/, '').replace(',', '.');
+  if (!t) return null;
+  if (!/^\d+(\.\d+)?$/.test(t)) return NaN;
+  const n = Number(t);
+  return Math.round(n >= 100 ? n : n * 1000);
+}
+
+// ---------- réponse à une réponse ----------
+
+/** Message cité par une réponse (data.reponse_a), même supprimé ; null s'il n'y en a pas. */
+export function quotedReply(events, reply) {
+  const id = reply?.data?.reponse_a;
+  if (!id) return null;
+  return events.find((e) => e.id === id && e.type === 'reponse') || null;
+}

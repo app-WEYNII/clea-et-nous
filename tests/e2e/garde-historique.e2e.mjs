@@ -237,7 +237,13 @@ test('parent : réglages (fiche, plage nuit, alerte, prénom), sans mention méd
   await checkNoDisclaimer(P.page, 'réglages');
 
   await P.page.fill('[data-testid=reg-naissance]', '2026-12-01T03:25');
-  await P.page.fill('[data-testid=reg-poids]', '3250');
+  // Poids en kilos, virgule française : 32,5 kg est refusé, 3,25 devient « 3,250 ».
+  await P.page.fill('[data-testid=reg-poids]', '32,5');
+  await P.page.click('[data-testid=reg-enregistrer]');
+  await P.page.waitForFunction(() => /0,300 et 7,000 kg/.test(document.querySelector('[data-testid=reg-statut]')?.textContent || ''));
+  await P.page.fill('[data-testid=reg-poids]', '3,25');
+  await P.page.locator('[data-testid=reg-poids]').blur();
+  assert.equal(await P.page.inputValue('[data-testid=reg-poids]'), '3,250');
   await P.page.fill('[data-testid=reg-taille]', '49.5');
   await P.page.fill('[data-testid=reg-nuit-debut]', '21:30');
   await P.page.fill('[data-testid=reg-nuit-fin]', '06:45');
@@ -252,11 +258,15 @@ test('parent : réglages (fiche, plage nuit, alerte, prénom), sans mention méd
   assert.deepEqual(hh, { night_start: '21:30:00', night_end: '06:45:00', feeding_alert_hours: 2.5 });
   const [baby] = await rest(env.parent, `babies?select=birth_at,birth_weight_g,birth_length_cm&id=eq.${original.baby.id}`);
   assert.equal(Date.parse(baby.birth_at), Date.parse('2026-12-01T02:25:00Z'), 'naissance en heure de Paris');
-  assert.equal(baby.birth_weight_g, 3250);
+  assert.equal(baby.birth_weight_g, 3250, 'grammes en base');
   assert.equal(Number(baby.birth_length_cm), 49.5);
   const [me] = await rest(env.parent, `household_members?select=display_name&user_id=eq.${env.parent.user.id}`);
   assert.equal(me.display_name, 'Parent e2e');
 
+  await P.page.click('[data-testid=screen-back]');
+  // Rouverte, la fiche affiche le poids en kilos.
+  await P.page.click('[data-testid=open-reglages]');
+  await P.page.waitForFunction(() => document.querySelector('[data-testid=reg-poids]')?.value === '3,250', null, { timeout: TIMEOUT });
   await P.page.click('[data-testid=screen-back]');
   // Le nouveau prénom apparaît sur les saisies (contexte relu).
   await P.page.click('[data-testid=action-tetee]');

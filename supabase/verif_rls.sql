@@ -20,6 +20,7 @@ declare
   e_note   uuid := gen_random_uuid();
   r_garde  uuid := gen_random_uuid();
   x_garde  uuid := gen_random_uuid();
+  r_parent uuid := gen_random_uuid();
   t1 uuid := gen_random_uuid();
   nb int;
   res text;
@@ -383,6 +384,44 @@ begin
   end;
   reset role;
   r_test := r_test || 'Garde : modifier sa propre réponse'::text; r_att := r_att || '« Tout bu », cible inchangée'::text; r_obt := r_obt || res;
+
+  -- 27b. Parent répond à la réponse de la garde (même fil, data.reponse_a)
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (id, household_id, baby_id, type, started_at, data)
+      values (r_parent, hh, b, 'reponse', now(), jsonb_build_object('cible', e_parent, 'texte', 'Merci', 'reponse_a', r_garde));
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Parent : répondre à une réponse'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+  -- 27c. Citer une réponse d'un autre fil
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, data)
+      values (hh, b, 'reponse', now(), jsonb_build_object('cible', e_note, 'texte', 'x', 'reponse_a', r_garde));
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Citer une réponse d''un autre fil'::text; r_att := r_att || 'refusé (23503)'::text; r_obt := r_obt || res;
+
+  -- 27d. Parent modifie sa réponse en changeant le message cité
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set data = jsonb_build_object('cible', e_parent, 'texte', 'Merci beaucoup', 'reponse_a', r_parent) where id = r_parent;
+    reset role;
+    select format('« %s », citation %s', data->>'texte',
+      case when data->>'reponse_a' = r_garde::text then 'inchangée' else 'modifiée' end)
+      into res from public.events where id = r_parent;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Parent : changer le message cité'::text; r_att := r_att || '« Merci beaucoup », citation inchangée'::text; r_obt := r_obt || res;
 
   -- 28. Garde retire sa réaction, puis la remet (réactivation de la même ligne)
   begin

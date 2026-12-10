@@ -95,7 +95,7 @@ function item(ctx, e, now, events) {
   onLongPress(btn, () => openReactionPicker(ctx, e));
   return h('li', {
     class: 'tl-item', 'data-testid': 'tl-item', 'data-id': e.id, 'data-type': e.type, 'data-editable': String(editable),
-  }, btn, socialBlock(ctx, e, events.filter((x) => !x.deleted_at), now));
+  }, btn, socialBlock(ctx, e, events, now)); // supprimés compris : citations
 }
 
 /** Lire une note : texte complet, auteur et heure, échanges ; Modifier / Supprimer si on en a le droit. */

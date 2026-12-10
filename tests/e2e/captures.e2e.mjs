@@ -25,7 +25,7 @@ before(async () => {
 
 after(async () => {
   if (env?.parent) {
-    await cleanTestHousehold(env.parent).catch(() => {});
+    await cleanTestHousehold(env.parent, env.garde).catch(() => {});
     if (original) await restWrite(env.parent, 'PATCH', `households?id=eq.${TEST_HOUSEHOLD}`, original).catch(() => {});
   }
   await env?.browser?.close();
@@ -34,7 +34,7 @@ after(async () => {
 
 /** Une journée type, proche des maquettes : tétée il y a 2 h 10, couche il y a 1 h 05… */
 async function seed(night) {
-  await cleanTestHousehold(env.parent);
+  await cleanTestHousehold(env.parent, env.garde);
   const now = Date.now();
   // Plage nuit du foyer : contient l'heure actuelle la nuit (« Cette nuit »), l'exclut le jour.
   const range = night
@@ -42,12 +42,20 @@ async function seed(night) {
     : { night_start: paris(now + 60 * MIN), night_end: paris(now + 120 * MIN) };
   await restWrite(env.parent, 'PATCH', `households?id=eq.${TEST_HOUSEHOLD}`, { ...range, feeding_alert_hours: 3 });
 
-  const ev = (type, start, end, data, session = env.parent) => restWrite(session, 'POST', 'events', {
-    id: crypto.randomUUID(), household_id: TEST_HOUSEHOLD, baby_id: babyId, type,
-    started_at: iso(start), ended_at: end == null ? null : iso(end), data,
-  });
+  await restWrite(env.parent, 'PATCH', `babies?id=eq.${babyId}`, { birth_weight_g: 3250, birth_length_cm: 49.5 });
+  const ev = async (type, start, end, data, session = env.parent) => {
+    const id = crypto.randomUUID();
+    await restWrite(session, 'POST', 'events', {
+      id, household_id: TEST_HOUSEHOLD, baby_id: babyId, type,
+      started_at: iso(start), ended_at: end == null ? null : iso(end), data,
+    });
+    return id;
+  };
   const t0 = now - 148 * MIN;
-  await ev('couche', now - 200 * MIN, null, { pipi: true, caca: false, commentaire: 'Un peu irritée, crème mise' }, env.garde);
+  const irritee = await ev('couche', now - 200 * MIN, null, { pipi: true, caca: false, commentaire: 'Un peu irritée, crème mise' }, env.garde);
+  // Un fil : le parent répond, la garde lui répond (citation).
+  const merci = await ev('reponse', now - 30 * MIN, null, { cible: irritee, texte: 'Merci, je regarde ce soir' });
+  await ev('reponse', now - 20 * MIN, null, { cible: irritee, texte: 'Ça va déjà mieux', reponse_a: merci }, env.garde);
   await ev('note', now - 170 * MIN, null, { texte: 'Premier vrai sourire, en regardant Papa', premiere_fois: false }, env.garde);
   await ev('sommeil', now - 190 * MIN, now - 150 * MIN, { kind: night ? 'nuit' : 'sieste', kind_manuel: false });
   await ev('tetee', t0, t0 + 18 * MIN, {
@@ -86,6 +94,13 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
       assert.equal(await p.getAttribute('html', 'data-theme'), theme);
       await p.waitForSelector('[data-testid=next-breast]', { timeout: TIMEOUT });
       await shot(p, `${prefix}-01-accueil`, `${name} ${theme} accueil`, theme);
+      if (await p.locator('[data-testid=avatar] img').count()) { // photo posée par echanges-photo.e2e
+        await p.click('[data-testid=avatar]');
+        await p.waitForSelector('[data-testid=photo-plein-ecran] img');
+        await shot(p, `${prefix}-01b-photo`, `${name} ${theme} photo en grand`, theme);
+        await p.click('[data-testid=photo-plein-ecran]');
+        await p.waitForSelector('[data-testid=photo-plein-ecran]', { state: 'detached' });
+      }
 
       await p.click('[data-testid=action-tetee]');
       await shot(p, `${prefix}-02-tetee-demarrer`, `${name} ${theme} nouvelle tétée`, theme);
@@ -160,6 +175,8 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
       await shot(p, `${prefix}-15-journee`, `${name} ${theme} journée`, theme);
       await p.evaluate(() => document.querySelector('.screen').scrollTo(0, 10_000));
       await shot(p, `${prefix}-15b-journee-bas`, `${name} ${theme} journée (bas)`, theme);
+      await p.locator('[data-testid=reponse-citation]').first().scrollIntoViewIfNeeded();
+      await shot(p, `${prefix}-15d-fil`, `${name} ${theme} fil avec citation`, theme);
       await p.click('[data-testid=tl-item][data-type=note] .tl-btn');
       await p.waitForSelector('[data-testid=note-complete]');
       await shot(p, `${prefix}-15c-note`, `${name} ${theme} note (lecture)`, theme);
