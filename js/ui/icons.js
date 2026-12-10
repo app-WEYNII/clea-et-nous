@@ -18,6 +18,7 @@ const PATHS = {
   pause: '<path d="M9 6v12M15 6v12"/>',
   lecture: '<path d="M8 5.5v13l10-6.5z"/>',
   valider: '<path d="M5 12l5 5 9-10"/>',
+  note: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/>',
   cadenas: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   sortie: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/>',
 };

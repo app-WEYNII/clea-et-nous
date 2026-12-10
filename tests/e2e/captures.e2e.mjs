@@ -47,7 +47,8 @@ async function seed(night) {
     started_at: iso(start), ended_at: end == null ? null : iso(end), data,
   });
   const t0 = now - 148 * MIN;
-  await ev('couche', now - 200 * MIN, null, { pipi: true, caca: false });
+  await ev('couche', now - 200 * MIN, null, { pipi: true, caca: false, commentaire: 'Un peu irritée, crème mise' }, env.garde);
+  await ev('note', now - 170 * MIN, null, { texte: 'Premier vrai sourire, en regardant Papa', premiere_fois: false }, env.garde);
   await ev('sommeil', now - 190 * MIN, now - 150 * MIN, { kind: night ? 'nuit' : 'sieste', kind_manuel: false });
   await ev('tetee', t0, t0 + 18 * MIN, {
     segments: [{ sein: 'D', start: iso(t0), end: iso(t0 + 8 * MIN) }, { sein: 'G', start: iso(t0 + 8 * MIN), end: iso(t0 + 18 * MIN) }],
@@ -137,6 +138,11 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
       await p.click('[data-testid=plus-tetee-passee]');
       await shot(p, `${prefix}-12-tetee-passee`, `${name} ${theme} tétée passée`, theme);
       await closeSheet(p);
+      await p.click('[data-testid=action-plus]');
+      await p.click('[data-testid=plus-note]');
+      await p.fill('[data-testid=note-texte]', 'A bien bu, rot facile');
+      await shot(p, `${prefix}-12b-note`, `${name} ${theme} note`, theme);
+      await closeSheet(p);
 
       await p.click('[data-testid=action-dodo]');
       await p.waitForSelector('[data-testid=sleep][data-state=dort]');
@@ -151,6 +157,8 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
       await p.click('[data-testid=open-historique]');
       await p.waitForSelector('[data-testid=tl-item]');
       await shot(p, `${prefix}-15-journee`, `${name} ${theme} journée`, theme);
+      await p.evaluate(() => document.querySelector('.screen').scrollTo(0, 10_000));
+      await shot(p, `${prefix}-15b-journee-bas`, `${name} ${theme} journée (bas)`, theme);
       await p.click('[data-testid=tl-item][data-type=biberon] button');
       await shot(p, `${prefix}-16-modifier`, `${name} ${theme} modifier`, theme);
       await closeSheet(p);

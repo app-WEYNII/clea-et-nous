@@ -1,4 +1,4 @@
-// Clea & Nous — saisies : couche, biberon, tire-lait, menu « + ».
+// Clea & Nous — saisies : couche, biberon, tire-lait, note, menu « + ».
 // Règle : enregistrer d'abord, compléter ensuite. Un tap sur un choix ENREGISTRE ;
 // les détails (couleur, consistance…) se précisent après, sans rien bloquer.
 // « C'était : Maintenant / −10 min / −30 min / Autre… » se règle AVANT le tap, s'il le faut.
@@ -244,5 +244,29 @@ export function openPlus(ctx, { openManualTetee } = {}) {
     parent && openManualTetee
       ? entry('plus-tetee-passee', 'repas', 'horloge', 'Tétée passée', 'Oublié le chrono ?', openManualTetee)
       : null,
+    entry('plus-note', 'neutre', 'note', 'Note', 'Un mot pour la famille', () => openNote(ctx)),
     entry('plus-historique', 'neutre', 'horloge', 'Journée', 'Tout ce qui a été noté', () => openHistorique(ctx))));
+}
+
+/** Note libre : un texte et une heure, visible dans la journée. Tous les rôles. */
+export function openNote(ctx) {
+  const sheet = openSheet({ title: 'Note', subtitle: 'Visible par toute la famille', testid: 'sheet-note' });
+  const text = h('textarea', {
+    class: 'input textarea', rows: '4', maxlength: '1000', placeholder: "Ce qui s'est passé…",
+    'aria-label': 'Texte de la note', 'data-testid': 'note-texte',
+  });
+  const when = whenPicker();
+  const save = h('button', {
+    type: 'button', class: 'btn btn-primary btn-wide', disabled: true, 'data-testid': 'note-save',
+  }, 'Enregistrer la note');
+  text.addEventListener('input', () => { save.disabled = !text.value.trim(); });
+  save.addEventListener('click', async () => {
+    const texte = text.value.trim();
+    if (!texte) return;
+    const atMs = when.atMs();
+    sheet.close();
+    await record(ctx, { type: 'note', data: { texte, premiere_fois: false } }, 'Note enregistrée', atMs);
+  });
+  sheet.body.append(h('div', { class: 'field' }, text), when.el, save);
+  setTimeout(() => text.focus(), 50);
 }

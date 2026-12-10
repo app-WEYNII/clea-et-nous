@@ -5,7 +5,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitStatus, waitRealtime, waitLocal,
-  localEvent, recordPipi, recordBiberon, checkLayout, checkNoWhite, openChrono, stopTetee, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
+  localEvent, localEvents, recordPipi, recordBiberon, checkLayout, checkNoWhite, openChrono, stopTetee, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
 
 let env, P, G;
@@ -45,11 +45,11 @@ test('garde : barre Biberon / Couche / Dodo / +, ni Tétée ni réglages du foye
     ['action-tetee', 'action-biberon', 'action-couche', 'action-dodo', 'action-plus']);
 
   await G.page.click('[data-testid=action-plus]');
-  assert.deepEqual(await testids(G.page, '[data-testid=sheet-plus] .menu button'), ['plus-historique']);
+  assert.deepEqual(await testids(G.page, '[data-testid=sheet-plus] .menu button'), ['plus-note', 'plus-historique']);
   await G.page.click('.sheet-close');
   await P.page.click('[data-testid=action-plus]');
   assert.deepEqual(await testids(P.page, '[data-testid=sheet-plus] .menu button'),
-    ['plus-tirage', 'plus-tetee-passee', 'plus-historique']);
+    ['plus-tirage', 'plus-tetee-passee', 'plus-note', 'plus-historique']);
   await P.page.click('.sheet-close');
 
   // Le bouton rond « réglages » de la garde n'ouvre que l'affichage de son téléphone.
@@ -114,6 +114,76 @@ test('garde : ne peut ni modifier ni supprimer une saisie d\'un parent', async (
   await waitLocal(P.page, ownId, false);
   await G.page.click('[data-testid=screen-back]');
   await G.page.waitForSelector('[data-testid=screen-historique]', { state: 'detached' });
+});
+
+/** Attend une condition sur les events locaux d'une page. */
+async function waitEvent(page, pred, what) {
+  const deadline = Date.now() + TIMEOUT;
+  while (Date.now() < deadline) {
+    const e = (await localEvents(page)).find(pred);
+    if (e) return e;
+    await page.waitForTimeout(150);
+  }
+  assert.fail(`${what} : introuvable après ${TIMEOUT} ms`);
+}
+
+test('garde : note libre à −10 min, visible dans la journée du parent', async () => {
+  const before = Date.now();
+  await G.page.click('[data-testid=action-plus]');
+  await G.page.click('[data-testid=plus-note]');
+  assert.equal(await G.page.isDisabled('[data-testid=note-save]'), true, 'note vide : bouton désactivé');
+  await G.page.fill('[data-testid=note-texte]', 'Premier sourire au réveil');
+  await G.page.click('[data-testid=when-10]');
+  await G.page.screenshot({ path: `${SHOTS}iphone-13-jour-note.png`, animations: 'disabled' });
+  await checkLayout(G.page, 'note');
+  await G.page.click('[data-testid=note-save]');
+  await G.page.waitForSelector('[data-testid=toast-text]:has-text("Note enregistrée")');
+
+  const note = await waitEvent(P.page, (e) => e.type === 'note' && e.data?.texte === 'Premier sourire au réveil', 'note');
+  assert.equal(note.created_by, env.garde.user.id);
+  const ago = before - Date.parse(note.started_at);
+  assert.ok(ago > 9 * 60_000 && ago < 11 * 60_000, `note à −10 min (écart ${ago} ms)`);
+
+  await P.page.click('[data-testid=open-historique]');
+  const sel = `[data-testid=tl-item][data-id="${note.id}"]`;
+  await P.page.waitForSelector(`${sel} [data-testid=tl-note]`);
+  assert.equal(await P.page.textContent(`${sel} [data-testid=tl-note]`), 'Premier sourire au réveil');
+  assert.match(await P.page.textContent(sel), /par Garde test/);
+
+  // Le parent corrige le texte de la note
+  await P.page.click(`${sel} button`);
+  await P.page.fill('[data-testid=edit-note-texte]', 'Premier vrai sourire');
+  await P.page.click('[data-testid=edit-save]');
+  await waitEvent(G.page, (e) => e.id === note.id && e.data?.texte === 'Premier vrai sourire', 'note corrigée');
+  await P.page.click('[data-testid=screen-back]');
+});
+
+test('commentaires : la garde commente la saisie d\'un parent, le parent l\'efface', async () => {
+  const pipi = await recordPipi(P.page);
+  await waitLocal(G.page, pipi);
+
+  await G.page.click('[data-testid=open-historique]');
+  const sel = `[data-testid=tl-item][data-id="${pipi}"]`;
+  await G.page.click(`${sel} button`);
+  await G.page.waitForSelector('[data-testid=edit-readonly]');
+  await G.page.fill('[data-testid=edit-commentaire]', 'Un peu irritée, crème mise');
+  await G.page.click('[data-testid=edit-comment-save]');
+  await G.page.waitForSelector(`${sel} [data-testid=tl-comment]`);
+  await G.page.screenshot({ path: `${SHOTS}iphone-13-jour-commentaire.png`, animations: 'disabled' });
+
+  // Arrivé chez le parent ; sur le serveur, seul le commentaire a changé
+  await waitEvent(P.page, (e) => e.id === pipi && e.data?.commentaire === 'Un peu irritée, crème mise', 'commentaire');
+  const [row] = await rest(env.parent, `events?select=data,deleted_at&id=eq.${pipi}`);
+  assert.deepEqual(row.data, { pipi: true, caca: false, commentaire: 'Un peu irritée, crème mise' });
+
+  // Le parent retire le commentaire depuis sa journée
+  await P.page.click('[data-testid=open-historique]');
+  await P.page.click(`${sel} button`);
+  assert.equal(await P.page.inputValue('[data-testid=edit-commentaire]'), 'Un peu irritée, crème mise');
+  await P.page.fill('[data-testid=edit-commentaire]', '');
+  await P.page.click('[data-testid=edit-save]');
+  await G.page.waitForSelector(`${sel} [data-testid=tl-comment]`, { state: 'detached', timeout: TIMEOUT });
+  for (const x of [P, G]) await x.page.click('[data-testid=screen-back]');
 });
 
 test('parent : modifier une saisie depuis l\'historique, supprimer puis annuler', async () => {

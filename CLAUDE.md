@@ -59,7 +59,7 @@ package.json         # dépendances de DÉVELOPPEMENT (playwright, bcryptjs) ; l
 - Session persistante et rafraîchie automatiquement : on ne revoit **jamais** l'écran de connexion après la première fois. Appeler `navigator.storage.persist()`.
 - Rôles (`household_members.role`) :
   - `parent` : accès complet.
-  - `garde` (grands-parents) : saisit tout sauf le journal ; modifie ou supprime **uniquement ses propres saisies** ; pas d'accès au journal, aux réglages ni à l'export. Interface simplifiée (voir « Mode garde »).
+  - `garde` (grands-parents) : saisit tout, notes libres comprises ; modifie ou supprime **uniquement ses propres saisies** ; peut **commenter** toutes les saisies ; pas d'accès aux réglages du foyer ni à l'export. Interface simplifiée (voir « Mode garde »).
 - Chaque membre a un `display_name` (« Papa », « Maman », « Mamie », « Papi ») affiché sur chaque saisie : « par Mamie ».
 
 ## Modèle de données
@@ -78,6 +78,8 @@ Une table `events` unique pour tout ce qui est daté.
 - `push_subscriptions` : créée vide pour plus tard. Ne rien coder dessus.
 
 ### Types d'événements et contenu de `data`
+Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 caractères dans l'app, 500 en base), affiché sous la saisie dans la journée.
+
 | type | started_at / ended_at | data |
 |---|---|---|
 | `couche` | instant | `{pipi, caca, couleur?, consistance?}`. couleur : jaune, vert, marron, noir, autre. consistance : liquide, grumeleuse, molle, dure |
@@ -90,7 +92,7 @@ Une table `events` unique pour tout ce qui est daté.
 | `medicament` | instant | `{nom, dose, reminder_id?}` |
 | `rdv` | date du RDV | `{categorie: "pediatre"\|"pmi"\|"vaccin"\|"autre", notes?}` |
 | `soin` | instant | `{soin: "bain"\|"cordon"\|"ongles"}` |
-| `note` | instant | `{texte, premiere_fois, photo_path?}` |
+| `note` | instant | `{texte, premiere_fois, photo_path?}` (note libre depuis « + », affichée dans la journée) |
 
 ### Contraintes en base
 - Index unique partiel : **une seule tétée en cours par bébé** (`type = 'tetee' and ended_at is null and deleted_at is null`). Idem pour `sommeil`. Si un insert échoue sur cette contrainte, l'app récupère l'événement déjà en cours et l'affiche, sans afficher d'erreur.
@@ -102,8 +104,8 @@ Une table `events` unique pour tout ce qui est daté.
 - `households`, `babies`, `household_members`, `reminders` : lecture si membre, écriture si parent.
 - `events` :
   - select : membre du foyer ;
-  - insert : membre, `created_by = auth.uid()`, et `type <> 'note'` si le membre n'est pas parent ;
-  - update : parent, ou `created_by = auth.uid()` (la suppression douce passe par un update) ;
+  - insert : membre et `created_by = auth.uid()` (notes comprises, pour tous les rôles) ;
+  - update : membre (la suppression douce passe par un update). Le trigger `events_before_write` limite un membre **non parent** sur la saisie d'**un autre** au seul `data.commentaire` : tout le reste reprend sa valeur d'origine (une policy ne sait pas restreindre une clé d'un jsonb) ;
   - **aucune policy delete**.
 - Realtime : ajouter `events`, `babies` et `households` à la publication `supabase_realtime`.
 
@@ -154,7 +156,8 @@ Une table `events` unique pour tout ce qui est daté.
 - Barre d'actions : **Biberon / Couche / Dodo / +** (ni tétée ni tire-lait) ; le biberon est l'action forte.
 - Carte Repas sans badge de sein : le dernier repas, tous types confondus.
 - Peut regarder le chrono d'une tétée en cours, sans le piloter.
-- Pas d'onglet journal ni d'export ; le bouton rond Réglages n'ouvre que « Cet appareil » (affichage, déconnexion).
+- Peut écrire des notes libres et commenter toutes les saisies (lecture seule pour le reste de celles des autres).
+- Pas d'export ; le bouton rond Réglages n'ouvre que « Cet appareil » (affichage, déconnexion).
 
 ## PWA
 - `manifest.json` : `name` et `short_name` « Clea & Nous », `lang` « fr », `display` « standalone », `start_url` et `scope` relatifs, couleurs du mode nuit, icônes 192 / 512 + maskable, `apple-touch-icon` 180 dans le HTML.

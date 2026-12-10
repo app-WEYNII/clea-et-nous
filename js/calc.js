@@ -509,6 +509,8 @@ export function describeEvent(e, nowMs) {
       if (!e.ended_at) return { title, detail: 'dort encore' };
       return { title, detail: `${formatDuration(toMs(e.ended_at) - toMs(e.started_at))}, réveil à ${formatClock(toMs(e.ended_at))}` };
     }
+    case 'note':
+      return { title: 'Note', detail: String(d.texte || '').trim() };
     default:
       return { title: TITLES[e.type] || e.type, detail: '' };
   }

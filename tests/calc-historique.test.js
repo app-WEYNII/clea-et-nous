@@ -68,6 +68,16 @@ describe('historique', () => {
     assert.equal(describeEvent(events[5], NOW).title, 'Nuit');
     assert.equal(sp(describeEvent(events[5], NOW).detail), '8 h, réveil à 06:00');
     assert.equal(describeEvent(ev('sommeil', NOW, { data: { kind: 'sieste' } }), NOW).detail, 'dort encore');
+    assert.deepEqual(
+      describeEvent(ev('note', NOW, { data: { texte: '  Premier sourire  ', premiere_fois: false } }), NOW),
+      { title: 'Note', detail: 'Premier sourire' });
+    assert.deepEqual(describeEvent(ev('note', NOW, { data: {} }), NOW), { title: 'Note', detail: '' });
+  });
+
+  test('les notes ne comptent dans aucun total', () => {
+    const day = { y: 2026, mo: 12, d: 9 };
+    const avec = [...events, ev('note', at(9, 10, 0), { data: { texte: 'x' } })];
+    assert.deepEqual(daySummary(avec, day, NOW), daySummary(events, day, NOW));
   });
 
   test('heure saisie sur un jour donné ; fin après minuit = lendemain', () => {

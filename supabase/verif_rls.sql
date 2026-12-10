@@ -17,6 +17,7 @@ declare
   b  uuid := gen_random_uuid();
   e_parent uuid := gen_random_uuid();
   e_garde  uuid := gen_random_uuid();
+  e_note   uuid := gen_random_uuid();
   t1 uuid := gen_random_uuid();
   nb int;
   res text;
@@ -36,12 +37,12 @@ begin
   begin
     perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
     set local role authenticated;
-    insert into public.events (household_id, baby_id, type, started_at, data)
-      values (hh, b, 'note', now(), '{"texte":"test"}');
+    insert into public.events (id, household_id, baby_id, type, started_at, data)
+      values (e_note, hh, b, 'note', now(), '{"texte":"test","premiere_fois":false}');
     res := 'accepté';
   exception when others then res := 'refusé (' || sqlstate || ')';
   end;
-  r_test := r_test || 'Garde : insérer une note'::text; r_att := r_att || 'refusé (42501)'::text; r_obt := r_obt || res;
+  r_test := r_test || 'Garde : insérer une note'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
 
   -- 2. Garde insère une couche (témoin)
   begin
@@ -69,23 +70,48 @@ begin
   begin
     perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
     set local role authenticated;
-    update public.events set data = '{"ml":10,"lait":"infantile"}' where id = e_parent;
-    get diagnostics nb = row_count;
-    res := nb || ' ligne(s) modifiée(s)';
+    update public.events set data = '{"ml":10,"lait":"infantile"}', started_at = now() - interval '5 h' where id = e_parent;
+    reset role;
+    select format('ml %s, heure %s', data->>'ml',
+      case when started_at > now() - interval '1 h' then 'inchangée' else 'modifiée' end)
+      into res from public.events where id = e_parent;
   exception when others then res := 'refusé (' || sqlstate || ')';
   end;
-  r_test := r_test || 'Garde : modifier la saisie d''un parent'::text; r_att := r_att || '0 ligne(s) modifiée(s)'::text; r_obt := r_obt || res;
+  r_test := r_test || 'Garde : modifier la saisie d''un parent'::text; r_att := r_att || 'ml 90, heure inchangée'::text; r_obt := r_obt || res;
 
   -- 4. Garde supprime (douce) la saisie du parent
   begin
     perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
     set local role authenticated;
     update public.events set deleted_at = now() where id = e_parent;
-    get diagnostics nb = row_count;
-    res := nb || ' ligne(s) modifiée(s)';
+    reset role;
+    select case when deleted_at is null then 'toujours présente' else 'supprimée' end
+      into res from public.events where id = e_parent;
   exception when others then res := 'refusé (' || sqlstate || ')';
   end;
-  r_test := r_test || 'Garde : supprimer (douce) la saisie d''un parent'::text; r_att := r_att || '0 ligne(s) modifiée(s)'::text; r_obt := r_obt || res;
+  r_test := r_test || 'Garde : supprimer (douce) la saisie d''un parent'::text; r_att := r_att || 'toujours présente'::text; r_obt := r_obt || res;
+
+  -- 4b. Garde commente la saisie du parent (le reste de data est ignoré)
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set data = '{"ml":10,"commentaire":"a tout bu"}' where id = e_parent;
+    reset role;
+    select format('commentaire « %s », ml %s', data->>'commentaire', data->>'ml')
+      into res from public.events where id = e_parent;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  r_test := r_test || 'Garde : commenter la saisie d''un parent'::text; r_att := r_att || 'commentaire « a tout bu », ml 90'::text; r_obt := r_obt || res;
+
+  -- 4c. Commentaire trop long (> 500 caractères)
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set data = jsonb_build_object('commentaire', repeat('x', 501)) where id = e_parent;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  r_test := r_test || 'Commentaire de plus de 500 caractères'::text; r_att := r_att || 'refusé (23514)'::text; r_obt := r_obt || res;
 
   -- 5. Garde modifie sa propre saisie (témoin)
   begin
@@ -98,15 +124,16 @@ begin
   end;
   r_test := r_test || 'Garde : modifier sa propre saisie (témoin)'::text; r_att := r_att || '1 ligne(s) modifiée(s)'::text; r_obt := r_obt || res;
 
-  -- 6. Garde transforme sa saisie en note
+  -- 6. Garde modifie sa propre note
   begin
     perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
     set local role authenticated;
-    update public.events set type = 'note', data = '{"texte":"x"}' where id = e_garde;
-    res := 'accepté';
+    update public.events set data = '{"texte":"modifiée","premiere_fois":false}' where id = e_note;
+    reset role;
+    select data->>'texte' into res from public.events where id = e_note;
   exception when others then res := 'refusé (' || sqlstate || ')';
   end;
-  r_test := r_test || 'Garde : transformer sa saisie en note'::text; r_att := r_att || 'refusé (42501)'::text; r_obt := r_obt || res;
+  r_test := r_test || 'Garde : modifier sa propre note'::text; r_att := r_att || 'modifiée'::text; r_obt := r_obt || res;
 
   -- 7. Garde tente de réattribuer sa saisie au parent
   begin

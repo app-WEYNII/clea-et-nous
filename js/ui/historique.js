@@ -1,6 +1,7 @@
 // Clea & Nous — journée (historique) : un jour calendaire (heure de Paris), tous types confondus.
 // Un tap sur une saisie l'ouvre pour la modifier ou la supprimer (avec confirmation).
-// Un membre « garde » ne peut modifier ou supprimer que ses propres saisies.
+// Un membre « garde » ne peut modifier ou supprimer que ses propres saisies,
+// mais il peut commenter toutes les saisies (data.commentaire).
 
 import { h, canEdit, authorName } from './dom.js';
 import { icon } from './icons.js';
@@ -65,8 +66,12 @@ export function openHistorique(ctx) {
   render();
 }
 
+const COMMENT_MAX = 200;
+
 function item(ctx, e, now) {
   const { title, detail } = describeEvent(e, now);
+  const isNote = e.type === 'note';
+  const comment = e.data?.commentaire;
   const by = authorName(ctx, e);
   const editable = canEdit(ctx, e);
   const time = formatClock(toMs(e.started_at));
@@ -79,10 +84,12 @@ function item(ctx, e, now) {
   },
   h('span', { class: `dot dot-${THEME_OF[e.type] || 'neutre'}`, 'aria-hidden': 'true' }),
   h('span', { class: 'tl-main' },
-    h('span', { class: 'tl-title' }, detail ? `${title} · ${detail}` : title),
+    h('span', { class: 'tl-title' }, detail && !isNote ? `${title} · ${detail}` : title),
+    isNote && detail ? h('span', { class: 'tl-note', 'data-testid': 'tl-note' }, detail) : null,
     by || !editable
       ? h('span', { class: 'tl-by' }, [by ? `par ${by}` : null, editable ? null : 'lecture seule'].filter(Boolean).join(' · '))
-      : null),
+      : null,
+    comment ? h('span', { class: 'tl-comment', 'data-testid': 'tl-comment' }, comment) : null),
   h('span', { class: 'tl-time' }, time),
   editable ? null : h('span', { class: 'tl-lock' }, icon('cadenas', 16))));
 }
@@ -124,6 +131,23 @@ function mlField(value) {
   return { input, field: h('div', { class: 'field' }, h('p', { class: 'field-label' }, 'Quantité (ml)'), input) };
 }
 
+/** Champ « Commentaire » (court) d'une saisie. */
+function commentField(value) {
+  const input = h('input', {
+    type: 'text', class: 'input', maxlength: String(COMMENT_MAX), enterkeyhint: 'done',
+    placeholder: 'Ajouter un commentaire court', 'aria-label': 'Commentaire', 'data-testid': 'edit-commentaire',
+  });
+  input.value = value || '';
+  return { input, field: h('div', { class: 'field' }, h('p', { class: 'field-label' }, 'Commentaire'), input) };
+}
+
+/** data avec le commentaire posé, ou retiré s'il est vide. */
+function withComment(data, text) {
+  const { commentaire, ...rest } = data || {};
+  const c = String(text || '').trim().slice(0, COMMENT_MAX);
+  return c ? { ...rest, commentaire: c } : rest;
+}
+
 async function openEdit(ctx, event) {
   const e = (await store.getEvent(event.id)) || event;
   const now = Date.now();
@@ -135,10 +159,21 @@ async function openEdit(ctx, event) {
     testid: 'sheet-edit',
   });
 
+  const comment = commentField(e.data?.commentaire);
+
+  // Saisie d'un autre (rôle garde) : lecture seule, mais on peut la commenter.
   if (!canEdit(ctx, e)) {
+    const saveComment = async () => {
+      sheet.close();
+      await sync.save({ id: e.id, data: withComment(e.data, comment.input.value) });
+    };
     sheet.body.append(
       h('p', { class: 'sheet-note', 'data-testid': 'edit-readonly' },
-        `${detail || title}. Saisie de ${by || 'un parent'} : seuls les parents peuvent la modifier.`));
+        `${detail || title}. Saisie de ${by || 'un parent'} : seuls les parents peuvent la modifier, mais tu peux la commenter.`),
+      comment.field,
+      h('button', {
+        type: 'button', class: 'btn btn-primary btn-wide', 'data-testid': 'edit-comment-save', onclick: saveComment,
+      }, 'Enregistrer le commentaire'));
     return;
   }
 
@@ -150,6 +185,7 @@ async function openEdit(ctx, event) {
   const d = { ...(e.data || {}) };
   const fields = [end ? h('div', { class: 'field-row' }, start.field, end.field) : start.field];
   let ml = null;
+  let noteText = null;
 
   switch (e.type) {
     case 'couche':
@@ -169,8 +205,16 @@ async function openEdit(ctx, event) {
     case 'sommeil':
       fields.push(segmented('Type', [['sieste', 'Sieste'], ['nuit', 'Nuit']], d.kind, (v) => { d.kind = v; d.kind_manuel = true; }, 'edit-kind'));
       break;
+    case 'note':
+      noteText = h('textarea', {
+        class: 'input textarea', rows: '4', maxlength: '1000', 'aria-label': 'Texte de la note', 'data-testid': 'edit-note-texte',
+      });
+      noteText.value = d.texte || '';
+      fields.push(h('div', { class: 'field' }, h('p', { class: 'field-label' }, 'Texte'), noteText));
+      break;
     default: break;
   }
+  fields.push(comment.field);
 
   const error = h('p', { class: 'form-error', role: 'alert' });
   const save = async () => {
@@ -184,7 +228,7 @@ async function openEdit(ctx, event) {
     if (e.type === 'tetee') {
       let t = { ...e, ...teteeSetStart(e, startMs) };
       if (endMs) t = { ...t, ...teteeSetEnd(t, endMs) };
-      patch = { id: e.id, started_at: t.started_at, ended_at: t.ended_at, data: t.data };
+      patch = { id: e.id, started_at: t.started_at, ended_at: t.ended_at, data: withComment(t.data, comment.input.value) };
     } else {
       if (end) patch.ended_at = iso(endMs);
       if (ml) {
@@ -192,8 +236,13 @@ async function openEdit(ctx, event) {
         if (!(v > 0)) { error.textContent = 'Quantité invalide.'; return; }
         d.ml = v;
       }
+      if (noteText) {
+        const texte = noteText.value.trim();
+        if (!texte) { error.textContent = 'La note est vide.'; return; }
+        d.texte = texte;
+      }
       if (e.type === 'couche' && !d.caca) { delete d.couleur; delete d.consistance; }
-      patch.data = Object.fromEntries(Object.entries(d).filter(([, v]) => v !== undefined));
+      patch.data = withComment(Object.fromEntries(Object.entries(d).filter(([, v]) => v !== undefined)), comment.input.value);
     }
     sheet.close();
     await sync.save(patch);

@@ -102,6 +102,11 @@ alter table public.events add constraint events_type_check
   check (type in ('couche', 'tetee', 'biberon', 'tirage', 'sommeil', 'croissance',
                   'temperature', 'medicament', 'rdv', 'soin', 'note'));
 
+-- Commentaire court sur une saisie (data.commentaire), écrit par n'importe quel membre.
+alter table public.events drop constraint if exists events_commentaire_check;
+alter table public.events add constraint events_commentaire_check
+  check (coalesce(length(data->>'commentaire'), 0) <= 500);
+
 -- ---------------------------------------------------------------------
 -- 3. Index
 -- ---------------------------------------------------------------------
@@ -134,6 +139,23 @@ begin
     new.created_by   := old.created_by;
     new.created_at   := old.created_at;
     new.household_id := old.household_id;
+
+    -- Un membre non parent (garde) sur la saisie d'un autre : il ne peut que la
+    -- commenter. Tout le reste reprend sa valeur d'origine (la RLS ne sait pas
+    -- restreindre une seule clé d'un jsonb). Sans utilisateur (postgres, service) : rien.
+    if (select auth.uid()) is not null
+       and old.created_by is distinct from (select auth.uid())
+       and not private.is_parent(old.household_id) then
+      new.baby_id    := old.baby_id;
+      new.type       := old.type;
+      new.started_at := old.started_at;
+      new.ended_at   := old.ended_at;
+      new.deleted_at := old.deleted_at;
+      new.data := case
+        when coalesce(new.data->>'commentaire', '') = '' then old.data - 'commentaire'
+        else (old.data - 'commentaire') || jsonb_build_object('commentaire', new.data->>'commentaire')
+      end;
+    end if;
   end if;
   return new;
 end;
@@ -272,21 +294,17 @@ create policy events_insert on public.events
   with check (
     private.is_member(household_id)
     and created_by = (select auth.uid())
-    and (type <> 'note' or private.is_parent(household_id))
   );
 
+-- Tout membre peut mettre à jour une saisie du foyer (commentaire) ; le trigger
+-- events_before_write limite la garde au commentaire sur les saisies des autres.
+-- Parent : tout ; garde : ses propres saisies (notes comprises) en entier.
 -- La suppression douce passe par cette policy (update de deleted_at).
 drop policy if exists events_update on public.events;
 create policy events_update on public.events
   for update to authenticated
-  using (
-    private.is_parent(household_id)
-    or (created_by = (select auth.uid()) and private.is_member(household_id))
-  )
-  with check (
-    private.is_parent(household_id)
-    or (created_by = (select auth.uid()) and private.is_member(household_id) and type <> 'note')
-  );
+  using (private.is_member(household_id))
+  with check (private.is_member(household_id));
 -- Aucune policy delete : DELETE est impossible (et non accordé).
 
 -- push_subscriptions : RLS active, aucune policy → inaccessible aux clients.
