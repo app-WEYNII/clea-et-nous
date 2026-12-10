@@ -106,13 +106,15 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
       await p.waitForSelector('[data-testid=chrono]');
       // …et on la supprime pour revenir à l'état semé.
       const tid = await p.getAttribute('[data-testid=chrono]', 'data-id');
-      await waitStatus(p, 'tout est à jour');
+      await waitStatus(p, 'Synchronisé');
       await restWrite(env.parent, 'PATCH', `events?id=eq.${tid}`, { deleted_at: new Date().toISOString() });
       await p.waitForSelector('[data-testid=hero]', { timeout: TIMEOUT });
       await p.evaluate(() => document.querySelector('[data-testid=toast]')?.remove());
 
       await p.click('[data-testid=action-couche]');
       await shot(p, `${prefix}-05-couche`, `${name} ${theme} couche`, theme);
+      await p.click('[data-testid=when-autre]');
+      await shot(p, `${prefix}-05b-couche-autre`, `${name} ${theme} couche autre heure`, theme);
       await p.click('[data-testid=couche-caca]');
       await p.waitForSelector('[data-testid=couleur-jaune]');
       await shot(p, `${prefix}-06-couche-details`, `${name} ${theme} détails couche`, theme);
@@ -138,6 +140,8 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
 
       await p.click('[data-testid=action-dodo]');
       await p.waitForSelector('[data-testid=sleep][data-state=dort]');
+      await p.waitForSelector('[data-testid=toast-kind]');
+      await shot(p, `${prefix}-13b-toast-dodo`, `${name} ${theme} toast dodo`, theme);
       await p.evaluate(() => document.querySelector('[data-testid=toast]')?.remove());
       await shot(p, `${prefix}-13-accueil-dort`, `${name} ${theme} accueil dort`, theme);
       await p.click('[data-testid=sleep]');
@@ -157,7 +161,7 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
       await p.evaluate(() => document.querySelector('.screen').scrollTo(0, 10_000));
       await shot(p, `${prefix}-18-reglages-bas`, `${name} ${theme} réglages (bas)`, theme);
       await back(p);
-      await waitStatus(p, 'tout est à jour');
+      await waitStatus(p, 'Synchronisé');
       await P.ctx.close();
 
       // ---------- garde ----------

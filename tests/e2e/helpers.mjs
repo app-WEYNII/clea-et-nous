@@ -77,7 +77,7 @@ export async function openApp(env, session, label, { device = {}, theme = 'jour'
   page.on('dialog', (d) => d.accept());
   await page.goto(env.server.url);
   await page.waitForSelector('[data-testid=home]', { timeout: TIMEOUT });
-  await waitStatus(page, 'tout est à jour');
+  await waitStatus(page, 'Synchronisé');
   // Garde-fou : le contexte chargé est celui du foyer de test.
   const hh = await page.evaluate(async () => {
     const db = await new Promise((r) => { const q = indexedDB.open('clea-et-nous'); q.onsuccess = () => r(q.result); });

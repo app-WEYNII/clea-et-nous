@@ -131,7 +131,7 @@ test('parent : modifier une saisie depuis l\'historique, supprimer puis annuler'
 
   await P.page.waitForFunction((i) => /110 ml, lait maternel/.test(
     document.querySelector(`[data-testid=tl-item][data-id="${i}"]`)?.textContent || ''), id);
-  await waitStatus(P.page, 'tout est à jour');
+  await waitStatus(P.page, 'Synchronisé');
   const [row] = await rest(env.parent, `events?select=data,started_at&id=eq.${id}`);
   assert.deepEqual(row.data, { ml: 110, lait: 'maternel' });
   assert.ok(Math.abs(Date.parse(row.started_at) - (Date.now() - 10 * 60_000)) < 2 * 60_000);
@@ -193,7 +193,7 @@ test('parent : réglages (fiche, plage nuit, alerte, prénom) + mention', async 
   await P.page.waitForFunction(() => /par Parent e2e/.test(document.querySelector('[data-testid=chrono]')?.textContent || ''), null, { timeout: TIMEOUT });
   await stopTetee(P.page);
   await P.page.waitForSelector('[data-testid=hero]');
-  await waitStatus(P.page, 'tout est à jour');
+  await waitStatus(P.page, 'Synchronisé');
   assert.match(await P.page.textContent('[data-testid=home] [data-testid=disclaimer]'), /Indicateurs informatifs/);
 });
 
@@ -206,7 +206,7 @@ test('raccourcis Android : ?action= ouvre la saisie, une seule fois', async () =
 
   await P.page.goto(`${url}?action=dodo`);
   await P.page.waitForSelector('[data-testid=toast-text]', { timeout: TIMEOUT });
-  assert.match(await P.page.textContent('[data-testid=toast-text]'), /s'endort/);
+  assert.match(await P.page.textContent('[data-testid=toast-text]'), /(Sieste|Nuit) commencée/);
   await P.page.click('[data-testid=toast-undo]');
 
   await P.page.goto(`${url}?action=tetee`);
@@ -218,7 +218,7 @@ test('raccourcis Android : ?action= ouvre la saisie, une seule fois', async () =
   await G.page.waitForSelector('[data-testid=home]');
   await G.page.waitForTimeout(800);
   assert.equal(await G.page.locator('[data-testid=sheet-tetee]').count(), 0);
-  await waitStatus(P.page, 'tout est à jour');
+  await waitStatus(P.page, 'Synchronisé');
 });
 
 test('vibration de confirmation après une saisie (si disponible)', async () => {

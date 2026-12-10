@@ -109,7 +109,7 @@ test('« Annuler » après Stop : la tétée reprend, rien n\'est supprimé', as
   await A.page.waitForSelector(`[data-testid=chrono][data-id="${id}"]`);
   await B.page.waitForSelector(`[data-testid=chrono][data-id="${id}"]`, { timeout: TIMEOUT });
   await stopTetee(A.page);
-  await waitStatus(A.page, 'tout est à jour');
+  await waitStatus(A.page, 'Synchronisé');
   await allIdle();
 });
 
@@ -125,8 +125,8 @@ test('deux lancements simultanés (A et B) : une seule tétée, adoptée partout
   ]);
 
   for (const x of [A, B]) await x.page.waitForSelector('[data-testid=chrono]', { timeout: TIMEOUT });
-  await waitStatus(A.page, 'tout est à jour');
-  await waitStatus(B.page, 'tout est à jour');
+  await waitStatus(A.page, 'Synchronisé');
+  await waitStatus(B.page, 'Synchronisé');
   let srv = [];
   for (let i = 0; i < 40 && srv.length === 0; i++) {
     srv = await ongoingOnServer('tetee');
@@ -141,13 +141,13 @@ test('deux lancements simultanés (A et B) : une seule tétée, adoptée partout
     assert.deepEqual(local.map((e) => e.id), [srv[0].id], 'pas de doublon local');
   }
   await stopTetee(A.page);
-  await waitStatus(A.page, 'tout est à jour');
+  await waitStatus(A.page, 'Synchronisé');
   await allIdle();
 });
 
 test('lancement hors ligne pendant qu\'un autre téléphone lance : adoption sans erreur', async () => {
   await B.ctx.setOffline(true);
-  await waitStatus(B.page, 'hors ligne');
+  await waitStatus(B.page, 'Hors ligne');
   await B.page.click('[data-testid=action-tetee]');
   await B.page.click('[data-testid=tetee-start-G]');
   const offlineId = await (await B.page.waitForSelector('[data-testid=chrono]')).getAttribute('data-id');
@@ -155,17 +155,17 @@ test('lancement hors ligne pendant qu\'un autre téléphone lance : adoption san
   await A.page.click('[data-testid=action-tetee]');
   await A.page.click('[data-testid=tetee-start-D]');
   const onlineId = await (await A.page.waitForSelector('[data-testid=chrono]')).getAttribute('data-id');
-  await waitStatus(A.page, 'tout est à jour');
+  await waitStatus(A.page, 'Synchronisé');
   assert.notEqual(offlineId, onlineId);
 
   await B.ctx.setOffline(false);
   await B.page.waitForSelector(`[data-testid=chrono][data-id="${onlineId}"]`, { timeout: TIMEOUT });
-  await waitStatus(B.page, 'tout est à jour');
+  await waitStatus(B.page, 'Synchronisé');
   assert.equal(await B.page.locator('.form-error, [role=alert]').count(), 0, 'aucune erreur affichée');
   const srv = await ongoingOnServer('tetee');
   assert.deepEqual(srv.map((r) => r.id), [onlineId]);
   await stopTetee(A.page);
-  await waitStatus(A.page, 'tout est à jour');
+  await waitStatus(A.page, 'Synchronisé');
   await allIdle();
 });
 
@@ -185,19 +185,30 @@ test('tétée notée après coup', async () => {
   assert.deepEqual(e.data.segments.map((s) => s.sein), ['D', 'G']);
   // La plus récente des tétées n'est pas celle-ci (notée 45 min plus tôt) : rien ne s'affiche de faux.
   await A.page.click('[data-testid=toast-undo]');
-  await waitStatus(A.page, 'tout est à jour');
+  await waitStatus(A.page, 'Synchronisé');
 });
 
 test('sommeil : s\'endort dans A, se réveille dans B, sieste / nuit', async () => {
   await A.page.click('[data-testid=action-dodo]');
-  await waitText(A.page, '[data-testid=toast-text]', /s'endort/);
+  await waitText(A.page, '[data-testid=toast-text]', /(Sieste|Nuit) commencée/);
   for (const x of [A, B, G]) {
     await x.page.waitForSelector('[data-testid=sleep][data-state=dort]', { timeout: TIMEOUT });
   }
   assert.match(await B.page.textContent('[data-testid=sleep]'), /Dort depuis/);
   assert.equal(await B.page.textContent('[data-testid=action-dodo] .action-label'), 'Réveil');
 
-  // Bascule manuelle du type, figée ensuite
+  // Le type choisi automatiquement s'affiche en pastille ; le toast propose de l'inverser
+  const auto = await A.page.getAttribute('[data-testid=sleep]', 'data-kind');
+  const label = { sieste: 'Sieste', nuit: 'Nuit' };
+  const inverse = auto === 'nuit' ? 'sieste' : 'nuit';
+  assert.equal((await B.page.textContent('[data-testid=sleep-kind-pill]')).trim(), label[auto]);
+  assert.equal((await A.page.textContent('[data-testid=toast-kind]')).trim(), `Changer en ${inverse}`);
+  await A.page.click('[data-testid=toast-kind]');
+  await waitText(A.page, '[data-testid=toast-text]', new RegExp(`${label[inverse]} commencée`));
+  await B.page.waitForSelector(`[data-testid=sleep][data-kind=${inverse}]`, { timeout: TIMEOUT });
+  assert.equal((await B.page.textContent('[data-testid=sleep-kind-pill]')).trim(), label[inverse]);
+
+  // Bascule manuelle du type depuis la carte, figée ensuite
   const kind = await A.page.getAttribute('[data-testid=sleep]', 'data-kind');
   const other = kind === 'nuit' ? 'sieste' : 'nuit';
   await A.page.click('[data-testid=sleep]');            // la carte ouvre « sieste ou nuit »
@@ -214,7 +225,7 @@ test('sommeil : s\'endort dans A, se réveille dans B, sieste / nuit', async () 
   }
   assert.match(await A.page.textContent('[data-testid=sleep]'), /Éveillée/);
 
-  await waitStatus(B.page, 'tout est à jour');
+  await waitStatus(B.page, 'Synchronisé');
   const [row] = await rest(env.parent,
     `events?select=ended_at,data&household_id=eq.${TEST_HOUSEHOLD}&type=eq.sommeil&deleted_at=is.null`);
   assert.ok(row.ended_at);
@@ -229,7 +240,7 @@ test('sommeil : s\'endort dans A, se réveille dans B, sieste / nuit', async () 
   await A.page.waitForSelector('[data-testid=sleep][data-state=dort]', { timeout: TIMEOUT });
   assert.equal((await ongoingOnServer('sommeil')).length, 1);
   await B.page.click('[data-testid=action-dodo]');
-  await waitStatus(B.page, 'tout est à jour');
+  await waitStatus(B.page, 'Synchronisé');
 });
 
 test('chrono et sommeil en mode nuit : aucun blanc (Pixel 7)', async () => {
@@ -245,6 +256,6 @@ test('chrono et sommeil en mode nuit : aucun blanc (Pixel 7)', async () => {
   await checkNoWhite(N.page, 'chrono');
   await checkLayout(N.page, 'chrono nuit');
   await stopTetee(N.page);
-  await waitStatus(N.page, 'tout est à jour');
+  await waitStatus(N.page, 'Synchronisé');
   await N.ctx.close();
 });

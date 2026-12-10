@@ -31,7 +31,7 @@ test('1. une saisie dans A apparaît dans B sans recharger (Realtime)', async ()
   const before = await pipis(B.page);
   const id = await recordPipi(A.page);
 
-  await waitStatus(A.page, 'tout est à jour');
+  await waitStatus(A.page, 'Synchronisé');
   await waitLocal(B.page, id);
   await B.page.waitForFunction((n) => Number(document.querySelector('[data-testid=stat-pipis] .stat-n').textContent) === n,
     before + 1, { timeout: TIMEOUT });
@@ -41,7 +41,7 @@ test('1. une saisie dans A apparaît dans B sans recharger (Realtime)', async ()
 
 test('2. A hors ligne note 3 couches → « 3 en attente » → retour en ligne → elles arrivent dans B', async () => {
   await A.ctx.setOffline(true);
-  await waitStatus(A.page, 'hors ligne');
+  await waitStatus(A.page, 'Hors ligne');
 
   const ids = [];
   for (let i = 0; i < 3; i++) ids.push(await recordPipi(A.page));
@@ -55,7 +55,7 @@ test('2. A hors ligne note 3 couches → « 3 en attente » → retour en ligne 
     'le serveur ne doit pas encore les avoir');
 
   await A.ctx.setOffline(false);
-  await waitStatus(A.page, 'tout est à jour');
+  await waitStatus(A.page, 'Synchronisé');
   for (const id of ids) await waitLocal(B.page, id);
   assert.ok(await notReloaded(B.page));
 });
@@ -76,7 +76,7 @@ test('3. rejouer un envoi (réponse perdue) ne crée aucun doublon', async () =>
   };
   await A.page.route('**/rest/v1/events*', handler);
   const id = await recordPipi(A.page);
-  await waitStatus(A.page, 'tout est à jour'); // nouvel essai automatique
+  await waitStatus(A.page, 'Synchronisé'); // nouvel essai automatique
   await A.page.unroute('**/rest/v1/events*', handler);
 
   assert.equal(firstStatus, 201, 'le 1er envoi a bien été enregistré par le serveur');
@@ -100,7 +100,7 @@ test('4. « Annuler » dans A (suppression douce) fait disparaître la saisie da
 
   await waitLocal(A.page, id, false);
   await waitLocal(B.page, id, false);
-  await waitStatus(A.page, 'tout est à jour');
+  await waitStatus(A.page, 'Synchronisé');
 
   const [row] = await rest(env.parent, `events?select=id,deleted_at&id=eq.${id}`);
   assert.ok(row, 'la ligne existe toujours côté serveur (aucun DELETE)');

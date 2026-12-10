@@ -71,6 +71,14 @@
   --ok: #2F7A68;
 
   /* Tétée en cours : sein actif / l'autre */
+  /* Pastille de synchro : vert « Synchronisé », orange « Hors ligne » / « en attente » */
+  --sync-ok-bg: #E8F3EF;
+  --sync-ok-ink: #1F5A4C;
+  --sync-ok-dot: #2E9E6E;
+  --sync-warn-bg: #FBEBD7;
+  --sync-warn-ink: #8A4B00;
+  --sync-warn-dot: #E08A1E;
+
   --tt-on-bg: #F8EEE8;
   --tt-on-border: #D98A63;
   --tt-on-ink: #8E3F1F;
@@ -142,6 +150,13 @@
   --alert: #D0644A;
   --alert-soft: #2A1512;
   --ok: #7DBAA9;
+
+  --sync-ok-bg: #14221E;
+  --sync-ok-ink: #7DBAA9;
+  --sync-ok-dot: #4F9C83;
+  --sync-warn-bg: #2A1D0F;
+  --sync-warn-ink: #D9A24A;
+  --sync-warn-dot: #B97A2A;
 
   --tt-on-bg: #3A2419;
   --tt-on-border: #B97A58;
@@ -316,7 +331,15 @@ button.card { width: 100%; font: inherit; }
 }
 .home-cards { display: flex; flex-direction: column; gap: 14px; }
 
-.home-head { display: flex; align-items: center; gap: 12px; }
+.home-head {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  column-gap: 12px;
+  row-gap: 6px;
+  align-items: center;
+}
+.home-head > .avatar { grid-row: 1 / span 2; }
 .avatar {
   display: flex;
   align-items: center;
@@ -330,16 +353,55 @@ button.card { width: 100%; font: inherit; }
   font-size: 21px;
   font-weight: 700;
 }
-.home-id { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
-.home-name { font-size: 22px; font-weight: 700; letter-spacing: -0.3px; line-height: 1.15; }
-.home-sub {
+.home-name {
+  grid-column: 2;
   overflow: hidden;
-  font-size: 14px;
-  color: var(--ink-2);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.3px;
+  line-height: 1.15;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.sync-status[data-state="pending"] { color: var(--warn); }
+.head-btns { display: flex; grid-column: 3; gap: 8px; }
+.home-age { grid-column: 2; align-self: start; font-size: 14px; color: var(--ink-2); }
+.home-age:empty { display: none; }
+.home-head:has(.home-age:empty) .home-name { grid-row: 1 / span 2; }
+
+.sync-pill {
+  display: inline-flex;
+  grid-column: 3;
+  align-items: center;
+  justify-self: end;
+  align-self: start;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--sync-ok-bg);
+  color: var(--sync-ok-ink);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sync-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sync-ok-dot); }
+.sync-pill:not([data-state="ok"]) { background: var(--sync-warn-bg); color: var(--sync-warn-ink); }
+.sync-pill:not([data-state="ok"]) .sync-dot { background: var(--sync-warn-dot); }
+
+/* Sieste / Nuit sur la carte Sommeil */
+.kind-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--sommeil-soft);
+  color: var(--sommeil-soft-ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+.kind-pill[data-kind="nuit"] { background: var(--sommeil-strong); color: var(--sommeil-strong-ink); }
+.card-detail-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
 /* Carte Repas */
 .card-meal { gap: 14px; padding: 20px; border-radius: 26px; }
@@ -579,7 +641,7 @@ body[data-screen="home"]::after {
 .field { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .field-label { font-size: 14px; font-weight: 600; color: var(--ink-2); }
 .field-hint { font-size: 13px; color: var(--ink-2); }
-.field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .input {
   width: 100%;
   min-width: 0;
@@ -594,6 +656,22 @@ body[data-screen="home"]::after {
   font-variant-numeric: tabular-nums;
 }
 .input:focus { border-color: var(--repas-border); outline: none; }
+/* Safari iOS : les champs heure / date gardent une largeur minimale native, centrent leur
+   valeur et ne rétrécissent pas dans une grille. On neutralise l'apparence native. */
+.input[type="time"],
+.input[type="date"],
+.input[type="datetime-local"],
+.toast-time-input {
+  display: block;
+  -webkit-appearance: none;
+  appearance: none;
+  max-width: 100%;
+  min-width: 0;
+  line-height: 50px;
+  text-align: left;
+}
+.input::-webkit-date-and-time-value,
+.toast-time-input::-webkit-date-and-time-value { min-height: 1.35em; margin: 0; text-align: left; }
 /* Icône native des champs heure / date : claire en color-scheme sombre → assourdie la nuit */
 :root[data-theme="nuit"] .input::-webkit-calendar-picker-indicator,
 :root[data-theme="nuit"] .toast-time-input::-webkit-calendar-picker-indicator {
@@ -759,7 +837,7 @@ body[data-screen="home"]::after {
 }
 :root[data-theme="nuit"] .toast { border: 1px solid var(--line-strong); }
 .toast-text { margin: 0 0 10px; font-size: 16px; font-weight: 700; }
-.toast-actions { display: flex; gap: 8px; }
+.toast-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .toast-actions:empty { display: none; }
 .toast-actions:has(.toast-shifts) { flex-direction: column; }
 .toast-btn {
@@ -774,11 +852,13 @@ body[data-screen="home"]::after {
   font-weight: 700;
   white-space: nowrap;
 }
+.toast-btn.toast-btn-extra { background: var(--sommeil-soft); color: var(--sommeil-soft-ink); }
 .toast-btn-strong { flex: none; background: var(--repas-strong); color: var(--repas-strong-ink); }
 .toast-shifts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .toast-shifts .toast-btn { padding: 0 4px; }
-.toast-exact { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+.toast-exact { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
 .toast-time-input {
+  width: 100%;
   min-height: 44px;
   padding: 0 12px;
   border: 1px solid var(--line-strong);
@@ -787,6 +867,7 @@ body[data-screen="home"]::after {
   color: inherit;
   font: inherit;
   font-size: 17px;
+  line-height: 42px;
 }
 .toast-timer {
   position: absolute;

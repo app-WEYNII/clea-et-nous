@@ -15,14 +15,19 @@ let current = null;
  * @param {number} [opts.baseMs] heure modifiable (par défaut started_at ; ended_at pour un réveil, une fin de tétée)
  * @param {() => Promise} opts.onUndo
  * @param {(ms: number) => Promise} [opts.onChangeTime] absent : pas de bouton « Modifier l'heure »
+ * @param {{ label: string, testid?: string, run: () => Promise<string> }} [opts.extra] action en plus
+ *   (« Changer en sieste ») ; run renvoie le message de confirmation.
  */
-export function showToast({ message, event, baseMs: base, onUndo, onChangeTime }) {
+export function showToast({ message, event, baseMs: base, onUndo, onChangeTime, extra }) {
   current?.dismiss();
 
   const text = h('p', { class: 'toast-text', 'data-testid': 'toast-text' }, message);
   const undo = h('button', { class: 'toast-btn', type: 'button', 'data-testid': 'toast-undo' }, 'Annuler');
   const when = h('button', { class: 'toast-btn', type: 'button', 'data-testid': 'toast-time' }, "Modifier l'heure");
-  const actions = h('div', { class: 'toast-actions' }, undo, onChangeTime ? when : null);
+  const extraBtn = extra
+    ? h('button', { class: 'toast-btn toast-btn-extra', type: 'button', 'data-testid': extra.testid || 'toast-extra' }, extra.label)
+    : null;
+  const actions = h('div', { class: 'toast-actions' }, extraBtn, undo, onChangeTime ? when : null);
   const timerBar = h('div', { class: 'toast-timer' });
   const el = h('div', {
     class: 'toast', role: 'status', 'aria-live': 'polite', 'data-testid': 'toast',
@@ -57,6 +62,11 @@ export function showToast({ message, event, baseMs: base, onUndo, onChangeTime }
     actions.replaceChildren();
     arm(2500);
   }
+
+  extraBtn?.addEventListener('click', async () => {
+    freeze();
+    finish(await extra.run());
+  });
 
   undo.addEventListener('click', async () => {
     freeze();

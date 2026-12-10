@@ -72,7 +72,7 @@ test('caca : enregistré d\'abord, couleur et consistance ensuite', async () => 
   await P.page.click('[data-testid=consistance-molle]');
   await P.page.click('[data-testid=details-ok]');
 
-  await waitStatus(P.page, 'tout est à jour');
+  await waitStatus(P.page, 'Synchronisé');
   const [row] = await rest(env.parent, `events?select=data&id=eq.${id}`);
   assert.deepEqual(row.data, { pipi: false, caca: true, couleur: 'jaune', consistance: 'molle' });
 });
@@ -96,7 +96,7 @@ test('« Modifier l\'heure » : −15 min puis heure précise', async () => {
   await P.page.waitForFunction((id) => document.querySelector('[data-testid=toast-text]')?.textContent.startsWith('Heure modifiée'), bid);
 
   // Le biberon de 90 ml reste le plus récent ; on annule les deux pour tester l'alerte.
-  await waitStatus(P.page, 'tout est à jour');
+  await waitStatus(P.page, 'Synchronisé');
   const all = await rest(env.parent, `events?select=id&household_id=eq.${TEST_HOUSEHOLD}&type=eq.biberon&deleted_at=is.null&id=neq.${bid}`);
   for (const r of all) await restWrite(env.parent, 'PATCH', `events?id=eq.${r.id}`, { deleted_at: new Date().toISOString() });
   for (const r of all) await waitLocal(P.page, r.id, false);

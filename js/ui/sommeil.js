@@ -13,6 +13,7 @@ import { ongoing, sleepKind, toMs, formatClock } from '../calc.js';
 
 const iso = (ms) => new Date(ms).toISOString();
 export const babyName = (ctx) => ctx.babies[0]?.first_name || 'Bébé';
+export const KIND_LABEL = { sieste: 'Sieste', nuit: 'Nuit' };
 
 export async function toggleSommeil(ctx) {
   const cur = ongoing(await store.listEvents(ctx.householdId), 'sommeil');
@@ -31,13 +32,21 @@ export async function toggleSommeil(ctx) {
     return row;
   }
 
+  // Sieste ou nuit : choisi d'après la plage nuit du foyer ; le toast permet de changer.
+  const kind = sleepKind(now, ns, ne);
   const row = await sync.save({
     baby_id: ctx.babies[0].id, type: 'sommeil', started_at: iso(now),
-    data: { kind: sleepKind(now, ns, ne), kind_manuel: false },
+    data: { kind, kind_manuel: false },
   });
+  const other = kind === 'nuit' ? 'sieste' : 'nuit';
   showToast({
-    message: `${babyName(ctx)} s'endort`,
+    message: `${KIND_LABEL[kind]} commencée`,
     event: row,
+    extra: {
+      label: `Changer en ${other}`,
+      testid: 'toast-kind',
+      run: async () => { await setSleepKind(row.id, other); return `${KIND_LABEL[other]} commencée`; },
+    },
     onUndo: () => sync.softDelete(row.id),
     onChangeTime: async (ms) => {
       const latest = await store.getEvent(row.id);

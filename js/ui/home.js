@@ -13,7 +13,7 @@ import {
 } from '../calc.js';
 import { openCouche, openBiberon, openPlus } from './entries.js';
 import { openTetee, openTeteeScreen, openManualTetee, SEIN, SEIN_NOM } from './tetee.js';
-import { toggleSommeil, openSommeilSheet, babyName } from './sommeil.js';
+import { toggleSommeil, openSommeilSheet, babyName, KIND_LABEL } from './sommeil.js';
 import { keepAwake } from './wakelock.js';
 import { openHistorique } from './historique.js';
 import { openReglages } from './reglages.js';
@@ -100,7 +100,8 @@ const cardLabel = (theme, iconName, text) => h('span', { class: `card-label card
 function header() {
   const name = h('h1', { class: 'home-name' });
   const age = h('span', { class: 'home-age' });
-  const status = h('span', { id: 'sync-status', class: 'sync-status', 'aria-live': 'polite' });
+  const status = h('span', { id: 'sync-status', class: 'sync-pill', role: 'status', 'aria-live': 'polite' },
+    h('span', { class: 'sync-dot', 'aria-hidden': 'true' }), h('span', { class: 'sync-label' }));
   const initial = h('div', { class: 'avatar', 'aria-hidden': 'true' });
   // Mode garde : pas de réglages du foyer, seulement l'affichage de cet appareil.
   const settingsLabel = () => (isParent() ? 'Réglages' : 'Affichage');
@@ -108,14 +109,18 @@ function header() {
     type: 'button', class: 'round-btn head-btn', 'data-testid': 'open-reglages', 'aria-label': settingsLabel(),
     onclick: () => openReglages(ctx, { onSignOut: signOutHandler }),
   }, icon('reglages', 21));
+  // Grille : pastille (2 lignes) | prénom puis âge | boutons ronds puis pastille de synchro.
   const el = h('header', { class: 'home-head' },
     initial,
-    h('div', { class: 'home-id' }, name, h('span', { class: 'home-sub' }, age, status)),
-    h('button', {
-      type: 'button', class: 'round-btn head-btn', 'data-testid': 'open-historique', 'aria-label': 'Journée',
-      onclick: () => openHistorique(ctx),
-    }, icon('horloge', 21)),
-    settings);
+    name,
+    h('div', { class: 'head-btns' },
+      h('button', {
+        type: 'button', class: 'round-btn head-btn', 'data-testid': 'open-historique', 'aria-label': 'Journée',
+        onclick: () => openHistorique(ctx),
+      }, icon('horloge', 21)),
+      settings),
+    age,
+    status);
   return { el, name, age, status, initial, settings, settingsLabel };
 }
 
@@ -133,7 +138,7 @@ function updateHeader(now) {
   head.name.textContent = name;
   head.initial.textContent = name.charAt(0).toUpperCase();
   const age = ageLabel(ctx.babies[0]?.birth_at, now);
-  head.age.textContent = age ? `${age} · ` : '';
+  head.age.textContent = age || '';
   head.settings.setAttribute('aria-label', head.settingsLabel());
 }
 
@@ -237,15 +242,22 @@ function sleepCard(events, now, sleeping) {
   const night = nightBounds(now, ns, ne);
   const wakings = night ? nightWakings(events, night.start, night.end) : 0;
   const kind = last.data?.kind === 'nuit' ? 'nuit' : 'sieste';
+  // Elle dort : le type en pastille (« Sieste » / « Nuit ») et l'heure d'endormissement.
   let detail;
-  if (wakings) detail = `${plural(wakings, 'réveil')} ${night.current ? 'cette nuit' : 'la nuit dernière'}`;
-  else if (sleeping) detail = `${kind === 'nuit' ? 'Nuit' : 'Sieste'} · ${formatClock(toMs(sleeping.started_at))}`;
-  else detail = `réveillée ${formatWhen(toMs(last.ended_at), now)}`;
+  if (sleeping) {
+    detail = h('span', { class: 'card-detail card-detail-row' },
+      h('span', { class: 'kind-pill', 'data-kind': kind, 'data-testid': 'sleep-kind-pill' }, KIND_LABEL[kind]),
+      `depuis ${formatClock(toMs(sleeping.started_at))}`);
+  } else {
+    detail = h('span', { class: 'card-detail' }, wakings
+      ? `${plural(wakings, 'réveil')} ${night.current ? 'cette nuit' : 'la nuit dernière'}`
+      : `réveillée ${formatWhen(toMs(last.ended_at), now)}`);
+  }
 
   const content = [
     cardLabel('sommeil', 'lune', sleeping ? 'Dort depuis' : 'Éveillée'),
     h('span', { class: 'card-num' }, shortElapsed(sleeping ? now - toMs(sleeping.started_at) : awakeMs(events, now))),
-    h('span', { class: 'card-detail' }, detail),
+    detail,
   ];
   const attrs = {
     class: 'card card-small', 'data-testid': 'sleep', 'data-state': sleeping ? 'dort' : 'eveillee', 'data-kind': kind,
