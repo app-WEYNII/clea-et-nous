@@ -1,13 +1,10 @@
 -- =====================================================================
--- Clea & Nous — V2, bloc A : santé. PROPOSITION — NON APPLIQUÉE.
--- À appliquer seulement après le « go » explicite pour la migration. Ce dossier
--- _proposition/ ne contient QUE des brouillons : rien ici n'est appliqué ni repris dans schema.sql.
--- Additive, sauf l'exception déjà connue : events_type_check supprimée puis recréée dans
--- la même transaction pour AJOUTER « rappel_saute » (plus permissive, aucune donnée touchée).
--- État vérifié le 10 déc. 2026 : 0 saisie santé, 0 rappel → les CHECK sont validés sans risque.
+-- Clea & Nous — V2, bloc A : santé. APPLIQUÉE le 10 déc. 2026 (migration « bloc_a_sante »),
+-- après un essai à blanc conforme (26/26, supabase/essais/bloc_a_essai_a_blanc.sql) et accord.
+-- Additive, sauf l'exception validée : events_type_check supprimée puis recréée pour AJOUTER
+-- « rappel_saute » (plus permissive). Contenu repris dans schema.sql.
 -- =====================================================================
 
-begin;
 
 -- 1. Nouveau type « rappel_saute » : « Pas aujourd'hui » sur un rappel (visible par tous).
 alter table public.events drop constraint if exists events_type_check;
@@ -27,14 +24,15 @@ alter table public.events add constraint events_sante_check check (coalesce(
     when 'medicament' then
       length(btrim(coalesce(data->>'nom', ''))) between 1 and 100
       and coalesce(length(data->>'dose'), 0) <= 100
-      and (not data ? 'reminder_id' or data->>'reminder_id' ~ '^[0-9a-f-]{36}$')
+      -- reminder_id : absent, JSON null (->> donne NULL) ou UUID valide.
+      and coalesce(data->>'reminder_id' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', true)
     when 'rdv' then
       data->>'categorie' in ('pediatre', 'pmi', 'vaccin', 'autre')
       and coalesce(length(data->>'notes'), 0) <= 1000
     when 'soin' then
       data->>'soin' in ('bain', 'cordon', 'ongles')
     when 'rappel_saute' then
-      coalesce(data->>'reminder_id', '') ~ '^[0-9a-f-]{36}$'
+      coalesce(data->>'reminder_id', '') ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
     else true
   end, false));
 
@@ -197,4 +195,3 @@ begin
 end;
 $function$;
 
-commit;

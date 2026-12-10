@@ -27,6 +27,13 @@ declare
   w1    uuid := gen_random_uuid();  -- réveil du parent pendant s1
   w_old uuid := gen_random_uuid();  -- réveil du parent pendant s_old
   wg    uuid := gen_random_uuid();  -- réveil de la garde
+  hh2   uuid := gen_random_uuid();  -- second foyer (bloc A)
+  b2    uuid := gen_random_uuid();
+  rem   uuid := gen_random_uuid();  -- rappel du foyer
+  rem_autre uuid := gen_random_uuid();  -- rappel du second foyer
+  j1    uuid := gen_random_uuid();  -- « Pas aujourd'hui » de la garde
+  j2    uuid := gen_random_uuid();  -- « Pas aujourd'hui » du parent
+  c_a   uuid := gen_random_uuid();  -- couche du parent (type figé)
   nb int;
   res text;
   r_test text[] := '{}'; r_att text[] := '{}'; r_obt text[] := '{}';
@@ -785,16 +792,203 @@ begin
   reset role;
   r_test := r_test || 'Hors foyer : noter un réveil'::text; r_att := r_att || 'refusé (23503)'::text; r_obt := r_obt || res;
 
+
+  -- ======================= SANTÉ (V2, bloc A) =======================
+  -- Un second foyer (postgres) porte rem_autre : rappel d'un autre foyer.
+  insert into public.households (id, name) values (hh2, 'TEST verif_rls 2');
+  insert into public.babies (id, household_id, first_name) values (b2, hh2, 'Bébé test 2');
+  insert into public.reminders (id, household_id, baby_id, label, time_of_day, active) values (rem_autre, hh2, b2, 'Autre', '08:00', true);
+
+  -- 61. Parent : créer un rappel
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.reminders (id, household_id, baby_id, label, dose, time_of_day, active) values (rem, hh, b, 'Vitamine D', '1 goutte', '09:00', true);
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Parent : créer un rappel'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+  -- 62. Garde : créer un rappel
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.reminders (household_id, baby_id, label, time_of_day, active) values (hh, b, 'Test', '10:00', true);
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : créer un rappel'::text; r_att := r_att || 'refusé (42501)'::text; r_obt := r_obt || res;
+
+  -- 63. Garde : modifier un rappel
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.reminders set label = 'Modifié' where id = rem;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  if res = 'accepté' then select case when label = 'Vitamine D' then 'rappel inchangé' else 'rappel MODIFIÉ' end into res from public.reminders where id = rem; end if;
+  r_test := r_test || 'Garde : modifier un rappel'::text; r_att := r_att || 'rappel inchangé'::text; r_obt := r_obt || res;
+
+  -- 64. Hors foyer : lire les rappels
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', O, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    select count(*)::text into res from public.reminders;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Hors foyer : lire les rappels'::text; r_att := r_att || '0'::text; r_obt := r_obt || res;
+
+  -- 65. Garde : médicament lié au rappel du foyer
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'medicament', now(), jsonb_build_object('nom','Vitamine D','dose','1 goutte','reminder_id', rem));
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : médicament lié au rappel du foyer'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+  -- 66. Garde : médicament lié au rappel d'un autre foyer
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'medicament', now(), jsonb_build_object('nom','Vitamine D','reminder_id', rem_autre));
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : médicament lié au rappel d''un autre foyer'::text; r_att := r_att || 'refusé (23503)'::text; r_obt := r_obt || res;
+
+  -- 67. Garde : médicament avec reminder_id null
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'medicament', now(), '{"nom":"Doliprane","dose":"2,5 ml","reminder_id":null}');
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : médicament avec reminder_id null'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+  -- 68. Garde : « Pas aujourd'hui »
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, data, id) values (hh, b, 'rappel_saute', now(), jsonb_build_object('reminder_id', rem), j1);
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : « Pas aujourd''hui »'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+  -- 69. Parent : 2e « Pas aujourd'hui » le même jour
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'rappel_saute', now(), jsonb_build_object('reminder_id', rem));
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Parent : 2e « Pas aujourd''hui » le même jour'::text; r_att := r_att || 'refusé (23505)'::text; r_obt := r_obt || res;
+
+  -- 70. Garde : changer le rappel visé de son « Pas aujourd'hui »
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set data = jsonb_build_object('reminder_id', rem_autre) where id = j1;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  if res = 'accepté' then select case when data->>'reminder_id' = rem::text then 'rappel inchangé' else 'rappel CHANGÉ' end into res from public.events where id = j1; end if;
+  r_test := r_test || 'Garde : changer le rappel visé de son « Pas aujourd''hui »'::text; r_att := r_att || 'rappel inchangé'::text; r_obt := r_obt || res;
+
+  -- 71. Garde : annuler son « Pas aujourd'hui »
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set deleted_at = now() where id = j1;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : annuler son « Pas aujourd''hui »'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+  -- 72. Parent : « Pas aujourd'hui » refait après annulation
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, data, id) values (hh, b, 'rappel_saute', now(), jsonb_build_object('reminder_id', rem), j2);
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Parent : « Pas aujourd''hui » refait après annulation'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+  -- 73. Garde : annuler le « Pas aujourd'hui » du parent
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set deleted_at = now() where id = j2;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  if res = 'accepté' then select case when deleted_at is null then 'reste actif' else 'ANNULÉ' end into res from public.events where id = j2; end if;
+  r_test := r_test || 'Garde : annuler le « Pas aujourd''hui » du parent'::text; r_att := r_att || 'reste actif'::text; r_obt := r_obt || res;
+
+  -- 74. Parent : transformer une couche en « Pas aujourd'hui »
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, data, id) values (hh, b, 'couche', now(), '{"pipi":true,"caca":false}', c_a); update public.events set type = 'rappel_saute', data = jsonb_build_object('reminder_id', rem) where id = c_a;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  if res = 'accepté' then select case when type = 'couche' then 'reste une couche' else 'type = ' || type end into res from public.events where id = c_a; end if;
+  r_test := r_test || 'Parent : transformer une couche en « Pas aujourd''hui »'::text; r_att := r_att || 'reste une couche'::text; r_obt := r_obt || res;
+
+  -- 75. Température hors limites (46 °C)
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'temperature', now(), '{"celsius":46}');
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Température hors limites (46 °C)'::text; r_att := r_att || 'refusé (23514)'::text; r_obt := r_obt || res;
+
+  -- 76. RDV sans catégorie, soin inconnu
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    begin insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'rdv', now(), '{"notes":"x"}'); res := 'rdv accepté'; exception when others then res := 'rdv ' || sqlstate; end;
+    begin insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'soin', now(), '{"soin":"massage"}'); res := res || ', soin accepté'; exception when others then res := res || ', soin ' || sqlstate; end;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'RDV sans catégorie, soin inconnu'::text; r_att := r_att || 'rdv 23514, soin 23514'::text; r_obt := r_obt || res;
+
   -- ---------- Résultats puis nettoyage (en postgres) ----------
   reset role;
   perform set_config('request.jwt.claims', '', true);
   insert into verif select i, r_test[i], r_att[i], r_obt[i], r_att[i] = r_obt[i]
     from generate_subscripts(r_test, 1) as i;
 
-  delete from public.events            where household_id = hh;
-  delete from public.household_members where household_id = hh;
-  delete from public.babies            where household_id = hh;
-  delete from public.households        where id = hh;
+  delete from public.events            where household_id in (hh, hh2);
+  delete from public.reminders         where household_id in (hh, hh2);
+  delete from public.household_members where household_id in (hh, hh2);
+  delete from public.babies            where household_id in (hh, hh2);
+  delete from public.households        where id in (hh, hh2);
   delete from auth.users               where id in (P, G, O);
 end;
 $$;

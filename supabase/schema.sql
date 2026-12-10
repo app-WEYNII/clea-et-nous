@@ -116,7 +116,7 @@ alter table public.events drop constraint if exists events_type_check;
 alter table public.events add constraint events_type_check
   check (type in ('couche', 'tetee', 'biberon', 'tirage', 'sommeil', 'croissance',
                   'temperature', 'medicament', 'rdv', 'soin', 'note', 'reponse', 'reaction',
-                  'reveil'));
+                  'reveil', 'rappel_saute'));
 
 -- Réveil pendant un sommeil (sans le clore) : data.cible = id du sommeil (même foyer,
 -- même bébé, vérifié par le trigger).
@@ -141,6 +141,37 @@ alter table public.events drop constraint if exists events_commentaire_check;
 alter table public.events add constraint events_commentaire_check
   check (coalesce(length(data->>'commentaire'), 0) <= 500);
 
+-- Santé (V2, bloc A) : forme des données, limites larges (les limites fines sont dans l'app).
+-- coalesce(…, false) : une clé absente donnerait NULL, et un CHECK à NULL est ACCEPTÉ.
+-- reminder_id d'un médicament : absent, JSON null ou UUID ; obligatoire pour « Pas aujourd'hui ».
+alter table public.events drop constraint if exists events_sante_check;
+-- coalesce(…, false) : une clé absente donnerait NULL, et un CHECK à NULL est ACCEPTÉ.
+alter table public.events add constraint events_sante_check check (coalesce(
+  case type
+    when 'temperature' then
+      case when jsonb_typeof(data->'celsius') = 'number'
+           then (data->'celsius')::numeric between 30 and 45 else false end
+    when 'medicament' then
+      length(btrim(coalesce(data->>'nom', ''))) between 1 and 100
+      and coalesce(length(data->>'dose'), 0) <= 100
+      -- reminder_id : absent, JSON null (->> donne NULL) ou UUID valide.
+      and coalesce(data->>'reminder_id' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', true)
+    when 'rdv' then
+      data->>'categorie' in ('pediatre', 'pmi', 'vaccin', 'autre')
+      and coalesce(length(data->>'notes'), 0) <= 1000
+    when 'soin' then
+      data->>'soin' in ('bain', 'cordon', 'ongles')
+    when 'rappel_saute' then
+      coalesce(data->>'reminder_id', '') ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    else true
+  end, false));
+
+-- Rappels : libellé et dose bornés.
+alter table public.reminders drop constraint if exists reminders_sante_check;
+alter table public.reminders add constraint reminders_sante_check check (
+  length(btrim(label)) between 1 and 100
+  and coalesce(length(dose), 0) <= 100);
+
 -- ---------------------------------------------------------------------
 -- 3. Index
 -- ---------------------------------------------------------------------
@@ -161,6 +192,11 @@ create unique index if not exists events_one_sommeil_en_cours on public.events (
 -- Un seul réveil ouvert (pas encore rendormie) par sommeil
 create unique index if not exists events_one_reveil_ouvert on public.events ((data->>'cible'))
   where type = 'reveil' and ended_at is null and deleted_at is null;
+-- « Pas aujourd'hui » : un seul par rappel et par jour calendaire de Paris
+-- (timezone(text, timestamptz) est IMMUTABLE : indexable)
+create unique index if not exists events_one_rappel_saute_par_jour on public.events
+  ((data->>'reminder_id'), ((started_at at time zone 'Europe/Paris')::date))
+  where type = 'rappel_saute' and deleted_at is null;
 
 create index if not exists reminders_baby_idx on public.reminders (household_id, baby_id);
 
@@ -171,21 +207,17 @@ create or replace function private.events_before_write()
 returns trigger
 language plpgsql
 set search_path = ''
-as $$
+as $function$
 declare
   pilotage boolean;
 begin
-  -- Horloge du serveur uniquement : c'est la référence de la sync delta.
   new.updated_at := now();
   if tg_op = 'UPDATE' then
-    -- Ces champs ne changent jamais après la création.
     new.created_by   := old.created_by;
     new.created_at   := old.created_at;
     new.household_id := old.household_id;
 
     if old.type in ('reponse', 'reaction') then
-      -- Réponses et réactions : seul leur auteur les modifie ou les retire, parents compris.
-      -- Leur type, leur cible et le message qu'elles citent (reponse_a) ne changent jamais.
       if (select auth.uid()) is not null and old.created_by is distinct from (select auth.uid()) then
         raise exception 'Seul son auteur peut modifier ou retirer une réponse ou une réaction'
           using errcode = '42501';
@@ -198,17 +230,14 @@ begin
                           then jsonb_build_object('reponse_a', old.data->'reponse_a')
                           else '{}'::jsonb end;
     else
-      -- Une saisie ne devient pas une réponse ou une réaction.
       if new.type in ('reponse', 'reaction') then
         new.type := old.type;
       end if;
+      -- BLOC A : le type d'un « Pas aujourd'hui » est figé, dans les deux sens.
+      if old.type = 'rappel_saute' or new.type = 'rappel_saute' then
+        new.type := old.type;
+      end if;
 
-      -- Un membre non parent (garde) sur la saisie d'un autre : il ne peut que la
-      -- commenter. Tout le reste reprend sa valeur d'origine (la RLS ne sait pas
-      -- restreindre une seule clé d'un jsonb). Sans utilisateur (postgres, service) : rien.
-      -- Exception « pilotage » : un sommeil ou un réveil EN COURS, ou fermé / retiré depuis
-      -- moins de 15 min (closed_at, heure serveur) : la garde peut l'arrêter ou le rouvrir
-      -- (ended_at), changer sieste / nuit (sommeil), retirer ou remettre un réveil (deleted_at).
       if (select auth.uid()) is not null
          and old.created_by is distinct from (select auth.uid())
          and not private.is_parent(old.household_id) then
@@ -233,16 +262,18 @@ begin
                else jsonb_build_object('commentaire', new.data->>'commentaire') end;
       end if;
 
-      -- Le sommeil visé par un réveil ne change jamais.
       if old.type = 'reveil' then
         new.data := (coalesce(new.data, '{}'::jsonb) - 'cible') || jsonb_build_object('cible', old.data->'cible');
+      end if;
+      -- BLOC A : le rappel visé par un « Pas aujourd'hui » ne change jamais.
+      if old.type = 'rappel_saute' then
+        new.data := (coalesce(new.data, '{}'::jsonb) - 'reminder_id')
+                    || jsonb_build_object('reminder_id', old.data->'reminder_id');
       end if;
     end if;
   end if;
 
   if tg_op = 'INSERT' then
-    -- Création d'une réponse / réaction : elle vise une saisie (ni réponse, ni réaction) du
-    -- même foyer. La lecture passe par la RLS : on ne voit que les saisies de son foyer.
     if new.type in ('reponse', 'reaction') then
       if not exists (
         select 1 from public.events c
@@ -252,8 +283,6 @@ begin
       ) then
         raise exception 'Saisie visée introuvable dans ce foyer' using errcode = '23503';
       end if;
-      -- Réponse à une réponse : le fil reste à plat sous la saisie ; data.reponse_a cite
-      -- une réponse du même fil (même cible, même foyer).
       if new.type = 'reponse' and coalesce(new.data->>'reponse_a', '') <> '' and not exists (
         select 1 from public.events r
         where r.id::text = new.data->>'reponse_a'
@@ -264,7 +293,6 @@ begin
         raise exception 'Réponse citée introuvable dans ce fil' using errcode = '23503';
       end if;
     end if;
-    -- Un réveil vise un sommeil du même foyer et du même bébé.
     if new.type = 'reveil' and not exists (
       select 1 from public.events s
       where s.id::text = new.data->>'cible'
@@ -276,8 +304,20 @@ begin
     end if;
   end if;
 
-  -- closed_at : posé par le serveur quand ended_at ou deleted_at change (après les
-  -- restrictions ci-dessus). Un client ne peut pas le choisir ; postgres / service : libre.
+  -- BLOC A : le rappel visé (à la création, ou s'il change) appartient au même foyer et
+  -- au même bébé. Placé après la neutralisation : new.data est ici la valeur finale.
+  if new.type in ('medicament', 'rappel_saute')
+     and coalesce(new.data->>'reminder_id', '') <> ''
+     and (tg_op = 'INSERT' or new.data->>'reminder_id' is distinct from old.data->>'reminder_id')
+     and not exists (
+       select 1 from public.reminders r
+       where r.id::text = new.data->>'reminder_id'
+         and r.household_id = new.household_id
+         and r.baby_id = new.baby_id)
+  then
+    raise exception 'Rappel introuvable dans ce foyer' using errcode = '23503';
+  end if;
+
   if tg_op = 'INSERT' then
     if (select auth.uid()) is not null then
       new.closed_at := case when new.ended_at is not null or new.deleted_at is not null then now() end;
@@ -289,7 +329,7 @@ begin
   end if;
   return new;
 end;
-$$;
+$function$;
 
 create or replace trigger events_before_write
   before insert or update on public.events
@@ -452,7 +492,7 @@ do $$
 declare
   t text;
 begin
-  foreach t in array array['events', 'babies', 'households'] loop
+  foreach t in array array['events', 'babies', 'households', 'reminders'] loop
     if not exists (
       select 1 from pg_publication_tables
       where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t

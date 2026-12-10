@@ -42,6 +42,7 @@ supabase/
     _proposition/    # brouillons NON appliqués, en attente du « go » (jamais repris dans schema.sql)
   seed.example.sql   # création du foyer + rattachement des comptes (seed.sql réel : ignoré par git)
   verif_rls.sql      # vérifications des droits par rôle
+  essais/            # essais à blanc d'une migration (un bloc DO annulé à la fin : rien ne reste)
   test_fixture.sql   # foyer « TEST e2e » + comptes de test (hash du mot de passe seulement)
 tests/
   calc.test.js       # node --test
@@ -113,12 +114,13 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 | `reveil` | réveil / rendormissement (null = réveillée en ce moment) | `{cible, commentaire?}` : réveil **pendant** un sommeil, qui ne le clôt pas. `cible` = id d'un `sommeil` du même foyer et du même bébé (vérifié par le trigger, jamais modifiée). Un seul réveil ouvert par sommeil (index unique partiel). Jamais affiché seul : sous son sommeil |
 | `croissance` | date | `{poids_g?, taille_cm?}` |
 | `temperature` | instant | `{celsius}` |
-| `medicament` | instant | `{nom, dose, reminder_id?}` |
+| `medicament` | instant | `{nom, dose, reminder_id?}` : `reminder_id` absent, `null` ou id d'un rappel du même foyer et du même bébé (vérifié par le trigger) |
 | `rdv` | date du RDV | `{categorie: "pediatre"\|"pmi"\|"vaccin"\|"autre", notes?}` |
 | `soin` | instant | `{soin: "bain"\|"cordon"\|"ongles"}` |
 | `note` | instant | `{texte, premiere_fois, photo_path?}` (note libre depuis « + », affichée dans la journée ; un tap l'ouvre en entier) |
 | `reponse` | instant | `{cible, texte, reponse_a?}` : réponse sous une note ou une saisie commentée (1 à 500 caractères en base). Fil **à plat** sous la saisie : une réponse à une réponse garde la même `cible` et cite l'autre par `reponse_a` (même fil, vérifié par le trigger), affichée « ↳ en réponse à Mamie » (un tap ramène au message cité) |
 | `reaction` | instant | `{cible, emoji}` : ❤️ 😂 😮 😢 👍 🙏 ; une par personne, par saisie et par émoji (index unique partiel) ; un nouveau tap la retire (suppression douce, la même ligne est réactivée ensuite) |
+| `rappel_saute` | jour concerné | `{reminder_id}` : « Pas aujourd'hui » sur un rappel (V2, bloc A), visible par tous ; masque le bandeau de ce rappel pour la journée. Un seul par rappel et par jour de Paris (index unique partiel) ; type et `reminder_id` ne changent jamais. N'entre dans aucun total |
 
 **Réponses et réactions** sont des échanges, pas des données sur le bébé : `calc.js` (`isSocial`), les totaux, la journée, l'accueil, les stats et « Qui a fait quoi » les **ignorent** (tests : `tests/calc-social.test.js`). `data.cible` vise une saisie du même foyer qui n'est ni une réponse ni une réaction (vérifié par le trigger) ; type, cible et `reponse_a` ne changent jamais. Affichage : compteurs et fil chronologique (auteur · heure) sous l'élément de la journée ; appui long (ou bouton) pour réagir ; un tap sur un compteur montre qui a réagi (`js/ui/social.js`).
 
@@ -127,6 +129,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - `events.closed_at` : heure **serveur** du dernier changement de `ended_at` ou `deleted_at` (posée par le trigger, jamais par le client). Elle sert à la fenêtre de 15 min de la garde (voir RLS).
 - Index sur `(household_id, updated_at)` et `(baby_id, type, started_at desc)`.
 - CHECK sur `type` (liste ci-dessus) et sur `role` ; `events_social_check` (cible, longueur des réponses, liste des émojis).
+- Santé (V2, bloc A, appliquée le 10 déc. 2026) : `events_sante_check` (forme des données, limites larges : température nombre de 30 à 45 °C, nom de médicament 1 à 100 caractères, dose ≤ 100, catégorie de RDV et soin dans leur liste, notes ≤ 1000, `reminder_id` UUID) ; `reminders_sante_check` (libellé 1 à 100, dose ≤ 100) ; index `events_one_rappel_saute_par_jour`. **Les limites fines restent dans l'app** (température 34–43 °C). Une clé absente ne passe pas : le CHECK est enveloppé dans `coalesce(…, false)`, car un CHECK à NULL est accepté.
 
 ### RLS
 - Fonctions `is_member(hh uuid)` et `is_parent(hh uuid)` en `security definer stable`, avec `search_path` fixé.
@@ -139,8 +142,8 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
   - réponses et réactions : **seul leur auteur** les modifie ou les retire, parents compris (le trigger refuse avec 42501) ;
   - **aucune policy delete**.
 - Storage, bucket **privé** `avatars` (JPEG, 100 Ko max) : lecture si membre, dépôt et remplacement (upsert = select + insert + update) si parent, aucune suppression. `private.avatar_household(name)` ne reconnaît que le chemin exact `<household_id>/<baby_id>.jpg` d'un bébé existant.
-- Vérifications par rôle : `supabase/verif_rls.sql` (60 tests, photo et échanges compris).
-- Realtime : ajouter `events`, `babies` et `households` à la publication `supabase_realtime`.
+- Vérifications par rôle : `supabase/verif_rls.sql` (76 tests, photo, échanges, sommeil et santé compris).
+- Realtime : ajouter `events`, `babies`, `households` et `reminders` à la publication `supabase_realtime`.
 - `push_subscriptions` : aucun droit, et une policy **restrictive** `push_subscriptions_aucun_acces` (refus explicite, appliquée le 10 déc. 2026). **⚠️ La SUPPRIMER le jour où les push sont implémentées** : une policy restrictive s'ajoute (AND) à toutes les autres et bloquerait toute nouvelle policy sur cette table.
 
 ### Alertes de sécurité Supabase
