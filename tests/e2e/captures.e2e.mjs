@@ -151,8 +151,9 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
       await p.evaluate(() => document.querySelector('[data-testid=toast]')?.remove());
       await shot(p, `${prefix}-13-accueil-dort`, `${name} ${theme} accueil dort`, theme);
       await p.click('[data-testid=sleep]');
+      await p.waitForSelector('[data-testid=sleep-now]');
       await shot(p, `${prefix}-14-sommeil`, `${name} ${theme} sommeil`, theme);
-      await closeSheet(p);
+      await back(p);
 
       await p.click('[data-testid=open-historique]');
       await p.waitForSelector('[data-testid=tl-item]');
@@ -169,6 +170,23 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
       await p.evaluate(() => document.querySelector('.screen').scrollTo(0, 10_000));
       await shot(p, `${prefix}-18-reglages-bas`, `${name} ${theme} réglages (bas)`, theme);
       await back(p);
+
+      // Statistiques : onglet Stats, puis le détail de chaque carte (haut et bas de page)
+      const bottom = () => p.evaluate(() => document.querySelector('.screen').scrollTo(0, 10_000));
+      await p.click('[data-testid=open-stats]');
+      await p.waitForSelector('[data-testid=qui]');
+      await shot(p, `${prefix}-22-stats`, `${name} ${theme} stats`, theme);
+      await bottom();
+      await shot(p, `${prefix}-22b-stats-bas`, `${name} ${theme} stats (bas)`, theme);
+      await back(p);
+      for (const [card, id, n] of [['hero', 'repas', 23], ['sleep', 'sommeil', 24], ['last-couche', 'couches', 25]]) {
+        await p.click(`[data-testid=${card}]`);
+        await p.waitForSelector(`[data-testid=screen-stats-${id}] svg`);
+        await shot(p, `${prefix}-${n}-stats-${id}`, `${name} ${theme} stats ${id}`, theme);
+        await bottom();
+        await shot(p, `${prefix}-${n}b-stats-${id}-bas`, `${name} ${theme} stats ${id} (bas)`, theme);
+        await back(p);
+      }
       await waitStatus(p, 'Synchronisé');
       await P.ctx.close();
 

@@ -13,7 +13,8 @@ import {
 } from '../calc.js';
 import { openCouche, openBiberon, openPlus } from './entries.js';
 import { openTetee, openTeteeScreen, openManualTetee, SEIN, SEIN_NOM } from './tetee.js';
-import { toggleSommeil, openSommeilSheet, babyName, KIND_LABEL } from './sommeil.js';
+import { toggleSommeil, babyName, KIND_LABEL } from './sommeil.js';
+import { openStatDetail, openStats } from './stats.js';
 import { keepAwake } from './wakelock.js';
 import { openHistorique } from './historique.js';
 import { openReglages } from './reglages.js';
@@ -118,6 +119,10 @@ function header() {
         type: 'button', class: 'round-btn head-btn', 'data-testid': 'open-historique', 'aria-label': 'Journée',
         onclick: () => openHistorique(ctx),
       }, icon('horloge', 21)),
+      h('button', {
+        type: 'button', class: 'round-btn head-btn', 'data-testid': 'open-stats', 'aria-label': 'Stats',
+        onclick: () => openStats(ctx),
+      }, icon('stats', 21)),
       settings),
     age,
     status);
@@ -142,15 +147,18 @@ function updateHeader(now) {
   head.settings.setAttribute('aria-label', head.settingsLabel());
 }
 
+/** Une carte de l'accueil ouvre sa page de détail (7 jours). */
+const detailLink = (kind) => ({ type: 'button', onclick: () => openStatDetail(ctx, kind) });
+
 // ---------- carte Repas ----------
 
 function mealCard(events, now) {
   const meal = lastEvent(events, ['tetee', 'biberon']);
   if (!meal) {
-    return h('section', { class: 'card card-meal', 'data-testid': 'hero', 'data-level': 'calm' },
+    return h('button', { ...detailLink('repas'), class: 'card card-meal card-tap', 'data-testid': 'hero', 'data-level': 'calm' },
       cardLabel('repas', 'goutte', 'Dernier repas'),
-      h('p', { class: 'meal-empty' }, 'Aucun repas noté'),
-      h('p', { class: 'card-detail' }, isParent()
+      h('span', { class: 'meal-empty' }, 'Aucun repas noté'),
+      h('span', { class: 'card-detail' }, isParent()
         ? 'Touche Tétée ou Biberon pour noter le premier.'
         : 'Touche Biberon pour noter le premier.'));
   }
@@ -166,8 +174,8 @@ function mealCard(events, now) {
   const next = isParent() ? nextBreast(events) : null;
   const pct = alertH > 0 ? Math.min(100, (elapsed / (alertH * HOUR)) * 100) : 0;
 
-  return h('section', {
-    class: 'card card-meal', 'data-testid': 'hero', 'data-level': level,
+  return h('button', {
+    ...detailLink('repas'), class: 'card card-meal card-tap', 'data-testid': 'hero', 'data-level': level,
   },
   h('div', { class: 'meal-top' },
     h('div', { class: 'meal-main' },
@@ -232,7 +240,7 @@ function updateChrono() {
 function sleepCard(events, now, sleeping) {
   const last = sleeping || lastEvent(events, 'sommeil');
   if (!last) {
-    return h('section', { class: 'card card-small', 'data-testid': 'sleep', 'data-state': 'none' },
+    return h('button', { ...detailLink('sommeil'), class: 'card card-small card-tap', 'data-testid': 'sleep', 'data-state': 'none' },
       cardLabel('sommeil', 'lune', 'Sommeil'),
       h('span', { class: 'card-num' }, '—'),
       h('span', { class: 'card-detail' }, 'pas encore noté'));
@@ -259,18 +267,16 @@ function sleepCard(events, now, sleeping) {
     h('span', { class: 'card-num' }, shortElapsed(sleeping ? now - toMs(sleeping.started_at) : awakeMs(events, now))),
     detail,
   ];
-  const attrs = {
-    class: 'card card-small', 'data-testid': 'sleep', 'data-state': sleeping ? 'dort' : 'eveillee', 'data-kind': kind,
-  };
-  // Elle dort : un tap ouvre « sieste ou nuit » et le réveil.
-  return sleeping
-    ? h('button', { ...attrs, type: 'button', class: `${attrs.class} card-tap`, onclick: () => openSommeilSheet(ctx, sleeping) }, ...content)
-    : h('section', attrs, ...content);
+  // Un tap ouvre la page Sommeil (qui propose aussi sieste / nuit et le réveil quand elle dort).
+  return h('button', {
+    ...detailLink('sommeil'), class: 'card card-small card-tap',
+    'data-testid': 'sleep', 'data-state': sleeping ? 'dort' : 'eveillee', 'data-kind': kind,
+  }, ...content);
 }
 
 function coucheCard(events, now) {
   const c = lastEvent(events, 'couche');
-  return h('section', { class: 'card card-small', 'data-testid': 'last-couche' },
+  return h('button', { ...detailLink('couches'), class: 'card card-small card-tap', 'data-testid': 'last-couche' },
     cardLabel('couche', 'couche', 'Couche'),
     h('span', { class: 'card-num' }, c ? shortElapsed(now - toMs(c.started_at)) : '—'),
     h('span', { class: 'card-detail' }, c ? describeCouche(c.data) : 'pas encore notée'));
@@ -291,6 +297,7 @@ function recentText(e, now) {
     case 'sommeil':
       if (!e.ended_at) return 'Endormie';
       return `${d.kind === 'nuit' ? 'Nuit' : 'Sieste'} · ${formatDuration(toMs(e.ended_at) - toMs(e.started_at))}`;
+    case 'note': return `Note · ${d.texte || ''}`;
     default: return describeEvent(e, now).title;
   }
 }

@@ -211,10 +211,12 @@ test('sommeil : s\'endort dans A, se réveille dans B, sieste / nuit', async () 
   // Bascule manuelle du type depuis la carte, figée ensuite
   const kind = await A.page.getAttribute('[data-testid=sleep]', 'data-kind');
   const other = kind === 'nuit' ? 'sieste' : 'nuit';
-  await A.page.click('[data-testid=sleep]');            // la carte ouvre « sieste ou nuit »
+  await A.page.click('[data-testid=sleep]');            // la carte ouvre la page Sommeil (sieste ou nuit, réveil)
+  await A.page.waitForSelector('[data-testid=screen-stats-sommeil] [data-testid=sleep-now]');
   await A.page.click(`[data-testid=sleep-kind-${other}]`);
   await B.page.waitForSelector(`[data-testid=sleep][data-kind=${other}]`, { timeout: TIMEOUT });
-  await A.page.click('.sheet-close');
+  await A.page.click('[data-testid=screen-back]');
+  await A.page.waitForSelector('.screen', { state: 'detached' });
   await A.page.screenshot({ path: `${SHOTS}iphone-13-jour-dort.png`, animations: 'disabled' });
   await checkLayout(A.page, 'dort');
 
@@ -237,8 +239,11 @@ test('sommeil : s\'endort dans A, se réveille dans B, sieste / nuit', async () 
   await B.page.click('[data-testid=action-dodo]');
   await B.page.waitForSelector('[data-testid=sleep][data-state=eveillee]');
   await B.page.click('[data-testid=toast-undo]');
-  await A.page.waitForSelector('[data-testid=sleep][data-state=dort]', { timeout: TIMEOUT });
+  // A peut encore afficher « dort » depuis le sommeil précédent : on attend l'état du serveur.
+  const deadline = Date.now() + TIMEOUT;
+  while ((await ongoingOnServer('sommeil')).length !== 1 && Date.now() < deadline) await B.page.waitForTimeout(200);
   assert.equal((await ongoingOnServer('sommeil')).length, 1);
+  await A.page.waitForSelector('[data-testid=sleep][data-state=dort]', { timeout: TIMEOUT });
   await B.page.click('[data-testid=action-dodo]');
   await waitStatus(B.page, 'Synchronisé');
 });

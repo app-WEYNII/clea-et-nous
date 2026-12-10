@@ -144,13 +144,22 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
   - Wake Lock pendant une tétée en cours (`'wakeLock' in navigator`), relâché à la fin.
 
 ## Écran d'accueil (maquettes Accueil-jour / Accueil-nuit)
-- En-tête : pastille avec l'initiale, prénom, « 4 jours · tout est à jour » (« hors ligne », « 3 en attente » selon la synchro ; « N jours » depuis `birth_at`, masqué si vide). Boutons ronds Journée et Réglages.
+- En-tête : pastille avec l'initiale, prénom, « 4 jours · tout est à jour » (« hors ligne », « 3 en attente » selon la synchro ; « N jours » depuis `birth_at`, masqué si vide). Pastille de synchro à part (point vert « Synchronisé », orange « Hors ligne » / « 3 en attente »). Boutons ronds Journée, Stats et Réglages.
 - Carte Repas : « Dernier repas · il y a · 2 h 10 », badge **PROCHAIN D / Droit**, barre de progression vers `feeding_alert_hours` (« rappel à 3 h »), puis « Tétée 18 min · par Maman ». Le temps passe en ambre puis en rouge au-delà du seuil.
 - Tétée en cours (quel que soit le membre qui l'a lancée) : la carte Repas devient un chrono qui ouvre l'écran « Tétée en cours » : chrono total, cartes G et D avec leur temps (un tap sur l'autre sein change de côté), Pause et Terminer. L'écran se referme tout seul à la fin de la tétée. Le chrono se calcule à partir des horodatages, jamais d'un compteur.
-- Cartes Sommeil (« Éveillée » / « Dort depuis », réveils de la nuit ; un tap quand elle dort : sieste ou nuit, réveil) et Couche (temps depuis la dernière, contenu).
+- Cartes Sommeil (« Éveillée » / « Dort depuis », pastille « Sieste » / « Nuit », réveils de la nuit) et Couche (temps depuis la dernière, contenu).
+- **Un tap sur une carte (Repas, Sommeil, Couche) ouvre sa page de détail sur 7 jours** (voir « Statistiques ») ; quand elle dort, la page Sommeil commence par sieste / nuit et le réveil. La carte d'une tétée en cours ouvre le chrono.
+- Après « Dodo », le toast propose de basculer : « Nuit commencée · Changer en sieste ».
 - Carte « Aujourd'hui » (24 h glissantes : repas, pipis, cacas, sommeil) ; pendant la plage nuit, « Cette nuit » (depuis le début de la nuit : repas, pipis, cacas, réveils). Puis les 2 dernières saisies (heure · auteur) et « Tout voir ».
 - Barre flottante : **Tétée / Biberon / Couche / Dodo / +** (Dodo devient « Réveil » quand elle dort).
 - (V2) Bandeau de rappel : « Vitamine D pas encore donnée aujourd'hui » ; un tap l'enregistre.
+
+## Statistiques (7 jours calendaires, Europe/Paris)
+- Calculs dans `calc.js` (`mealStats`, `sleepStats`, `diaperStats`, `whoDidWhat`, `dailyAverage`), testés dans `tests/calc-stats.test.js`.
+- Moyennes par jour : **jours complets seulement** (aujourd'hui exclu), à partir du premier jour où quelque chose a été noté ; à défaut, la valeur du jour.
+- Repas : repas par jour, intervalle moyen, durée moyenne des tétées, gauche / droite, ml de biberon par jour. Sommeil : total par jour (nuit / siestes), plus longue période, réveils par nuit (rangés au jour du réveil), siestes. Couches : pipis et cacas par jour.
+- Onglet « Stats » (tous les rôles) : la semaine + « Qui a fait quoi » (couches, biberons, couchers par personne).
+- Graphiques SVG faits main (`js/ui/charts.js`) : teintes `--chart-*` validées (chroma, daltonisme, contraste) en jour et en nuit ; légende dès 2 séries ; valeur du jour touché au-dessus du graphique ; moyenne en pointillé ; tableau équivalent pour les lecteurs d'écran. Mention « Indicateurs informatifs » en bas de chaque page.
 
 ## Mode garde (rôle `garde`)
 - Barre d'actions : **Biberon / Couche / Dodo / +** (ni tétée ni tire-lait) ; le biberon est l'action forte.

@@ -79,6 +79,16 @@
   --sync-warn-ink: #8A4B00;
   --sync-warn-dot: #E08A1E;
 
+  /* Graphiques : teintes validées (chroma, CVD, contraste) par dataviz/validate_palette.js */
+  --chart-repas: #AC4923;
+  --chart-repas-2: #DA915F;
+  --chart-nuit: #4751A2;
+  --chart-sieste: #8C99DD;
+  --chart-pipi: #067F5C;
+  --chart-caca: #CE9042;
+  --chart-base: #E3DAD0;
+  --chart-avg: #6F655C;
+
   --tt-on-bg: #F8EEE8;
   --tt-on-border: #D98A63;
   --tt-on-ink: #8E3F1F;
@@ -157,6 +167,15 @@
   --sync-warn-bg: #2A1D0F;
   --sync-warn-ink: #D9A24A;
   --sync-warn-dot: #B97A2A;
+
+  --chart-repas: #D2865B;
+  --chart-repas-2: #9D5035;
+  --chart-nuit: #828FD9;
+  --chart-sieste: #525CA1;
+  --chart-pipi: #42AE8E;
+  --chart-caca: #9C5D21;
+  --chart-base: #2C2629;
+  --chart-avg: #8E8070;
 
   --tt-on-bg: #3A2419;
   --tt-on-border: #B97A58;
@@ -1058,3 +1077,64 @@ body.has-screen { overflow: hidden; }
   .sheet { animation: none; }
   .toast-timer.running { animation: none; transform: scaleX(0.5); }
 }
+
+
+/* ---------- Statistiques ---------- */
+.stats { display: flex; flex-direction: column; gap: 12px; }
+.stats-sub { margin-top: -4px; font-size: 14px; color: var(--ink-2); text-align: center; }
+.stats-h { margin: 8px 4px 0; font-size: 17px; font-weight: 700; }
+.stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.stat-tile { gap: 4px; }
+.stat-value {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.6px;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.card-chart { gap: 0; padding: 16px 14px 12px; }
+
+.chart { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.chart-title { font-size: 16px; font-weight: 700; }
+.chart-readout { min-height: 20px; font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.chart-readout-day { display: inline-block; color: var(--ink); font-weight: 600; }
+.chart-readout-day::first-letter { text-transform: uppercase; }
+.chart-svg { display: block; width: 100%; height: auto; overflow: visible; -webkit-tap-highlight-color: transparent; }
+.chart-base { stroke: var(--chart-base); stroke-width: 1; }
+.chart-avg { stroke: var(--chart-avg); stroke-width: 1.5; stroke-dasharray: 4 4; }
+.chart-xlabel { font-size: 11px; fill: var(--ink-2); font-family: inherit; }
+.chart-col.is-selected .chart-xlabel { fill: var(--ink); font-weight: 700; }
+.chart-col:not(.is-selected) :is(path, rect:not(.chart-hit)) { opacity: 0.55; }
+.chart-hit { fill: transparent; cursor: pointer; }
+.chart-empty { padding: 24px 0; font-size: 14px; color: var(--ink-2); text-align: center; }
+.chart-avg-label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
+.chart-avg-key { width: 18px; border-top: 1.5px dashed var(--chart-avg); }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--ink-2); }
+.chart-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.chart-swatch { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 3px; }
+
+.chart-fill-repas { fill: var(--chart-repas); background: var(--chart-repas); }
+.chart-fill-repas-2 { fill: var(--chart-repas-2); background: var(--chart-repas-2); }
+.chart-fill-nuit { fill: var(--chart-nuit); background: var(--chart-nuit); }
+.chart-fill-sieste { fill: var(--chart-sieste); background: var(--chart-sieste); }
+.chart-fill-pipi { fill: var(--chart-pipi); background: var(--chart-pipi); }
+.chart-fill-caca { fill: var(--chart-caca); background: var(--chart-caca); }
+.chart-bg-repas { background: var(--chart-repas); }
+.chart-bg-repas-2 { background: var(--chart-repas-2); }
+
+/* Répartition gauche / droite : 2 px de fond entre les deux parts */
+.split { display: flex; gap: 2px; height: 14px; margin-top: 6px; overflow: hidden; border-radius: 4px; }
+.split-part { min-width: 4px; }
+.split-labels { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: 14px; color: var(--ink-2); }
+.split-label { display: inline-flex; align-items: center; gap: 6px; }
+.split-label strong { color: var(--ink); font-weight: 600; }
+
+/* Qui a fait quoi */
+.who { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.who th, .who td { padding: 10px 4px; border-bottom: 1px solid var(--line); text-align: left; }
+.who tbody tr:last-child > * { border-bottom: none; }
+.who thead th { padding-top: 0; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.who tbody th { font-weight: 600; }
+.who .who-n { width: 22%; text-align: right; }
+.who td.who-n { font-size: 17px; }

@@ -527,3 +527,169 @@ export function wallTimeOnDay(day, hhmm, afterMs = null) {
   }
   return t;
 }
+
+// ---------- statistiques : 7 jours calendaires de Paris ----------
+
+/** Les n derniers jours calendaires de Paris, du plus ancien à aujourd'hui. */
+export function lastDays(nowMs, n = 7) {
+  const today = parisDay(nowMs);
+  return Array.from({ length: n }, (_, i) => addDays(today, i - n + 1));
+}
+
+const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+
+/** Instant de la toute première saisie (hors supprimées), ou null. */
+export function firstEventMs(events) {
+  let first = null;
+  for (const e of events) {
+    if (!isLive(e)) continue;
+    const t = toMs(e.started_at);
+    if (first == null || t < first) first = t;
+  }
+  return first;
+}
+
+/**
+ * Moyenne par jour d'une valeur, sur les jours COMPLETS (aujourd'hui exclu) qui suivent la
+ * première saisie : la journée en cours et les jours d'avant l'app ne tirent pas la moyenne
+ * vers le bas. Aucun jour complet : la valeur d'aujourd'hui. Valeurs null ignorées.
+ */
+export function dailyAverage(rows, key, firstMs) {
+  if (!rows.length || firstMs == null) return null;
+  const full = rows.slice(0, -1)
+    .filter((r) => dayBounds(r.day).end > firstMs && r[key] != null)
+    .map((r) => r[key]);
+  return full.length ? mean(full) : rows[rows.length - 1][key];
+}
+
+const inWindow = (e, from, to) => { const t = toMs(e.started_at); return t >= from && t <= to; };
+
+/** Repas sur 7 jours : par jour, intervalle moyen, durée moyenne des tétées, gauche / droite. */
+export function mealStats(events, nowMs) {
+  const days = lastDays(nowMs);
+  const from = dayBounds(days[0]).start;
+  const rows = days.map((day) => {
+    const s = daySummary(events, day, nowMs);
+    return { day, repas: s.repas, tetees: s.tetees, biberons: s.biberons, biberonMl: s.biberonMl };
+  });
+  const meals = events
+    .filter((e) => isLive(e) && (e.type === 'tetee' || e.type === 'biberon') && inWindow(e, from, nowMs))
+    .map((e) => toMs(e.started_at))
+    .sort((a, b) => a - b);
+  const gaps = meals.slice(1).map((t, i) => t - meals[i]);
+  const seins = { G: 0, D: 0 };
+  const durations = [];
+  for (const e of events) {
+    if (!isLive(e) || e.type !== 'tetee' || !e.ended_at || !inWindow(e, from, nowMs)) continue;
+    const st = teteeState(e, nowMs);
+    seins.G += st.G;
+    seins.D += st.D;
+    durations.push(st.totalMs);
+  }
+  return {
+    rows,
+    intervalMoyenMs: mean(gaps),
+    teteeMoyenneMs: mean(durations),
+    tetees: durations.length,
+    seins,
+    firstMs: firstEventMs(events),
+  };
+}
+
+/** Nuit qui se termine le matin du jour donné (plage du foyer, changements d'heure compris). */
+export function nightEndingOn(day, nightStart, nightEnd) {
+  const [sh, sm] = hm(nightStart);
+  const [eh, em] = hm(nightEnd);
+  const crosses = sh * 60 + sm >= eh * 60 + em;
+  const startDay = crosses ? addDays(day, -1) : day;
+  return {
+    start: parisWallToMs(startDay.y, startDay.mo, startDay.d, sh, sm),
+    end: parisWallToMs(day.y, day.mo, day.d, eh, em),
+  };
+}
+
+/**
+ * Sommeil sur 7 jours : total par jour (au prorata, réparti en sieste / nuit selon le type de
+ * chaque sommeil), plus longue période, réveils nocturnes par nuit, siestes et nuits.
+ */
+export function sleepStats(events, nowMs, nightStart, nightEnd) {
+  const days = lastDays(nowMs);
+  const from = dayBounds(days[0]).start;
+  const sleeps = events
+    .filter((e) => isLive(e) && e.type === 'sommeil')
+    .map((e) => ({
+      start: toMs(e.started_at),
+      end: e.ended_at ? toMs(e.ended_at) : nowMs,
+      ongoing: !e.ended_at,
+      kind: e.data?.kind === 'nuit' ? 'nuit' : 'sieste',
+    }));
+
+  const rows = days.map((day) => {
+    const { start, end } = dayBounds(day);
+    const r = { day, siesteMs: 0, nuitMs: 0, totalMs: 0 };
+    for (const s of sleeps) {
+      const overlap = Math.min(s.end, end) - Math.max(s.start, start);
+      if (overlap > 0) r[`${s.kind}Ms`] += overlap;
+    }
+    r.totalMs = r.siesteMs + r.nuitMs;
+    return r;
+  });
+
+  let plusLongue = null;
+  const recent = sleeps.filter((s) => s.end > from);
+  for (const s of recent) {
+    const ms = s.end - s.start;
+    if (!plusLongue || ms > plusLongue.ms) plusLongue = { ms, startMs: s.start, ongoing: s.ongoing };
+  }
+
+  const nights = days.map((day) => {
+    const { start, end } = nightEndingOn(day, nightStart, nightEnd);
+    if (start > nowMs) return { day, reveils: null, current: false };
+    return { day, reveils: nightWakings(events, start, end), current: nowMs < end };
+  });
+  const firstMs = firstEventMs(events);
+  const finished = nights.filter((n) => n.reveils != null && !n.current
+    && firstMs != null && nightEndingOn(n.day, nightStart, nightEnd).end > firstMs);
+
+  const inWin = recent.filter((s) => s.start >= from);
+  const siestes = inWin.filter((s) => s.kind === 'sieste');
+  return {
+    rows,
+    nights,
+    plusLongue,
+    reveilsMoyen: mean(finished.map((n) => n.reveils)),
+    siestes: siestes.length,
+    siesteMoyenneMs: mean(siestes.filter((s) => !s.ongoing).map((s) => s.end - s.start)),
+    firstMs,
+  };
+}
+
+/** Couches sur 7 jours : pipis et cacas par jour. */
+export function diaperStats(events, nowMs) {
+  const rows = lastDays(nowMs).map((day) => {
+    const s = daySummary(events, day, nowMs);
+    return { day, pipis: s.pipis, cacas: s.cacas };
+  });
+  return { rows, firstMs: firstEventMs(events) };
+}
+
+/**
+ * « Qui a fait quoi » sur 7 jours : couches, biberons et couchers (sommeils commencés) par
+ * auteur. Une saisie encore sans created_by (en attente d'envoi) revient à fallbackUserId.
+ * @returns {{ userId: string, couches: number, biberons: number, couchers: number, total: number }[]}
+ */
+export function whoDidWhat(events, nowMs, fallbackUserId = null) {
+  const from = dayBounds(lastDays(nowMs)[0]).start;
+  const key = { couche: 'couches', biberon: 'biberons', sommeil: 'couchers' };
+  const by = new Map();
+  for (const e of events) {
+    if (!isLive(e) || !key[e.type] || !inWindow(e, from, nowMs)) continue;
+    const userId = e.created_by ?? fallbackUserId;
+    if (!userId) continue;
+    if (!by.has(userId)) by.set(userId, { userId, couches: 0, biberons: 0, couchers: 0, total: 0 });
+    const row = by.get(userId);
+    row[key[e.type]]++;
+    row.total++;
+  }
+  return [...by.values()].sort((a, b) => b.total - a.total || a.userId.localeCompare(b.userId));
+}
