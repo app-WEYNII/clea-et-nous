@@ -24,6 +24,7 @@ index.html
 style.css
 manifest.json
 sw.js
+design/              # DESIGN.md + maquettes de référence (jamais servies par l'app)
 config.js            # URL Supabase + clé publishable (publique, protégée par RLS). JAMAIS de clé secrète / service_role.
 vendor/supabase.js
 js/
@@ -32,7 +33,7 @@ js/
   store.js           # IndexedDB : events, outbox, méta (dernier sync)
   sync.js            # file d'envoi, sync delta, Realtime, statut de synchro
   calc.js            # fonctions PURES (aucun accès DOM ni réseau)
-  ui/                # un module par écran
+  ui/                # un module par écran ; icons.js : icônes SVG au trait
 icons/
 supabase/
   schema.sql         # script complet et rejouable
@@ -47,9 +48,10 @@ package.json         # dépendances de DÉVELOPPEMENT (playwright, bcryptjs) ; l
 ```
 
 ### Tests de bout en bout
-- `npm run e2e` : deux contextes Chromium connectés aux comptes de test (parent + garde) du foyer **« TEST e2e »**. La session est obtenue par mot de passe via l'API Auth puis injectée dans le stockage : **l'app elle-même ne contient que la connexion par code**.
+- `npm run e2e` : Chromium lancé en français (`--lang=fr-FR`), deux contextes connectés aux comptes de test (parent + garde) du foyer **« TEST e2e »**. La session est obtenue par mot de passe via l'API Auth puis injectée dans le stockage : **l'app elle-même ne contient que la connexion par code**.
 - Les comptes de test n'appartiennent qu'au foyer de test (vérifié au début des tests) : aucun test n'écrit dans le vrai foyer.
 - Les events de test sont supprimés en douceur avant et après chaque exécution.
+- `captures.e2e.mjs` : capture de chaque écran en iPhone 13 et Pixel 7, de jour et de nuit (plein écran, comme l'app installée), dans `test-results/`, à comparer aux maquettes.
 
 ## Utilisateurs et rôles
 - Inscription **fermée**. Les 4 comptes sont créés à la main dans Supabase et rattachés au foyer par le seed.
@@ -126,32 +128,33 @@ Une table `events` unique pour tout ce qui est daté.
 - Tests `node --test tests/` : sein conseillé, totaux de sommeil (chevauchement de minuit et changement d'heure compris), résumé 24 h, réveils nocturnes.
 
 ## UX : règles non négociables
-- Boutons d'au moins 56 px de haut, zones de tap larges, actions principales en bas (accessibles au pouce).
+- **Design de référence : `design/DESIGN.md` et les maquettes `design/maquettes/*.dc.html`** (validé le 9 déc. 2026). Cartes avec icône, libellé court, gros chiffre et une ligne de détail ; une couleur par thème (repas terracotta, sommeil indigo, couches vert) ; police système en chiffres tabulaires ; icônes SVG au trait de 2 px, pas d'emoji. Les écrans non maquettés reprennent le même langage.
+- Actions principales dans la barre flottante en bas (boutons de 70 px, accessibles au pouce) ; navigation (Journée, Réglages) dans les boutons ronds en haut à droite. Zones de tap d'au moins 44 px.
 - **Enregistrer d'abord, compléter ensuite** : aucun formulaire avant d'enregistrer une action courante.
 - Après chaque saisie, un toast de 5 s : « Pipi enregistré · Annuler · Modifier l'heure ». « Modifier l'heure » propose −5, −10, −15, −30 min ou une heure précise.
 - Confirmation uniquement pour la suppression depuis l'historique.
-- **Mode nuit** : fond `#000`, texte ambre/rouge peu lumineux, aucun blanc. Automatique selon la plage nuit du foyer ; bascule manuelle Auto / Jour / Nuit (mémorisée par appareil).
-- Mode jour : clair et sobre.
+- **Mode nuit : la même app en tamisé** (voir `design/DESIGN.md`). Fond `#000`, aucun blanc, les mêmes couleurs par thème mais assourdies. Cette règle **remplace** l'ancienne (« texte ambre ou rouge uniquement »). Automatique selon la plage nuit du foyer ; bascule manuelle Auto / Jour / Nuit dans Réglages › Cet appareil (mémorisée par appareil).
+- Mode jour : fond lin `#F6F1EA`, cartes blanches, sobre.
 - Libellés avec le prénom : « Cléa s'endort » / « Cléa se réveille », « éveillée depuis… ».
 - Mention visible (pied des stats et réglages) : « Indicateurs informatifs : ils ne remplacent pas l'avis d'un professionnel de santé. » Une température ≥ 38 °C est mise en évidence, sans commentaire médical.
 - L'app tourne sur **Safari iOS et Chrome Android** : chaque fonction avancée est testée avant usage.
   - Vibration courte de confirmation (`'vibrate' in navigator`, Android uniquement).
   - Wake Lock pendant une tétée en cours (`'wakeLock' in navigator`), relâché à la fin.
 
-## Écran d'accueil
-- Dernière tétée : « il y a 2 h 10 · sein G » + **« Prochain sein : DROIT »** en très gros. Passe en ambre puis en rouge au-delà de `feeding_alert_hours`.
-- Chrono de tétée en cours, quel que soit le membre qui l'a lancé : temps total, sein actif, boutons Changer de sein / Pause / Stop. Le chrono se calcule à partir des horodatages, jamais d'un compteur.
-- Dernier biberon : « il y a 40 min · 90 ml ».
-- Dernière couche : « il y a 1 h · pipi + caca ».
-- Sommeil : « dort depuis 1 h 20 » ou « éveillée depuis 45 min ».
-- Dernières 24 h : tétées + biberons, pipis, cacas, total de sommeil.
-- Barre d'actions en bas : **Tétée / Couche / Dodo / Biberon / +**.
+## Écran d'accueil (maquettes Accueil-jour / Accueil-nuit)
+- En-tête : pastille avec l'initiale, prénom, « 4 jours · tout est à jour » (« hors ligne », « 3 en attente » selon la synchro ; « N jours » depuis `birth_at`, masqué si vide). Boutons ronds Journée et Réglages.
+- Carte Repas : « Dernier repas · il y a · 2 h 10 », badge **PROCHAIN D / Droit**, barre de progression vers `feeding_alert_hours` (« rappel à 3 h »), puis « Tétée 18 min · par Maman ». Le temps passe en ambre puis en rouge au-delà du seuil.
+- Tétée en cours (quel que soit le membre qui l'a lancée) : la carte Repas devient un chrono qui ouvre l'écran « Tétée en cours » : chrono total, cartes G et D avec leur temps (un tap sur l'autre sein change de côté), Pause et Terminer. L'écran se referme tout seul à la fin de la tétée. Le chrono se calcule à partir des horodatages, jamais d'un compteur.
+- Cartes Sommeil (« Éveillée » / « Dort depuis », réveils de la nuit ; un tap quand elle dort : sieste ou nuit, réveil) et Couche (temps depuis la dernière, contenu).
+- Carte « Aujourd'hui » (24 h glissantes : repas, pipis, cacas, sommeil) ; pendant la plage nuit, « Cette nuit » (depuis le début de la nuit : repas, pipis, cacas, réveils). Puis les 2 dernières saisies (heure · auteur) et « Tout voir ».
+- Barre flottante : **Tétée / Biberon / Couche / Dodo / +** (Dodo devient « Réveil » quand elle dort).
 - (V2) Bandeau de rappel : « Vitamine D pas encore donnée aujourd'hui » ; un tap l'enregistre.
 
 ## Mode garde (rôle `garde`)
-- Barre d'actions : **Biberon / Couche / Dodo / +** (ni tétée ni tire-lait).
-- « Prochain sein » masqué, remplacé par « Dernier repas ».
-- Pas d'onglet journal, réglages ni export.
+- Barre d'actions : **Biberon / Couche / Dodo / +** (ni tétée ni tire-lait) ; le biberon est l'action forte.
+- Carte Repas sans badge de sein : le dernier repas, tous types confondus.
+- Peut regarder le chrono d'une tétée en cours, sans le piloter.
+- Pas d'onglet journal ni d'export ; le bouton rond Réglages n'ouvre que « Cet appareil » (affichage, déconnexion).
 
 ## PWA
 - `manifest.json` : `name` et `short_name` « Clea & Nous », `lang` « fr », `display` « standalone », `start_url` et `scope` relatifs, couleurs du mode nuit, icônes 192 / 512 + maskable, `apple-touch-icon` 180 dans le HTML.

@@ -9,11 +9,10 @@ import { renderHome, unmountHome, updateHomeContext, runShortcut } from './ui/ho
 import { closeScreen } from './ui/screen.js';
 import { closeSheet } from './ui/sheet.js';
 import { startTheme, setHousehold } from './theme.js';
-import { mountSyncStatus, unmountSyncStatus } from './ui/sync-status.js';
+import { unmountSyncStatus } from './ui/sync-status.js';
 import { h } from './ui/dom.js';
 
 const root = document.getElementById('app');
-const statusEl = document.getElementById('sync-status');
 let stopContextWatch = null;
 let tearingDown = false;
 
@@ -53,12 +52,11 @@ async function startApp(userId) {
   }
   if (!ctx) {
     root.replaceChildren(message("Ce compte n'est rattaché à aucun foyer.",
-      h('button', { class: 'btn', onclick: () => teardown() }, 'Se déconnecter')));
+      h('button', { type: 'button', class: 'btn btn-neutral btn-wide', onclick: () => teardown() }, 'Se déconnecter')));
     return;
   }
 
   await sync.start(supabase, ctx.householdId);
-  mountSyncStatus(statusEl);
   stopContextWatch?.();
   stopContextWatch = sync.onContextChange(async () => {
     try {
@@ -131,7 +129,6 @@ async function teardown() {
   closeScreen();
   unmountHome();
   unmountSyncStatus();
-  statusEl.textContent = '';
   await sync.stop();
   await signOut();
   await store.clearAll();
@@ -140,7 +137,7 @@ async function teardown() {
 }
 
 function message(text, ...extra) {
-  return h('section', { class: 'message' }, h('p', {}, text), ...extra);
+  return h('section', { class: 'message card card-form' }, h('p', {}, text), ...extra);
 }
 
 function registerServiceWorker() {

@@ -1,0 +1,38 @@
+// Clea & Nous — icônes SVG au trait (2 px), reprises des maquettes (design/maquettes).
+// Une icône hérite de la couleur du texte (currentColor) : elle suit le thème tout seul.
+
+const PATHS = {
+  goutte: '<path d="M12 3.5c3.5 4.2 6 7.6 6 10.5a6 6 0 0 1-12 0c0-2.9 2.5-6.3 6-10.5z"/>',
+  biberon: '<path d="M9 3h6M10 3v3l-2 3v10a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V9l-2-3V3M8 13h8"/>',
+  couche: '<path d="M3 6h18v4a9 9 0 0 1-18 0z"/><path d="M7 10a5 5 0 0 0 10 0"/>',
+  caca: '<circle cx="12" cy="13" r="7"/><path d="M9 12h.01M15 12h.01"/>',
+  lune: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+  soleil: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2"/>',
+  tirelait: '<path d="M5 4h14l-5 7v7a2 2 0 0 1-4 0v-7z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  horloge: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  reglages: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+  fermer: '<path d="M6 6l12 12M18 6L6 18"/>',
+  retour: '<path d="M15 5l-7 7 7 7"/>',
+  suivant: '<path d="M9 5l7 7-7 7"/>',
+  pause: '<path d="M9 6v12M15 6v12"/>',
+  lecture: '<path d="M8 5.5v13l10-6.5z"/>',
+  valider: '<path d="M5 12l5 5 9-10"/>',
+  cadenas: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  sortie: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/>',
+};
+
+/**
+ * @param {keyof PATHS} name
+ * @param {number} [size] en px
+ * @param {number} [stroke] épaisseur du trait
+ * @returns {HTMLSpanElement}
+ */
+export function icon(name, size = 24, stroke = 2) {
+  const span = document.createElement('span');
+  span.className = 'icon';
+  span.setAttribute('aria-hidden', 'true');
+  span.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor"`
+    + ` stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round">${PATHS[name]}</svg>`;
+  return span;
+}

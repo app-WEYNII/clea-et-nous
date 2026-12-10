@@ -1,13 +1,16 @@
-// Clea & Nous — réglages minimum (parents) : fiche de Cléa, plage nuit, seuil d'alerte
-// des repas, prénom affiché. Enregistrés directement sur le serveur (réseau requis) :
-// ce sont des réglages rares, pas des saisies du quotidien.
+// Clea & Nous — réglages.
+// Parents : fiche de Cléa, plage nuit, seuil d'alerte des repas, prénom affiché. Enregistrés
+// directement sur le serveur (réseau requis) : ce sont des réglages rares, pas des saisies.
+// Tout le monde (garde comprise) : « Cet appareil » — affichage Auto / Jour / Nuit, déconnexion.
 
-import { h } from './dom.js';
+import { h, DISCLAIMER } from './dom.js';
+import { icon } from './icons.js';
 import { openScreen } from './screen.js';
+import { segmented } from './entries.js';
 import { supabase } from '../auth.js';
 import * as sync from '../sync.js';
 import { parisParts, parisWallToMs } from '../calc.js';
-import { DISCLAIMER } from './dom.js';
+import { getThemeMode, setThemeMode } from '../theme.js';
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -31,14 +34,38 @@ function field(label, input, hint) {
     hint ? h('span', { class: 'field-hint' }, hint) : null);
 }
 
-const input = (attrs) => h('input', { class: 'num-input', ...attrs });
+const input = (attrs) => h('input', { class: 'input', ...attrs });
+const section = (title, ...children) => h('section', { class: 'card card-form' },
+  h('h3', { class: 'card-title' }, title), ...children);
 
-export function openReglages(ctx) {
-  const screen = openScreen({ id: 'reglages', title: 'Réglages' });
-  const baby = ctx.babies[0];
+/**
+ * @param {object} ctx
+ * @param {{ onSignOut: () => void }} opts
+ */
+export function openReglages(ctx, { onSignOut }) {
+  const parent = ctx.role === 'parent';
+  const screen = openScreen({ id: 'reglages', title: parent ? 'Réglages' : 'Cet appareil' });
   const hh = ctx.household;
-  const name = baby?.first_name || 'Bébé';
 
+  const device = section('Cet appareil',
+    segmented('Affichage', [['auto', 'Auto'], ['jour', 'Jour'], ['nuit', 'Nuit']], getThemeMode(), setThemeMode, 'theme'),
+    h('p', { class: 'field-hint' }, `Auto : affichage tamisé de ${hh.night_start.slice(0, 5)} à ${hh.night_end.slice(0, 5)}. Réglage propre à ce téléphone.`),
+    h('button', {
+      type: 'button', class: 'btn btn-neutral btn-wide', 'data-testid': 'signout',
+      onclick: async () => {
+        const pending = sync.getStatus().pending;
+        const warn = pending ? `\n${pending} saisie(s) pas encore envoyée(s) seront perdues.` : '';
+        if (confirm(`Se déconnecter de ce téléphone ?${warn}`)) { screen.close(); onSignOut(); }
+      },
+    }, icon('sortie', 20), 'Se déconnecter'));
+
+  if (!parent) {
+    screen.body.append(device, h('p', { class: 'disclaimer', 'data-testid': 'disclaimer' }, DISCLAIMER));
+    return;
+  }
+
+  const baby = ctx.babies[0];
+  const name = baby?.first_name || 'Bébé';
   const birth = input({ type: 'datetime-local', value: toLocalInput(baby?.birth_at), 'data-testid': 'reg-naissance' });
   const weight = input({ type: 'number', inputmode: 'numeric', min: '300', max: '7000', step: '10', value: baby?.birth_weight_g ?? '', 'data-testid': 'reg-poids' });
   const length = input({ type: 'number', inputmode: 'decimal', min: '20', max: '70', step: '0.5', value: baby?.birth_length_cm ?? '', 'data-testid': 'reg-taille' });
@@ -86,17 +113,17 @@ export function openReglages(ctx) {
   });
 
   screen.body.append(
-    h('h3', { class: 'screen-section' }, name),
-    field('Naissance', birth),
-    field('Poids de naissance (g)', weight),
-    field('Taille de naissance (cm)', length),
-    h('h3', { class: 'screen-section' }, 'Nuit et repas'),
-    h('div', { class: 'field-row' }, field('Début de la nuit', nightStart), field('Fin de la nuit', nightEnd)),
-    h('p', { class: 'field-hint' }, 'Le mode nuit s\'active sur cette plage (en Auto), et les sommeils commencés dedans comptent comme des nuits.'),
-    field('Alerte repas après (heures)', alert, 'Le temps depuis le dernier repas passe en ambre 30 min avant, puis en rouge.'),
-    h('h3', { class: 'screen-section' }, 'Toi'),
-    field('Prénom affiché sur tes saisies', display),
+    section(name,
+      field('Naissance', birth),
+      h('div', { class: 'field-row' }, field('Poids (g)', weight), field('Taille (cm)', length))),
+    section('Nuit et repas',
+      h('div', { class: 'field-row' }, field('Début de la nuit', nightStart), field('Fin de la nuit', nightEnd)),
+      h('p', { class: 'field-hint' }, "L'affichage tamisé s'active sur cette plage (en Auto), et les sommeils commencés dedans comptent comme des nuits."),
+      field('Rappel repas après (heures)', alert, 'Le temps depuis le dernier repas passe en ambre 30 min avant, puis en rouge.')),
+    section('Toi',
+      field('Prénom affiché sur tes saisies', display)),
     status,
     saveBtn,
+    device,
     h('p', { class: 'disclaimer', 'data-testid': 'disclaimer' }, DISCLAIMER));
 }

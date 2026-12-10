@@ -1,0 +1,52 @@
+# Clea & Nous — Design validé (9 déc. 2026)
+
+Les maquettes de référence sont dans `design/maquettes/*.dc.html`. Ce sont des maquettes HTML statiques : lis-les pour les tailles, couleurs, espacements et la structure. Ne les sers pas dans l'app et ne copie pas leur format (`<x-dc>`, `{{…}}`) : reproduis le rendu dans notre propre HTML/CSS.
+
+| Maquette | Écran |
+|---|---|
+| `Accueil-jour.dc.html` | Accueil, mode jour |
+| `Accueil-nuit.dc.html` | Accueil, mode nuit (Cléa dort) |
+| `Tetee-demarrer.dc.html` | Feuille « Nouvelle tétée » (choix du sein) |
+| `Tetee-en-cours-nuit.dc.html` | Tétée en cours, mode nuit |
+| `Couche.dc.html` | Feuille « Couche » |
+
+## Principes
+- **Lisible d'un coup d'œil.** Chaque carte contient une icône, un libellé court, un **gros chiffre** et une seule ligne de détail. Pas de phrases à lire.
+- **Les actions sont séparées de la navigation.** Les actions sont dans la barre flottante en bas. Historique et Réglages sont deux boutons ronds en haut à droite.
+- **Une couleur par thème** : repas en terracotta, sommeil en indigo, couches en vert.
+- **La nuit, c'est la même app en tamisé.** Cette règle **remplace** l'ancienne (« texte ambre ou rouge uniquement »). Fond `#000`, aucun blanc, les mêmes couleurs par thème mais assourdies.
+- **Police système** : `-apple-system, BlinkMacSystemFont, "SF Pro Text", Roboto, "Segoe UI", sans-serif`, avec `font-variant-numeric: tabular-nums` partout. **Supprimer Atkinson Hyperlegible** (fichier dans vendor, `@font-face`, préchargement, entrée de précache, test associé).
+- Pas d'emoji. Icônes en SVG avec un trait de 2 px, comme dans les maquettes.
+
+## Couleurs
+**Jour**
+- Fond `#F6F1EA` · surfaces `#FFFFFF` · texte `#2B2622` · texte secondaire `#6F655C` · séparateurs `#F1EAE1` · bouton neutre `#F1EAE1`
+- Ombre des cartes `0 2px 10px rgba(43,38,34,.06)` · ombre de la barre flottante `0 6px 24px rgba(43,38,34,.14)`
+- Repas : fort `#B9532A` (texte blanc) · doux `#F8EEE8` (texte `#8E3F1F`) · barre de progression `#D98A63` sur `#F3E6DD` · pastille de l'en-tête `#F3D9C8` / `#9A4422`
+- Sommeil : fort `#4B5AA8` · doux `#ECEEF8` (texte `#3A4790`)
+- Couche : fort `#2F7A68` · doux `#E8F3EF` (texte `#1F5A4C`)
+
+**Nuit**
+- Fond `#000000` · surfaces `#151215` (secondaires `#111012`) · texte `#D9C8B2` (chrono `#E8D6C0`) · texte secondaire `#8E8070` · séparateurs `#221D20` · bouton neutre `#211D20` (texte `#B5A590`)
+- Repas : surface forte `#3A2419` (texte `#E8B494`) · accent `#D59A78` · doux `#241A15` · barre `#8F5A3E` sur `#241C18`
+- Sommeil : `#9BA3D6` · doux `#181B2B`
+- Couche : `#7DBAA9` · doux `#14221E`
+
+## Formes et tailles
+- Rayons : cartes 24 à 26 · boutons d'action 20 · barre flottante 28 · pastilles 12 · feuilles 28 (en haut) · boutons d'icône ronds.
+- Texte : chiffre principal 50/700 · chiffres des cartes 30/700 · chrono 84/300 · libellés 14/600 · détails 14–15 · titres d'écran 22–24/700.
+- Zones de tap d'au moins 44 px ; boutons d'action de 70 px de haut ; cartes G/D de 190 à 240 px.
+
+## Écrans
+1. **Accueil**
+   - En-tête : pastille avec l'initiale, prénom, puis « N jours · tout est à jour ». La deuxième partie suit l'état de la synchro : « tout est à jour », « hors ligne » ou « 3 en attente ». « N jours » se calcule depuis `birth_at` ; si la date est vide, on ne l'affiche pas.
+   - Carte Repas : « Dernier repas · il y a · 2 h 10 », badge **PROCHAIN D / Droit**, barre de progression vers `feeding_alert_hours` avec « rappel à 3 h », ligne de détail « Tétée 18 min · par Maman ».
+   - Deux cartes Sommeil (« Éveillée » ou « Dort depuis ») et Couche.
+   - Carte « Aujourd'hui » (« Cette nuit » pendant la plage nuit) : 4 pastilles de compteurs sur 24 h glissantes, les 2 dernières saisies (heure · auteur) et un lien « Tout voir ».
+   - Barre flottante : Tétée / Biberon / Couche / Dodo (le bouton devient « Réveil » quand Cléa dort) / +.
+2. **Nouvelle tétée** (feuille) : deux grandes cartes G et D ; le sein conseillé est rempli et porte un badge « Conseillé ». En bas, un lien « Oublié le chrono ? Noter une tétée passée ».
+3. **Tétée en cours** : chrono total, puis « depuis HH:MM · lancée par X ». Deux cartes G et D avec leur temps et un badge « En cours », « En pause » ou « Changer » ; un tap sur l'autre carte change de sein. Pause et Terminer en bas.
+4. **Couche** (feuille) : trois grands boutons Pipi / Caca / Les deux avec le compteur sur 24 h, puis la ligne « C'était : Maintenant / −10 min / −30 min / Autre… ».
+5. **Toast après saisie** : même comportement qu'aujourd'hui (Annuler · Modifier l'heure), restylé en carte arrondie au-dessus de la barre d'actions.
+6. **Écrans non maquettés** (historique, réglages, biberon, tire-lait, connexion) : même langage (cartes, pastilles, feuilles, couleurs par thème).
+7. **Mode garde** : barre Biberon / Couche / Dodo / +. Dans la carte Repas, pas de badge sein : le dernier repas, tous types confondus.

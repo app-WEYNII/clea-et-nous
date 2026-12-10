@@ -1,48 +1,61 @@
-// Clea & Nous — historique : la journée (calendaire, heure de Paris), tous types confondus.
+// Clea & Nous — journée (historique) : un jour calendaire (heure de Paris), tous types confondus.
 // Un tap sur une saisie l'ouvre pour la modifier ou la supprimer (avec confirmation).
 // Un membre « garde » ne peut modifier ou supprimer que ses propres saisies.
 
-import { h } from './dom.js';
+import { h, canEdit, authorName } from './dom.js';
+import { icon } from './icons.js';
 import { openScreen } from './screen.js';
 import { openSheet } from './sheet.js';
 import { showToast } from './toast.js';
-import { segmented } from './entries.js';
+import { segmented, COULEURS, CONSISTANCES } from './entries.js';
 import * as store from '../store.js';
 import * as sync from '../sync.js';
 import {
   parisDay, shiftDay, dayLabel, eventsOnDay, daySummary, describeEvent, formatClock, formatDuration,
-  plural, toMs, wallTimeOnDay, teteeSetStart, teteeSetEnd, describeCouche,
+  toMs, wallTimeOnDay, teteeSetStart, teteeSetEnd, describeCouche,
 } from '../calc.js';
 
 const iso = (ms) => new Date(ms).toISOString();
-
-/** Peut-on modifier cette saisie ? (RLS identique côté serveur) */
-export const canEdit = (ctx, e) => ctx.role === 'parent' || e.created_by === ctx.userId;
+const THEME_OF = { tetee: 'repas', biberon: 'repas', tirage: 'repas', sommeil: 'sommeil', couche: 'couche' };
+const dateFmt = new Intl.DateTimeFormat('fr-FR', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' });
+const fullDate = (day) => dateFmt.format(new Date(Date.UTC(day.y, day.mo - 1, day.d, 12)));
+const dayIndex = (p) => Date.UTC(p.y, p.mo - 1, p.d);
 
 export function openHistorique(ctx) {
   let day = parisDay(Date.now());
   const screen = openScreen({ id: 'historique', title: "Aujourd'hui", onClose: () => stop() });
   const stop = sync.onChange(render);
 
-  const prev = h('button', { type: 'button', class: 'btn', 'data-testid': 'jour-precedent', onclick: () => { day = shiftDay(day, -1); render(); } }, 'Jour précédent');
-  const next = h('button', { type: 'button', class: 'btn', 'data-testid': 'jour-suivant', onclick: () => { day = shiftDay(day, 1); render(); } }, 'Jour suivant');
-  const summary = h('p', { class: 'timeline-summary', 'data-testid': 'jour-resume' });
+  const prev = h('button', {
+    type: 'button', class: 'round-btn', 'aria-label': 'Jour précédent', 'data-testid': 'jour-precedent',
+    onclick: () => { day = shiftDay(day, -1); render(); },
+  }, icon('retour', 20, 2.2));
+  const next = h('button', {
+    type: 'button', class: 'round-btn', 'aria-label': 'Jour suivant', 'data-testid': 'jour-suivant',
+    onclick: () => { day = shiftDay(day, 1); render(); },
+  }, icon('suivant', 20, 2.2));
+  const dateEl = h('p', { class: 'day-nav-date' });
+  const pills = h('div', { class: 'pills', 'data-testid': 'jour-resume' });
   const list = h('ol', { class: 'timeline', 'data-testid': 'timeline' });
-  screen.body.append(summary, list, h('div', { class: 'day-nav' }, prev, next));
+
+  screen.body.append(
+    h('div', { class: 'day-nav' }, prev, dateEl, next),
+    h('section', { class: 'card card-list' }, pills, list));
 
   async function render() {
     const now = Date.now();
     const events = await store.listEvents(ctx.householdId);
     screen.setTitle(dayLabel(day, now));
+    dateEl.textContent = fullDate(day);
     next.disabled = dayIndex(day) >= dayIndex(parisDay(now)); // pas de jour futur
 
     const s = daySummary(events, day, now);
-    summary.textContent = [
-      plural(s.repas, 'repas', 'repas'),
-      plural(s.pipis, 'pipi'),
-      plural(s.cacas, 'caca'),
-      `${formatDuration(s.sommeilMs)} de sommeil`,
-    ].join(', ');
+    const pill = (theme, n, label, wide) => h('span', { class: `pill pill-${theme}${wide ? ' pill-wide' : ''}` }, `${n} ${label}`);
+    pills.replaceChildren(
+      pill('repas', s.repas, 'repas'),
+      pill('couche', s.pipis, s.pipis >= 2 ? 'pipis' : 'pipi'),
+      pill('couche', s.cacas, s.cacas >= 2 ? 'cacas' : 'caca'),
+      pill('sommeil', formatDuration(s.sommeilMs), 'dodo', true));
 
     const items = eventsOnDay(events, day);
     list.replaceChildren(...(items.length
@@ -52,34 +65,32 @@ export function openHistorique(ctx) {
   render();
 }
 
-const dayIndex = (p) => Date.UTC(p.y, p.mo - 1, p.d);
-
-function memberName(ctx, userId) {
-  return ctx.members?.find((m) => m.user_id === userId)?.display_name;
-}
-
 function item(ctx, e, now) {
   const { title, detail } = describeEvent(e, now);
-  const by = memberName(ctx, e.created_by);
+  const by = authorName(ctx, e);
   const editable = canEdit(ctx, e);
-  const content = [
-    h('span', { class: 'tl-time' }, formatClock(toMs(e.started_at))),
-    h('span', { class: 'tl-main' },
-      h('span', { class: 'tl-title' }, title),
-      detail ? h('span', { class: 'tl-detail' }, detail) : null,
-      by ? h('span', { class: 'tl-by' }, `par ${by}`) : null),
-  ];
-  return h('li', { class: 'tl-item', 'data-testid': 'tl-item', 'data-id': e.id, 'data-type': e.type, 'data-editable': String(editable) },
-    h('button', {
-      type: 'button', class: 'tl-btn', onclick: () => openEdit(ctx, e),
-      'aria-label': `${title} à ${formatClock(toMs(e.started_at))}${editable ? ', modifier' : ''}`,
-    }, ...content));
+  const time = formatClock(toMs(e.started_at));
+  return h('li', {
+    class: 'tl-item', 'data-testid': 'tl-item', 'data-id': e.id, 'data-type': e.type, 'data-editable': String(editable),
+  },
+  h('button', {
+    type: 'button', class: 'tl-btn', onclick: () => openEdit(ctx, e),
+    'aria-label': `${title} à ${time}${editable ? ', modifier' : ', lecture seule'}`,
+  },
+  h('span', { class: `dot dot-${THEME_OF[e.type] || 'neutre'}`, 'aria-hidden': 'true' }),
+  h('span', { class: 'tl-main' },
+    h('span', { class: 'tl-title' }, detail ? `${title} · ${detail}` : title),
+    by || !editable
+      ? h('span', { class: 'tl-by' }, [by ? `par ${by}` : null, editable ? null : 'lecture seule'].filter(Boolean).join(' · '))
+      : null),
+  h('span', { class: 'tl-time' }, time),
+  editable ? null : h('span', { class: 'tl-lock' }, icon('cadenas', 16))));
 }
 
 // ---------- modification d'une saisie ----------
 
 function timeField(label, ms, testid) {
-  const input = h('input', { type: 'time', class: 'time-input', value: formatClock(ms), 'aria-label': label, 'data-testid': testid });
+  const input = h('input', { type: 'time', class: 'input', value: formatClock(ms), 'aria-label': label, 'data-testid': testid });
   return { input, field: h('div', { class: 'field' }, h('p', { class: 'field-label' }, label), input) };
 }
 
@@ -97,7 +108,7 @@ function toggleChips(label, options, values, testidPrefix) {
 function pickChips(label, options, values, key) {
   const buttons = options.map(([v, text]) => h('button', {
     type: 'button', class: 'chip', 'aria-pressed': String(values[key] === v), 'data-value': v, 'data-testid': `edit-${key}-${v}`,
-  }, text));
+  }, key === 'couleur' ? h('span', { class: `swatch swatch-${v}`, 'aria-hidden': 'true' }) : null, text));
   buttons.forEach((b) => b.addEventListener('click', () => {
     values[key] = values[key] === b.dataset.value ? undefined : b.dataset.value;
     buttons.forEach((x) => x.setAttribute('aria-pressed', String(values[key] === x.dataset.value)));
@@ -107,7 +118,7 @@ function pickChips(label, options, values, key) {
 
 function mlField(value) {
   const input = h('input', {
-    type: 'number', inputmode: 'numeric', min: '0', max: '500', step: '5', class: 'num-input',
+    type: 'number', inputmode: 'numeric', min: '0', max: '500', step: '5', class: 'input',
     value: String(value ?? ''), 'aria-label': 'Quantité en ml', 'data-testid': 'edit-ml',
   });
   return { input, field: h('div', { class: 'field' }, h('p', { class: 'field-label' }, 'Quantité (ml)'), input) };
@@ -116,14 +127,18 @@ function mlField(value) {
 async function openEdit(ctx, event) {
   const e = (await store.getEvent(event.id)) || event;
   const now = Date.now();
-  const { title } = describeEvent(e, now);
-  const sheet = openSheet({ title: `${title} de ${formatClock(toMs(e.started_at))}`, testid: 'sheet-edit' });
+  const { title, detail } = describeEvent(e, now);
+  const by = authorName(ctx, e);
+  const sheet = openSheet({
+    title: `${title} de ${formatClock(toMs(e.started_at))}`,
+    subtitle: by ? `Saisie de ${by}` : null,
+    testid: 'sheet-edit',
+  });
 
   if (!canEdit(ctx, e)) {
-    const by = memberName(ctx, e.created_by) || 'un parent';
     sheet.body.append(
       h('p', { class: 'sheet-note', 'data-testid': 'edit-readonly' },
-        `${describeEvent(e, now).detail || title}. Saisie de ${by} : seuls les parents peuvent la modifier.`));
+        `${detail || title}. Saisie de ${by || 'un parent'} : seuls les parents peuvent la modifier.`));
     return;
   }
 
@@ -133,15 +148,15 @@ async function openEdit(ctx, event) {
     ? timeField(e.type === 'sommeil' ? 'Réveil' : 'Fin', toMs(e.ended_at), 'edit-fin')
     : null;
   const d = { ...(e.data || {}) };
-  const fields = [start.field, end?.field];
+  const fields = [end ? h('div', { class: 'field-row' }, start.field, end.field) : start.field];
   let ml = null;
 
   switch (e.type) {
     case 'couche':
       fields.push(
         toggleChips('Contenu', [['pipi', 'Pipi'], ['caca', 'Caca']], d, 'edit'),
-        pickChips('Couleur', [['jaune', 'Jaune'], ['vert', 'Vert'], ['marron', 'Marron'], ['noir', 'Noir'], ['autre', 'Autre']], d, 'couleur'),
-        pickChips('Consistance', [['liquide', 'Liquide'], ['grumeleuse', 'Grumeleuse'], ['molle', 'Molle'], ['dure', 'Dure']], d, 'consistance'));
+        pickChips('Couleur', COULEURS, d, 'couleur'),
+        pickChips('Consistance', CONSISTANCES, d, 'consistance'));
       break;
     case 'biberon':
       ml = mlField(d.ml);
@@ -192,9 +207,11 @@ async function openEdit(ctx, event) {
     showToast({ message: 'Saisie supprimée', event: row, onUndo: () => sync.save({ id: e.id, deleted_at: null }) });
   };
 
+  const theme = THEME_OF[e.type] || 'repas';
   sheet.body.append(
-    ...fields.filter(Boolean),
+    ...fields,
     error,
-    h('button', { type: 'button', class: 'btn btn-primary btn-wide', 'data-testid': 'edit-save', onclick: save }, 'Enregistrer'),
-    h('button', { type: 'button', class: 'btn btn-danger btn-wide', 'data-testid': 'edit-delete', onclick: remove }, 'Supprimer'));
+    h('div', { class: 'btn-pair' },
+      h('button', { type: 'button', class: 'btn btn-danger', 'data-testid': 'edit-delete', onclick: remove }, 'Supprimer'),
+      h('button', { type: 'button', class: `btn btn-${theme}`, 'data-testid': 'edit-save', onclick: save }, 'Enregistrer')));
 }

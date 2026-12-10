@@ -28,12 +28,12 @@ export function renderLogin(root, onLoggedIn) {
 
   function stepEmail() {
     const input = h('input', {
-      type: 'email', name: 'email', id: 'login-email', required: true, value: email,
+      type: 'email', name: 'email', id: 'login-email', class: 'input', required: true, value: email,
       autocomplete: 'email', inputmode: 'email', autocapitalize: 'off', spellcheck: 'false',
     });
-    const submit = h('button', { type: 'submit', class: 'btn btn-primary' }, 'Recevoir le code');
+    const submit = h('button', { type: 'submit', class: 'btn btn-primary btn-wide' }, 'Recevoir le code');
     const form = h('form', { class: 'login-form', novalidate: true },
-      h('label', { for: 'login-email' }, 'Ton adresse e-mail'),
+      h('label', { class: 'field-label', for: 'login-email' }, 'Ton adresse e-mail'),
       input, error, submit);
 
     form.addEventListener('submit', async (e) => {
@@ -58,15 +58,15 @@ export function renderLogin(root, onLoggedIn) {
     const input = h('input', {
       type: 'text', name: 'code', id: 'login-code', required: true,
       inputmode: 'numeric', autocomplete: 'one-time-code', pattern: '[0-9]*', maxlength: '8',
-      class: 'code-input',
+      class: 'input code-input',
     });
-    const submit = h('button', { type: 'submit', class: 'btn btn-primary' }, 'Valider');
-    const resend = h('button', { type: 'button', class: 'btn btn-link' }, 'Renvoyer le code');
-    const change = h('button', { type: 'button', class: 'btn btn-link' }, "Changer d'adresse");
+    const submit = h('button', { type: 'submit', class: 'btn btn-primary btn-wide' }, 'Valider');
+    const resend = h('button', { type: 'button', class: 'link-btn' }, 'Renvoyer le code');
+    const change = h('button', { type: 'button', class: 'link-btn' }, "Changer d'adresse");
 
     const form = h('form', { class: 'login-form', novalidate: true },
       h('p', { class: 'login-hint' }, 'Code envoyé à ', h('strong', {}, email), '.'),
-      h('label', { for: 'login-code' }, 'Code reçu par e-mail'),
+      h('label', { class: 'field-label', for: 'login-code' }, 'Code reçu par e-mail'),
       input, error, submit,
       h('div', { class: 'login-links' }, resend, change));
 
@@ -98,8 +98,11 @@ export function renderLogin(root, onLoggedIn) {
 
   function screen(form) {
     root.replaceChildren(h('section', { class: 'login', 'data-testid': 'login' },
-      h('h2', {}, 'Connexion'),
-      form));
+      h('div', { class: 'login-brand' },
+        h('div', { class: 'avatar avatar-lg', 'aria-hidden': 'true' }, 'C'),
+        h('h2', { class: 'login-title' }, 'Clea & Nous'),
+        h('p', { class: 'login-sub' }, 'Le quotidien de Cléa, partagé en famille.')),
+      h('div', { class: 'card card-form login-card' }, form)));
   }
 
   stepEmail();

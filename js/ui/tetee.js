@@ -1,54 +1,65 @@
-// Clea & Nous — tétée : lancement (2 taps), chrono partagé, saisie après coup.
+// Clea & Nous — tétée : lancement (2 taps), écran « Tétée en cours » partagé, saisie après coup.
 // Le chrono se calcule toujours à partir des horodatages des segments, jamais d'un
 // compteur : il est juste sur tous les téléphones, même après un écran verrouillé.
 
-import { h } from './dom.js';
+import { h, canEdit, authorName } from './dom.js';
+import { icon } from './icons.js';
 import { openSheet } from './sheet.js';
+import { openScreen, currentScreen } from './screen.js';
 import { showToast } from './toast.js';
 import { segmented, stepper } from './entries.js';
 import * as sync from '../sync.js';
 import * as store from '../store.js';
 import {
-  ongoing, nextBreast, teteeStart, teteeSwitch, teteePause, teteeResume, teteeStop,
-  teteeState, teteeSetStart, teteeSetEnd, manualTetee, formatDuration, formatClock,
+  ongoing, nextBreast, lastEvent, lastSein, teteeStart, teteeSwitch, teteePause, teteeResume, teteeStop,
+  teteeState, teteeSetStart, teteeSetEnd, manualTetee, formatDuration, formatClock, formatChrono,
   atClockTime, MINUTE, toMs,
 } from '../calc.js';
 
 export const SEIN = { G: 'gauche', D: 'droit' };
+export const SEIN_NOM = { G: 'Gauche', D: 'Droit' };
 const iso = (ms) => new Date(ms).toISOString();
 
-/** Bouton Tétée : choix du sein (le conseillé en avant) ou saisie d'une tétée passée. */
+/** Bouton Tétée : la tétée en cours s'il y en a une, sinon le choix du sein. */
 export async function openTetee(ctx) {
   const events = await store.listEvents(ctx.householdId);
-  if (ongoing(events, 'tetee')) {
-    document.querySelector('[data-testid=chrono]')?.scrollIntoView({ behavior: 'smooth' });
-    return;
-  }
+  if (ongoing(events, 'tetee')) { openTeteeScreen(ctx); return; }
+
   const next = nextBreast(events);
-  const sheet = openSheet({ title: 'Tétée', testid: 'sheet-tetee' });
-  const start = (sein) => h('button', {
-    type: 'button', class: 'choice choice-sein', 'data-testid': `tetee-start-${sein}`,
-    'data-next': sein === next ? 'true' : null,
-    onclick: () => { sheet.close(); startTetee(ctx, sein); },
-  },
-  h('span', { class: 'choice-main' }, `Sein ${SEIN[sein]}`),
-  sein === next ? h('span', { class: 'choice-sub' }, 'conseillé') : null);
+  const last = lastSein(lastEvent(events, 'tetee'));
+  const sheet = openSheet({ title: 'Nouvelle tétée', subtitle: 'Touche un sein pour lancer le chrono', testid: 'sheet-tetee' });
+  const card = (sein) => {
+    const advised = sein === next;
+    let sub = null;
+    if (advised) sub = "l'autre côté";
+    else if (sein === last) sub = 'dernier utilisé';
+    return h('button', {
+      type: 'button', class: 'pick', 'data-testid': `tetee-start-${sein}`, 'data-next': advised ? 'true' : null,
+      'aria-label': `Sein ${SEIN[sein]}${advised ? ', conseillé' : ''}`,
+      onclick: () => { sheet.close(); startTetee(ctx, sein); },
+    },
+    advised ? h('span', { class: 'pick-tag' }, 'Conseillé') : null,
+    h('span', { class: 'pick-letter' }, sein),
+    h('span', { class: 'pick-name' }, SEIN_NOM[sein]),
+    sub ? h('span', { class: 'pick-sub' }, sub) : null);
+  };
 
   sheet.body.append(
-    h('div', { class: 'choices choices-2' }, start('G'), start('D')),
+    h('div', { class: 'pick-row' }, card('G'), card('D')),
     h('button', {
-      type: 'button', class: 'btn btn-link', 'data-testid': 'tetee-manuelle',
-      onclick: () => openManualTetee(ctx, next),
-    }, 'Noter une tétée passée'));
+      type: 'button', class: 'btn btn-soft btn-wide', 'data-testid': 'tetee-manuelle',
+      onclick: () => openManualTetee(ctx),
+    }, icon('horloge', 18), 'Oublié le chrono ? Noter une tétée passée'));
 }
 
-/** Lance une tétée, sauf si une autre est déjà en cours (lancée ailleurs). */
+/** Lance une tétée, sauf si une autre est déjà en cours (lancée ailleurs), puis ouvre le chrono. */
 export async function startTetee(ctx, sein) {
-  if (ongoing(await store.listEvents(ctx.householdId), 'tetee')) return null;
+  if (ongoing(await store.listEvents(ctx.householdId), 'tetee')) { openTeteeScreen(ctx); return null; }
   const now = Date.now();
   const row = await sync.save({
     baby_id: ctx.babies[0].id, type: 'tetee', started_at: iso(now), data: teteeStart(sein, now),
   });
+  openTeteeScreen(ctx);
   showToast({
     message: `Tétée commencée, sein ${SEIN[sein]}`,
     event: row,
@@ -61,7 +72,7 @@ export async function startTetee(ctx, sein) {
   return row;
 }
 
-/** Boutons du chrono : changer de sein, pause, reprise, stop. */
+/** Commandes du chrono : changer de sein, pause, reprise, stop. */
 export async function teteeAction(id, action) {
   const cur = await store.getEvent(id);
   if (!cur || cur.ended_at || cur.deleted_at) return;
@@ -87,14 +98,115 @@ export async function teteeAction(id, action) {
   });
 }
 
+// ---------- écran « Tétée en cours » ----------
+
+/**
+ * Chrono plein écran de la tétée en cours, quel que soit le membre qui l'a lancée.
+ * Un tap sur l'autre sein change de côté. Se referme tout seul quand la tétée se termine
+ * (ici ou sur un autre téléphone). Mode garde : on regarde, on ne pilote pas.
+ */
+export function openTeteeScreen(ctx) {
+  if (currentScreen() === 'tetee') return;
+  let cur = null;
+  const screen = openScreen({
+    id: 'tetee', title: 'Tétée en cours',
+    onClose: () => { stopChange(); clearInterval(timer); },
+  });
+
+  const total = h('p', { class: 'tt-total', 'data-chrono': 'total' });
+  const lead = h('p', { class: 'sr-only', 'data-chrono': 'lead' });
+  const since = h('p', { class: 'tt-since', 'data-chrono': 'since' });
+  const side = (s) => {
+    const badge = h('span', { class: 'tt-badge' });
+    const time = h('span', { class: 'tt-time' });
+    const btn = h('button', {
+      type: 'button', class: 'tt-side', 'data-testid': `tt-side-${s}`, 'data-sein': s,
+      onclick: () => tapSide(s),
+    }, badge, h('span', { class: 'tt-letter' }, s), h('span', { class: 'tt-name' }, SEIN_NOM[s]), time);
+    return { btn, badge, time };
+  };
+  const sides = { G: side('G'), D: side('D') };
+  const hint = h('p', { class: 'tt-hint', hidden: true }, "Touche l'autre sein pour changer de côté");
+  const pauseLabel = h('span', {});
+  const pauseIcon = h('span', { class: 'tt-pause-icon' });
+  const pause = h('button', {
+    type: 'button', class: 'tt-btn tt-pause', onclick: () => cur && teteeAction(cur.id, st().paused ? 'resume' : 'pause'),
+  }, pauseIcon, pauseLabel);
+  const stop = h('button', {
+    type: 'button', class: 'tt-btn tt-stop', 'data-testid': 'chrono-stop', onclick: () => cur && teteeAction(cur.id, 'stop'),
+  }, icon('valider', 20, 2.4), 'Terminer');
+  // Masqués jusqu'au premier rendu : on ne sait pas encore qui peut piloter.
+  const actions = h('div', { class: 'tt-actions', hidden: true }, pause, stop);
+  const readonly = h('p', { class: 'tt-hint', 'data-testid': 'chrono-readonly', hidden: true });
+
+  const view = h('div', { class: 'tt', 'data-testid': 'chrono-screen', 'aria-live': 'off' },
+    h('div', { class: 'tt-head' }, total, since, lead),
+    h('div', { class: 'tt-sides' }, sides.G.btn, sides.D.btn),
+    hint, readonly, actions);
+  screen.body.append(view);
+
+  const st = () => teteeState(cur, Date.now());
+  const editable = () => cur && canEdit(ctx, cur);
+
+  async function tapSide(s) {
+    if (!editable()) return;
+    const state = st();
+    if (state.activeSein === s) return;
+    // En pause : le même sein reprend, l'autre change de côté (et reprend).
+    if (state.paused && lastSein(cur) === s) await teteeAction(cur.id, 'resume');
+    else await teteeAction(cur.id, 'switch');
+  }
+
+  async function render() {
+    const events = await store.listEvents(ctx.householdId);
+    cur = ongoing(events, 'tetee');
+    if (!cur) { screen.close(); return; }
+    view.dataset.id = cur.id;
+    const by = authorName(ctx, cur);
+    since.textContent = `depuis ${formatClock(toMs(cur.started_at))}${by ? ` · lancée par ${by}` : ''}`;
+    const can = canEdit(ctx, cur);
+    actions.hidden = !can;
+    hint.hidden = !can;
+    readonly.hidden = can;
+    readonly.textContent = `Tétée lancée par ${by || 'un parent'} : elle seule la pilote.`;
+    for (const s of ['G', 'D']) sides[s].btn.disabled = !can;
+    tick();
+  }
+
+  function tick() {
+    if (!cur) return;
+    const state = st();
+    const shown = state.activeSein || lastSein(cur);
+    view.dataset.state = state.paused ? 'paused' : 'running';
+    total.textContent = formatChrono(state.totalMs);
+    lead.textContent = state.paused ? 'Tétée en pause' : `Tétée en cours, sein ${SEIN[state.activeSein]}`;
+    for (const s of ['G', 'D']) {
+      const on = s === shown;
+      sides[s].btn.dataset.on = String(on);
+      sides[s].badge.textContent = on ? (state.paused ? 'En pause' : 'En cours') : 'Changer';
+      sides[s].time.textContent = formatChrono(state[s]);
+    }
+    pause.dataset.testid = state.paused ? 'chrono-resume' : 'chrono-pause';
+    pauseLabel.textContent = state.paused ? 'Reprendre' : 'Pause';
+    pauseIcon.replaceChildren(icon(state.paused ? 'lecture' : 'pause', 20, 2.4));
+  }
+
+  const stopChange = sync.onChange(render);
+  const timer = setInterval(tick, 1000);
+  render();
+}
+
+// ---------- tétée oubliée ----------
+
 /** Tétée oubliée : heure de début, premier sein, durée de chaque sein. */
-function openManualTetee(ctx, next) {
-  const sheet = openSheet({ title: 'Tétée passée', testid: 'sheet-tetee-manuelle' });
+export async function openManualTetee(ctx) {
+  const next = nextBreast(await store.listEvents(ctx.householdId));
+  const sheet = openSheet({ title: 'Tétée passée', subtitle: 'Pour une tétée faite sans le chrono.', testid: 'sheet-tetee-manuelle' });
   let first = next || 'G';
   let minFirst = 10;
   let minSecond = 10;
   const time = h('input', {
-    type: 'time', class: 'time-input', value: formatClock(Date.now() - 45 * MINUTE),
+    type: 'time', class: 'input', value: formatClock(Date.now() - 45 * MINUTE),
     'aria-label': 'Heure de début', 'data-testid': 'tetee-manuelle-debut',
   });
   const firstLabel = () => `Sein ${SEIN[first]}`;

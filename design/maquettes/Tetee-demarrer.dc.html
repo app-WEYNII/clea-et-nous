@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Démarrer une tétée — jour</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#B9532A}a:hover{color:#8E3F1F}
+button{font:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width:390px;height:844px;box-sizing:border-box;background:#F6F1EA;color:#2B2622;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',Roboto,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums;position:relative;overflow:hidden">
+
+  <div aria-hidden="true" style="padding:22px 16px;display:flex;flex-direction:column;gap:14px;opacity:0.5">
+    <div style="display:flex;align-items:center;gap:12px"><div style="width:48px;height:48px;border-radius:50%;background:#F3D9C8"></div><div style="font-size:22px;font-weight:700">Cléa</div></div>
+    <div style="background:#FFFFFF;border-radius:26px;height:200px"></div>
+    <div style="display:flex;gap:12px"><div style="flex:1;background:#FFFFFF;border-radius:24px;height:110px"></div><div style="flex:1;background:#FFFFFF;border-radius:24px;height:110px"></div></div>
+  </div>
+  <div style="position:absolute;inset:0;background:rgba(43,38,34,0.45)"></div>
+
+  <section role="dialog" aria-label="Nouvelle tétée" style="position:absolute;left:0;right:0;bottom:0;background:#FFFFFF;border-radius:28px 28px 0 0;padding:10px 20px 34px;display:flex;flex-direction:column;gap:18px">
+    <div style="width:40px;height:5px;border-radius:3px;background:#E3DAD0;align-self:center"></div>
+    <div style="display:flex;align-items:center;justify-content:space-between">
+      <div style="display:flex;flex-direction:column;gap:4px">
+        <h1 style="margin:0;font-size:24px;font-weight:700">Nouvelle tétée</h1>
+        <span style="font-size:15px;color:#6F655C">Touche un sein pour lancer le chrono</span>
+      </div>
+      <button aria-label="Fermer" style="width:44px;height:44px;border-radius:50%;border:none;background:#F1EAE1;color:#2B2622;display:flex;align-items:center;justify-content:center;padding:0"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+
+    <div style="display:flex;gap:12px">
+      <button style="flex:1;height:190px;border:2px solid #EADFD5;border-radius:26px;background:#FBF7F2;color:#2B2622;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:0">
+        <span style="font-size:60px;font-weight:800;line-height:1">G</span>
+        <span style="font-size:18px;font-weight:700">Gauche</span>
+        <span style="font-size:13px;color:#6F655C">dernier utilisé</span>
+      </button>
+      <button style="flex:1;height:190px;border:none;border-radius:26px;background:#B9532A;color:#FFFFFF;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:0;position:relative">
+        <span style="position:absolute;top:12px;background:#FFFFFF;color:#9A4422;font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px">Conseillé</span>
+        <span style="font-size:60px;font-weight:800;line-height:1">D</span>
+        <span style="font-size:18px;font-weight:700">Droit</span>
+        <span style="font-size:13px;color:#FBE3D6">l'autre côté</span>
+      </button>
+    </div>
+
+    <button style="height:52px;border:none;border-radius:16px;background:#F6F1EA;color:#2B2622;font-size:15px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px;padding:0"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Oublié le chrono ? Noter une tétée passée</button>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

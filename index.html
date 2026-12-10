@@ -20,7 +20,7 @@
         var s = toMin(range[0]), e = toMin(range[1]);
         var night = mode === 'nuit' || (mode === 'auto' && s !== e && (s < e ? now >= s && now < e : now >= s || now < e));
         document.documentElement.dataset.theme = night ? 'nuit' : 'jour';
-        document.querySelector('meta[name="theme-color"]').content = night ? '#000000' : '#EEF1F5';
+        document.querySelector('meta[name="theme-color"]').content = night ? '#000000' : '#F6F1EA';
       } catch (err) { /* stockage indisponible : thème jour */ }
     })();
   </script>
@@ -34,7 +34,6 @@
 
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
   <link rel="manifest" href="manifest.json">
-  <link rel="preload" href="vendor/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
 
   <!-- supabase-js en build UMD (global `supabase`), servi en local pour le hors-ligne -->
@@ -42,11 +41,6 @@
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
-  <header class="topbar">
-    <h1 class="app-title">Clea &amp; Nous</h1>
-    <span id="sync-status" class="sync-status" aria-live="polite"></span>
-  </header>
-
   <main id="app"></main>
 </body>
 </html>

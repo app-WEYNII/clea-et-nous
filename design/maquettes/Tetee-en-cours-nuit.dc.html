@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Tétée en cours — nuit</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#D59A78}a:hover{color:#E3AE90}
+button{font:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width:390px;height:844px;box-sizing:border-box;background:#000000;color:#D9C8B2;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',Roboto,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums;overflow:hidden;padding:22px 16px 34px;display:flex;flex-direction:column;gap:22px">
+
+  <header style="display:flex;align-items:center;justify-content:space-between">
+    <button aria-label="Retour à l'accueil" style="width:44px;height:44px;border-radius:50%;border:none;background:#151215;color:#8E8070;display:flex;align-items:center;justify-content:center;padding:0"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <h1 style="margin:0;font-size:17px;font-weight:700">Tétée en cours</h1>
+    <span style="width:44px"></span>
+  </header>
+
+  <div style="display:flex;flex-direction:column;align-items:center;gap:6px;padding-top:6px">
+    <div style="font-size:84px;font-weight:300;letter-spacing:-2px;line-height:1;color:#E8D6C0">12:34</div>
+    <div style="font-size:15px;color:#8E8070">depuis 02:41 · lancée par Maman</div>
+  </div>
+
+  <div style="display:flex;gap:12px">
+    <button onClick="{{pickG}}" style="{{gStyle}}">
+      <span style="{{gBadge}}">{{gStatus}}</span>
+      <span style="font-size:60px;font-weight:800;line-height:1">G</span>
+      <span style="font-size:15px;font-weight:600">Gauche</span>
+      <span style="font-size:24px;font-weight:600">08:12</span>
+    </button>
+    <button onClick="{{pickD}}" style="{{dStyle}}">
+      <span style="{{dBadge}}">{{dStatus}}</span>
+      <span style="font-size:60px;font-weight:800;line-height:1">D</span>
+      <span style="font-size:15px;font-weight:600">Droit</span>
+      <span style="font-size:24px;font-weight:600">04:22</span>
+    </button>
+  </div>
+  <p style="margin:-8px 0 0;font-size:14px;color:#8E8070;text-align:center">Touche l'autre sein pour changer de côté</p>
+
+  <div style="display:flex;gap:12px;margin-top:auto">
+    <button onClick="{{togglePause}}" style="flex:1;height:64px;border:none;border-radius:20px;background:#151215;color:#D9C8B2;display:flex;align-items:center;justify-content:center;gap:8px;font-size:17px;font-weight:700"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 6v12M15 6v12"/></svg>{{pauseLabel}}</button>
+    <button style="flex:1.4;height:64px;border:none;border-radius:20px;background:#3A2419;color:#E8B494;display:flex;align-items:center;justify-content:center;gap:8px;font-size:17px;font-weight:700"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>Terminer</button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { side: 'G', paused: false };
+  }
+  renderVals() {
+    const side = this.state.side;
+    const paused = this.state.paused;
+    const base = 'flex:1;height:240px;border-radius:28px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:0;';
+    const on = base + 'background:#3A2419;border:2px solid #B97A58;color:#E8B494;';
+    const off = base + 'background:#111012;border:2px solid #111012;color:#8E8070;';
+    const badgeOn = 'font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;background:#5A3726;color:#F0C4A6;margin-bottom:6px;';
+    const badgeOff = 'font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;background:#1C1A1D;color:#8E8070;margin-bottom:6px;';
+    const live = paused ? 'En pause' : 'En cours';
+    return {
+      gStyle: side === 'G' ? on : off,
+      dStyle: side === 'D' ? on : off,
+      gBadge: side === 'G' ? badgeOn : badgeOff,
+      dBadge: side === 'D' ? badgeOn : badgeOff,
+      gStatus: side === 'G' ? live : 'Changer',
+      dStatus: side === 'D' ? live : 'Changer',
+      pauseLabel: paused ? 'Reprendre' : 'Pause',
+      pickG: () => this.setState({ side: 'G' }),
+      pickD: () => this.setState({ side: 'D' }),
+      togglePause: () => this.setState({ paused: !paused })
+    };
+  }
+}
+</script>
+</body>
+</html>

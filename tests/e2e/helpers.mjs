@@ -29,7 +29,9 @@ export async function setup() {
   }
   mkdirSync(SHOTS, { recursive: true });
   const server = await startServer();
-  const browser = await chromium.launch();
+  // Navigateur en français : l'option locale ne règle que navigator.language et Intl ;
+  // les champs natifs (heure, date) suivent la langue de Chromium lui-même.
+  const browser = await chromium.launch({ args: ['--lang=fr-FR'] });
   return { parent, garde, server, browser };
 }
 
@@ -75,7 +77,7 @@ export async function openApp(env, session, label, { device = {}, theme = 'jour'
   page.on('dialog', (d) => d.accept());
   await page.goto(env.server.url);
   await page.waitForSelector('[data-testid=home]', { timeout: TIMEOUT });
-  await waitStatus(page, 'Synchronisé');
+  await waitStatus(page, 'tout est à jour');
   // Garde-fou : le contexte chargé est celui du foyer de test.
   const hh = await page.evaluate(async () => {
     const db = await new Promise((r) => { const q = indexedDB.open('clea-et-nous'); q.onsuccess = () => r(q.result); });
@@ -90,8 +92,21 @@ export const notReloaded = (page) => page.evaluate(() => window.__sansRechargeme
 
 export function waitStatus(page, text) {
   return page.waitForFunction(
-    (t) => document.getElementById('sync-status').textContent.includes(t),
+    (t) => document.getElementById('sync-status')?.textContent.includes(t),
     text, { timeout: TIMEOUT });
+}
+
+/** Écran « Tétée en cours » ouvert (depuis la carte de l'accueil s'il ne l'est pas déjà). */
+export async function openChrono(page) {
+  if (!(await page.isVisible('[data-testid=screen-tetee]'))) await page.click('[data-testid=chrono]');
+  await page.waitForSelector('[data-testid=chrono-screen]', { timeout: TIMEOUT });
+}
+
+/** Terminer la tétée en cours depuis l'écran du chrono. */
+export async function stopTetee(page) {
+  await openChrono(page);
+  await page.click('[data-testid=chrono-stop]');
+  await page.waitForSelector('[data-testid=screen-tetee]', { state: 'detached', timeout: TIMEOUT });
 }
 
 export const waitRealtime = (page) =>
@@ -155,17 +170,17 @@ export async function recordCaca(page) {
   return toastEventId(page, prev);
 }
 
-/** Pas de défilement horizontal, tous les boutons visibles d'au moins 56 px. */
+/** Pas de défilement horizontal, tous les boutons visibles d'au moins 44 px (zones de tap, DESIGN.md). */
 export async function checkLayout(page, name) {
   const r = await page.evaluate(() => ({
     overflow: document.documentElement.scrollWidth - window.innerWidth,
     petits: [...document.querySelectorAll('button')]
       .filter((b) => b.offsetParent && getComputedStyle(b).visibility !== 'hidden')
       .map((b) => [b.textContent.trim(), Math.round(b.getBoundingClientRect().height)])
-      .filter(([, hgt]) => hgt < 56),
+      .filter(([, hgt]) => hgt < 44),
   }));
   assert.ok(r.overflow <= 0, `${name} : défilement horizontal de ${r.overflow} px`);
-  assert.deepEqual(r.petits, [], `${name} : boutons de moins de 56 px`);
+  assert.deepEqual(r.petits, [], `${name} : boutons de moins de 44 px`);
 }
 
 /** Mode nuit : aucun texte ni fond clair (aucun canal au-dessus de 225). */

@@ -1,21 +1,23 @@
-// Clea & Nous — écran d'accueil.
-// Lisible d'un coup d'œil : la tétée en cours (chrono) ou le temps depuis le dernier
-// repas en très gros, le prochain sein, le sommeil, la dernière couche, les 24 h.
-// Actions en bas, à portée de pouce.
+// Clea & Nous — écran d'accueil (design/maquettes/Accueil-*.dc.html).
+// Lisible d'un coup d'œil : chaque carte = une icône, un libellé, un gros chiffre, une ligne.
+// Navigation (Journée, Réglages) en haut à droite ; actions dans la barre flottante en bas.
 
-import { h, DISCLAIMER } from './dom.js';
+import { h, DISCLAIMER, canEdit, authorName } from './dom.js';
+import { icon } from './icons.js';
 import * as store from '../store.js';
 import * as sync from '../sync.js';
 import {
-  lastEvent, summary24h, elapsedParts, relativeLabel, feedingLevel, formatWhen, formatElapsed,
-  describeCouche, describeSein, toMs, ongoing, nextBreast, lastSein, teteeState, formatChrono,
-  formatDuration, awakeMs, nightBounds, nightWakings, plural,
+  lastEvent, summary24h, elapsedParts, formatElapsed, feedingLevel, describeCouche, describeEvent,
+  toMs, ongoing, nextBreast, lastSein, teteeState, formatChrono, formatDuration, formatClock, formatWhen,
+  awakeMs, nightBounds, nightWakings, parisDay, plural, HOUR, DAY,
 } from '../calc.js';
 import { openCouche, openBiberon, openPlus } from './entries.js';
-import { openTetee, teteeAction, SEIN } from './tetee.js';
-import { toggleSommeil, setSleepKind, babyName } from './sommeil.js';
+import { openTetee, openTeteeScreen, openManualTetee, SEIN, SEIN_NOM } from './tetee.js';
+import { toggleSommeil, openSommeilSheet, babyName } from './sommeil.js';
 import { keepAwake } from './wakelock.js';
-import { openHistorique, canEdit } from './historique.js';
+import { openHistorique } from './historique.js';
+import { openReglages } from './reglages.js';
+import { mountSyncStatus } from './sync-status.js';
 
 const isParent = () => ctx?.role === 'parent';
 
@@ -24,8 +26,9 @@ let root = null;
 let stopChange = null;
 let tick = null;
 let chronoTick = null;
-let running = null;      // tétée en cours affichée par le chrono
+let running = null;      // tétée en cours affichée dans la carte Repas
 let signOutHandler = null;
+let head = null;         // éléments de l'en-tête mis à jour au rendu
 
 /**
  * @param {HTMLElement} el
@@ -37,9 +40,11 @@ export function renderHome(el, context, { onSignOut }) {
   root = el;
   ctx = context;
   signOutHandler = onSignOut;
+  head = header();
   root.replaceChildren(
-    h('div', { class: 'home', 'data-testid': 'home' }),
+    h('div', { class: 'home', 'data-testid': 'home' }, head.el, h('div', { class: 'home-cards' })),
     actionBar());
+  mountSyncStatus(head.status);
   stopChange = sync.onChange(refresh);
   tick = setInterval(refresh, 30_000);             // le temps écoulé avance tout seul
   chronoTick = setInterval(updateChrono, 1000);    // le chrono, chaque seconde
@@ -66,50 +71,139 @@ export function unmountHome() {
 
 async function refresh() {
   if (!root || document.visibilityState === 'hidden') return;
-  const events = await store.listEvents(ctx.householdId);
-  const home = root?.querySelector('.home');
-  if (!home) return;
+  const events = (await store.listEvents(ctx.householdId)).filter((e) => !e.deleted_at);
+  const cards = root?.querySelector('.home-cards');
+  if (!cards) return;
   const now = Date.now();
 
   running = ongoing(events, 'tetee');
   keepAwake(Boolean(running) && canEdit(ctx, running)); // l'écran de celle qui allaite
   const sleeping = ongoing(events, 'sommeil');
 
-  home.replaceChildren(
-    running ? chrono(running) : hero(events, now),
-    log(events, now, sleeping),
-    day(events, now));
+  updateHeader(now);
+  cards.replaceChildren(
+    running ? runningCard(running) : mealCard(events, now),
+    h('div', { class: 'card-pair' }, sleepCard(events, now, sleeping), coucheCard(events, now)),
+    todayCard(events, now),
+    h('p', { class: 'disclaimer', 'data-testid': 'disclaimer' }, DISCLAIMER));
   updateBar(Boolean(running), Boolean(sleeping));
   updateChrono();
 }
 
-const memberName = (userId) => ctx.members?.find((m) => m.user_id === userId)?.display_name;
+/** « 2 h 10 », « 45 min » ; « 0 min » la première minute (tient dans une carte). */
+const shortElapsed = (ms) => (elapsedParts(ms).length ? formatElapsed(ms) : '0 min');
 
-// ---------- tétée en cours ----------
+const cardLabel = (theme, iconName, text) => h('span', { class: `card-label card-label-${theme}` }, icon(iconName, 16, 2.2), text);
 
-function chrono(t) {
-  const btn = (action, label, extra = '') => h('button', {
-    type: 'button', class: `btn chrono-btn ${extra}`, 'data-testid': `chrono-${action}`,
-    onclick: () => teteeAction(t.id, action),
-  }, label);
-  const st = teteeState(t, Date.now());
-  const by = memberName(t.created_by);
+// ---------- en-tête ----------
 
-  return h('section', { class: 'chrono', 'data-testid': 'chrono', 'data-id': t.id, 'aria-live': 'off' },
-    h('p', { class: 'chrono-lead', 'data-chrono': 'lead' }),
-    h('p', { class: 'chrono-time', 'data-chrono': 'total' }),
-    h('div', { class: 'chrono-split' },
-      h('p', { class: 'chrono-side', 'data-chrono': 'G' }),
-      h('p', { class: 'chrono-side', 'data-chrono': 'D' })),
-    h('p', { class: 'chrono-meta' },
-      `Commencée ${formatWhen(st.startedMs, Date.now())}${by ? `, par ${by}` : ''}`),
-    // Mode garde : le chrono se regarde, il ne se pilote pas (saisie d'un parent).
-    canEdit(ctx, t)
-      ? h('div', { class: 'chrono-actions' },
-        btn('switch', 'Changer de sein', 'chrono-switch'),
-        st.paused ? btn('resume', 'Reprendre') : btn('pause', 'Pause'),
-        btn('stop', 'Stop', 'btn-primary'))
-      : null);
+function header() {
+  const name = h('h1', { class: 'home-name' });
+  const age = h('span', { class: 'home-age' });
+  const status = h('span', { id: 'sync-status', class: 'sync-status', 'aria-live': 'polite' });
+  const initial = h('div', { class: 'avatar', 'aria-hidden': 'true' });
+  // Mode garde : pas de réglages du foyer, seulement l'affichage de cet appareil.
+  const settingsLabel = () => (isParent() ? 'Réglages' : 'Affichage');
+  const settings = h('button', {
+    type: 'button', class: 'round-btn head-btn', 'data-testid': 'open-reglages', 'aria-label': settingsLabel(),
+    onclick: () => openReglages(ctx, { onSignOut: signOutHandler }),
+  }, icon('reglages', 21));
+  const el = h('header', { class: 'home-head' },
+    initial,
+    h('div', { class: 'home-id' }, name, h('span', { class: 'home-sub' }, age, status)),
+    h('button', {
+      type: 'button', class: 'round-btn head-btn', 'data-testid': 'open-historique', 'aria-label': 'Journée',
+      onclick: () => openHistorique(ctx),
+    }, icon('horloge', 21)),
+    settings);
+  return { el, name, age, status, initial, settings, settingsLabel };
+}
+
+/** Âge en jours calendaires (heure de Paris) depuis birth_at ; null si la date est vide. */
+function ageLabel(birthAt, now) {
+  if (!birthAt) return null;
+  const idx = (p) => Date.UTC(p.y, p.mo - 1, p.d);
+  const n = Math.round((idx(parisDay(now)) - idx(parisDay(toMs(birthAt)))) / DAY);
+  if (n < 0) return null;
+  return n === 0 ? 'premier jour' : plural(n, 'jour');
+}
+
+function updateHeader(now) {
+  const name = babyName(ctx);
+  head.name.textContent = name;
+  head.initial.textContent = name.charAt(0).toUpperCase();
+  const age = ageLabel(ctx.babies[0]?.birth_at, now);
+  head.age.textContent = age ? `${age} · ` : '';
+  head.settings.setAttribute('aria-label', head.settingsLabel());
+}
+
+// ---------- carte Repas ----------
+
+function mealCard(events, now) {
+  const meal = lastEvent(events, ['tetee', 'biberon']);
+  if (!meal) {
+    return h('section', { class: 'card card-meal', 'data-testid': 'hero', 'data-level': 'calm' },
+      cardLabel('repas', 'goutte', 'Dernier repas'),
+      h('p', { class: 'meal-empty' }, 'Aucun repas noté'),
+      h('p', { class: 'card-detail' }, isParent()
+        ? 'Touche Tétée ou Biberon pour noter le premier.'
+        : 'Touche Biberon pour noter le premier.'));
+  }
+
+  const elapsed = now - toMs(meal.started_at);
+  const alertH = Number(ctx.household.feeding_alert_hours);
+  const level = feedingLevel(elapsed, alertH);
+  const by = authorName(ctx, meal);
+  const what = meal.type === 'biberon'
+    ? `Biberon ${meal.data?.ml} ml`
+    : `Tétée ${formatDuration(teteeState(meal, now).totalMs)}`;
+  // Mode garde : pas de sein conseillé, le dernier repas tous types confondus.
+  const next = isParent() ? nextBreast(events) : null;
+  const pct = alertH > 0 ? Math.min(100, (elapsed / (alertH * HOUR)) * 100) : 0;
+
+  return h('section', {
+    class: 'card card-meal', 'data-testid': 'hero', 'data-level': level,
+  },
+  h('div', { class: 'meal-top' },
+    h('div', { class: 'meal-main' },
+      cardLabel('repas', 'goutte', 'Dernier repas'),
+      h('span', { class: 'meal-ago' }, 'il y a'),
+      h('span', { class: 'meal-time' }, shortElapsed(elapsed))),
+    next
+      ? h('div', { class: 'next-badge', 'data-testid': 'next-breast', 'aria-label': `Prochain sein : ${SEIN[next]}` },
+        h('span', { class: 'next-badge-k' }, 'PROCHAIN'),
+        h('span', { class: 'next-badge-v' }, next),
+        h('span', { class: 'next-badge-n' }, SEIN_NOM[next]))
+      : null),
+  h('div', { class: 'meal-foot' },
+    alertH > 0
+      ? h('div', { class: 'progress', role: 'presentation' }, h('div', { class: 'progress-fill', style: `width:${pct.toFixed(1)}%` }))
+      : null,
+    h('div', { class: 'meta-row' },
+      h('span', { class: 'meta-main' }, `${what}${by ? ` · par ${by}` : ''}`),
+      alertH > 0 ? h('span', { class: 'meta-end' }, `rappel à ${formatDuration(alertH * HOUR)}`) : null)));
+}
+
+/** Tétée en cours (lancée ici ou ailleurs) : la carte Repas devient un chrono qui ouvre l'écran. */
+function runningCard(t) {
+  const by = authorName(ctx, t);
+  return h('button', {
+    type: 'button', class: 'card card-meal card-tap', 'data-testid': 'chrono', 'data-id': t.id,
+    'aria-live': 'off', onclick: () => openTeteeScreen(ctx),
+  },
+  h('div', { class: 'meal-top' },
+    h('div', { class: 'meal-main' },
+      cardLabel('repas', 'goutte', 'Tétée en cours'),
+      h('span', { class: 'meal-ago' }, `depuis ${formatClock(toMs(t.started_at))}`),
+      h('span', { class: 'meal-time', 'data-chrono': 'total' })),
+    h('div', { class: 'next-badge next-badge-live' },
+      h('span', { class: 'next-badge-k', 'data-chrono': 'state' }),
+      h('span', { class: 'next-badge-v', 'data-chrono': 'side' }),
+      h('span', { class: 'next-badge-n', 'data-chrono': 'side-name' }))),
+  h('p', { class: 'sr-only', 'data-chrono': 'lead' }),
+  h('div', { class: 'meta-row' },
+    h('span', { class: 'meta-main' }, by ? `lancée par ${by}` : ''),
+    h('span', { class: 'meta-end meta-link' }, 'Ouvrir le chrono')));
 }
 
 /** Met à jour les chiffres du chrono sans reconstruire l'écran. */
@@ -117,198 +211,155 @@ function updateChrono() {
   const el = root?.querySelector('[data-testid=chrono]');
   if (!el || !running) return;
   const st = teteeState(running, Date.now());
+  const sein = st.activeSein || lastSein(running);
   el.dataset.state = st.paused ? 'paused' : 'running';
+  el.querySelector('[data-chrono=total]').textContent = formatChrono(st.totalMs);
+  el.querySelector('[data-chrono=state]').textContent = st.paused ? 'EN PAUSE' : 'EN COURS';
+  el.querySelector('[data-chrono=side]').textContent = sein || '';
+  el.querySelector('[data-chrono=side-name]').textContent = sein ? SEIN_NOM[sein] : '';
   el.querySelector('[data-chrono=lead]').textContent = st.paused
     ? 'Tétée en pause'
     : `Tétée en cours, sein ${SEIN[st.activeSein]}`;
-  el.querySelector('[data-chrono=total]').textContent = formatChrono(st.totalMs);
-  for (const s of ['G', 'D']) {
-    const side = el.querySelector(`[data-chrono=${s}]`);
-    side.textContent = `${s === 'G' ? 'Gauche' : 'Droit'} ${formatChrono(st[s])}`;
-    side.dataset.active = String(st.activeSein === s);
-  }
 }
 
-// ---------- repas (héros) ----------
+// ---------- cartes Sommeil et Couche ----------
 
-function hero(events, now) {
-  const name = babyName(ctx);
-  const meal = lastEvent(events, ['tetee', 'biberon']);
-  if (!meal) {
-    return h('section', { class: 'hero', 'data-testid': 'hero', 'data-level': 'calm' },
-      h('p', { class: 'hero-lead' }, `Aucun repas noté pour ${name}.`),
-      h('p', { class: 'hero-detail' }, isParent()
-        ? 'Touche Tétée ou Biberon pour noter le premier.'
-        : 'Touche Biberon pour noter le premier.'));
-  }
-  const elapsed = now - toMs(meal.started_at);
-  const parts = elapsedParts(elapsed);
-  const level = feedingLevel(elapsed, ctx.household.feeding_alert_hours);
-  let what;
-  if (meal.type === 'biberon') {
-    what = `biberon de ${meal.data?.ml} ml`;
-  } else {
-    const st = teteeState(meal, now);
-    const sein = lastSein(meal);
-    what = `tétée de ${formatDuration(st.totalMs)}${sein ? `, fini sein ${SEIN[sein]}` : ''}`;
-  }
-  // Mode garde : « Prochain sein » masqué, remplacé par « Dernier repas ».
-  const next = isParent() ? nextBreast(events) : null;
-  let lead;
-  if (isParent()) lead = parts.length ? `${name} a mangé il y a` : `${name} vient de manger`;
-  else lead = parts.length ? 'Dernier repas il y a' : "Dernier repas à l'instant";
-
-  return h('section', {
-    class: 'hero', 'data-testid': 'hero', 'data-level': level,
-    'aria-label': `${name} a mangé ${relativeLabel(elapsed)}`,
-  },
-  h('p', { class: 'hero-lead' }, lead),
-  parts.length
-    ? h('p', { class: 'hero-time', 'aria-hidden': 'true' }, ...parts.map((p) => [
-      h('span', { class: 'hero-n' }, p.n),
-      p.u ? h('span', { class: 'hero-u' }, p.u) : null,
-    ]))
-    : null,
-  h('p', { class: 'hero-detail' }, `${what}, ${formatWhen(toMs(meal.started_at), now)}`),
-  next
-    ? h('p', { class: 'hero-next', 'data-testid': 'next-breast' },
-      h('span', { class: 'hero-next-l' }, 'Prochain sein'),
-      h('span', { class: 'hero-next-v' }, SEIN[next].toUpperCase()))
-    : null);
-}
-
-// ---------- dernières saisies ----------
-
-function log(events, now, sleeping) {
-  const rows = [sleepRow(events, now, sleeping)];
-  const couche = lastEvent(events, 'couche');
-  rows.push(row('Couche', couche, now, couche && describeCouche(couche.data), 'last-couche'));
-
-  const tirage = lastEvent(events, 'tirage');
-  if (tirage) {
-    rows.push(row('Tire-lait', tirage, now,
-      `${tirage.data?.ml} ml, ${describeSein(tirage.data?.sein)}`, 'last-tirage'));
-  }
-  return h('dl', { class: 'log' }, ...rows);
-}
-
-function row(label, event, now, detail, testid) {
-  const t = event ? toMs(event.started_at) : null;
-  return h('div', { class: 'log-row', 'data-testid': testid },
-    h('dt', { class: 'log-label' }, label),
-    h('dd', { class: 'log-when' }, event ? relativeLabel(now - t) : 'pas encore'),
-    event ? h('dd', { class: 'log-detail' }, `${detail}, ${formatWhen(t, now)}`) : null);
-}
-
-function sleepRow(events, now, sleeping) {
-  const name = babyName(ctx);
+function sleepCard(events, now, sleeping) {
   const last = sleeping || lastEvent(events, 'sommeil');
   if (!last) {
-    return h('div', { class: 'log-row', 'data-testid': 'sleep', 'data-state': 'none' },
-      h('dt', { class: 'log-label' }, 'Sommeil'),
-      h('dd', { class: 'log-when' }, 'pas encore'));
+    return h('section', { class: 'card card-small', 'data-testid': 'sleep', 'data-state': 'none' },
+      cardLabel('sommeil', 'lune', 'Sommeil'),
+      h('span', { class: 'card-num' }, '—'),
+      h('span', { class: 'card-detail' }, 'pas encore noté'));
   }
 
   const { night_start: ns, night_end: ne } = ctx.household;
   const night = nightBounds(now, ns, ne);
   const wakings = night ? nightWakings(events, night.start, night.end) : 0;
-  const nightLabel = night?.current ? 'cette nuit' : 'la nuit dernière';
   const kind = last.data?.kind === 'nuit' ? 'nuit' : 'sieste';
-
-  let label;
-  let when;
   let detail;
-  if (sleeping) {
-    label = `${name} dort`;
-    when = `depuis ${formatElapsed(now - toMs(sleeping.started_at))}`;
-    detail = `${kind === 'nuit' ? 'Nuit' : 'Sieste'}, endormie ${formatWhen(toMs(sleeping.started_at), now)}`;
-  } else {
-    label = `${name} est éveillée`;
-    when = `depuis ${formatElapsed(awakeMs(events, now))}`;
-    detail = `Réveillée ${formatWhen(toMs(last.ended_at), now)}`;
+  if (wakings) detail = `${plural(wakings, 'réveil')} ${night.current ? 'cette nuit' : 'la nuit dernière'}`;
+  else if (sleeping) detail = `${kind === 'nuit' ? 'Nuit' : 'Sieste'} · ${formatClock(toMs(sleeping.started_at))}`;
+  else detail = `réveillée ${formatWhen(toMs(last.ended_at), now)}`;
+
+  const content = [
+    cardLabel('sommeil', 'lune', sleeping ? 'Dort depuis' : 'Éveillée'),
+    h('span', { class: 'card-num' }, shortElapsed(sleeping ? now - toMs(sleeping.started_at) : awakeMs(events, now))),
+    h('span', { class: 'card-detail' }, detail),
+  ];
+  const attrs = {
+    class: 'card card-small', 'data-testid': 'sleep', 'data-state': sleeping ? 'dort' : 'eveillee', 'data-kind': kind,
+  };
+  // Elle dort : un tap ouvre « sieste ou nuit » et le réveil.
+  return sleeping
+    ? h('button', { ...attrs, type: 'button', class: `${attrs.class} card-tap`, onclick: () => openSommeilSheet(ctx, sleeping) }, ...content)
+    : h('section', attrs, ...content);
+}
+
+function coucheCard(events, now) {
+  const c = lastEvent(events, 'couche');
+  return h('section', { class: 'card card-small', 'data-testid': 'last-couche' },
+    cardLabel('couche', 'couche', 'Couche'),
+    h('span', { class: 'card-num' }, c ? shortElapsed(now - toMs(c.started_at)) : '—'),
+    h('span', { class: 'card-detail' }, c ? describeCouche(c.data) : 'pas encore notée'));
+}
+
+// ---------- Aujourd'hui / Cette nuit ----------
+
+const THEME_OF = { tetee: 'repas', biberon: 'repas', tirage: 'repas', sommeil: 'sommeil', couche: 'couche' };
+
+/** Libellé court d'une saisie récente : « Couche · pipi + caca », « Tétée · 18 min », « Endormie ». */
+function recentText(e, now) {
+  const d = e.data || {};
+  switch (e.type) {
+    case 'couche': return `Couche · ${describeCouche(d)}`;
+    case 'biberon': return `Biberon · ${d.ml} ml`;
+    case 'tirage': return `Tire-lait · ${d.ml} ml`;
+    case 'tetee': return e.ended_at ? `Tétée · ${formatDuration(teteeState(e, now).totalMs)}` : 'Tétée · en cours';
+    case 'sommeil':
+      if (!e.ended_at) return 'Endormie';
+      return `${d.kind === 'nuit' ? 'Nuit' : 'Sieste'} · ${formatDuration(toMs(e.ended_at) - toMs(e.started_at))}`;
+    default: return describeEvent(e, now).title;
   }
-  if (wakings) detail += `, ${plural(wakings, 'réveil')} ${nightLabel}`;
-
-  const otherKind = kind === 'nuit' ? 'sieste' : 'nuit';
-  return h('div', { class: 'log-row log-row-wide', 'data-testid': 'sleep', 'data-state': sleeping ? 'dort' : 'eveillee', 'data-kind': kind },
-    h('dt', { class: 'log-label' }, `${label} ${when}`),
-    h('dd', { class: 'log-detail' }, detail),
-    sleeping
-      ? h('dd', { class: 'log-extra' }, h('button', {
-        type: 'button', class: 'btn btn-quiet', 'data-testid': 'sleep-kind',
-        onclick: () => setSleepKind(sleeping.id, otherKind),
-      }, otherKind === 'nuit' ? "C'est sa nuit" : "C'est une sieste"))
-      : null);
 }
 
-// ---------- 24 dernières heures ----------
+function todayCard(events, now) {
+  const { night_start: ns, night_end: ne } = ctx.household;
+  const night = nightBounds(now, ns, ne);
+  const isNight = Boolean(night?.current);
+  // Jour : 24 h glissantes. Pendant la plage nuit : depuis le début de la nuit, et les réveils.
+  const s = summary24h(isNight ? events.filter((e) => toMs(e.started_at) >= night.start) : events, now);
 
-function day(events, now) {
-  const s = summary24h(events, now);
-  const stat = (n, label, testid, extra) => h('div', { class: 'stat', 'data-testid': testid },
-    h('span', { class: 'stat-n' }, String(n)),
-    h('span', { class: 'stat-l' }, label),
-    extra ? h('span', { class: 'stat-x' }, extra) : null);
-  const repasExtra = [
-    s.tetees ? plural(s.tetees, 'tétée') : null,
-    s.biberonMl ? `${s.biberonMl} ml au biberon` : null,
-  ].filter(Boolean).join(', ');
+  const pill = (theme, testid, n, label, wide) => h('span', {
+    class: `pill pill-${theme}${wide ? ' pill-wide' : ''}`, 'data-testid': testid,
+  }, h('span', { class: 'stat-n' }, n), ` ${label}`);
 
-  return h('section', { class: 'day', 'aria-labelledby': 'day-title' },
-    h('h2', { class: 'day-title', id: 'day-title' }, 'Ces dernières 24 h'),
-    h('div', { class: 'stats' },
-      stat(s.repas, 'repas', 'stat-repas', repasExtra || null),
-      stat(formatDuration(s.sommeilMs), 'de sommeil', 'stat-sommeil'),
-      stat(s.pipis, s.pipis >= 2 ? 'pipis' : 'pipi', 'stat-pipis'),
-      stat(s.cacas, s.cacas >= 2 ? 'cacas' : 'caca', 'stat-cacas')),
-    h('button', {
-      type: 'button', class: 'btn btn-wide day-more', 'data-testid': 'voir-historique',
-      onclick: () => openHistorique(ctx),
-    }, 'Voir toute la journée'),
-    h('p', { class: 'disclaimer', 'data-testid': 'disclaimer' }, DISCLAIMER));
+  const fourth = isNight
+    ? (() => { const w = nightWakings(events, night.start, night.end); return pill('sommeil', 'stat-reveils', String(w), w >= 2 ? 'réveils' : 'réveil', true); })()
+    : pill('sommeil', 'stat-sommeil', formatDuration(s.sommeilMs), 'dodo', true);
+
+  const recent = [...events]
+    .filter((e) => toMs(e.started_at) <= now)
+    .sort((a, b) => toMs(b.started_at) - toMs(a.started_at))
+    .slice(0, 2);
+
+  return h('section', { class: 'card card-today', 'aria-labelledby': 'today-title' },
+    h('div', { class: 'today-head' },
+      h('h2', { class: 'today-title', id: 'today-title' }, isNight ? 'Cette nuit' : "Aujourd'hui"),
+      h('button', {
+        type: 'button', class: 'link-btn', 'data-testid': 'voir-historique', onclick: () => openHistorique(ctx),
+      }, 'Tout voir')),
+    h('div', { class: 'pills' },
+      pill('repas', 'stat-repas', String(s.repas), 'repas'),
+      pill('couche', 'stat-pipis', String(s.pipis), s.pipis >= 2 ? 'pipis' : 'pipi'),
+      pill('couche', 'stat-cacas', String(s.cacas), s.cacas >= 2 ? 'cacas' : 'caca'),
+      fourth),
+    h('ul', { class: 'recent' }, ...(recent.length
+      ? recent.map((e) => {
+        const by = authorName(ctx, e);
+        return h('li', { class: 'recent-row', 'data-testid': 'recent', 'data-type': e.type },
+          h('span', { class: `dot dot-${THEME_OF[e.type] || 'neutre'}`, 'aria-hidden': 'true' }),
+          h('span', { class: 'recent-text' }, recentText(e, now)),
+          h('span', { class: 'recent-meta' }, `${formatClock(toMs(e.started_at))}${by ? ` · ${by}` : ''}`));
+      })
+      : [h('li', { class: 'recent-row recent-empty' }, 'Rien de noté pour l\'instant.')])));
 }
 
-// ---------- barre d'actions ----------
-
-const ICONS = {
-  tetee: '<path d="M12 3.5c3.2 4.2 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 2.8-6.8 6-11Z"/>',
-  couche: '<path d="M3 7h18v3a9 9 0 0 1-18 0Z"/><path d="M7 7v2.5M17 7v2.5"/>',
-  dodo: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/>',
-  biberon: '<path d="M9 3h6M10 3v3l-2 2.5V20a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V8.5L14 6V3"/><path d="M8 12h3M8 15.5h3"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-};
-
-function icon(name) {
-  const span = h('span', { class: 'action-icon', 'aria-hidden': 'true' });
-  span.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
-  return span;
-}
+// ---------- barre d'actions flottante ----------
 
 function actionBar() {
-  const btn = (name, label, onclick, extraClass = '') => h('button', {
-    type: 'button', class: `action ${extraClass}`, 'data-testid': `action-${name}`, onclick,
-  }, icon(name), h('span', { class: 'action-label' }, label));
+  const btn = (name, iconName, label, theme, onclick) => h('button', {
+    type: 'button', class: `action action-${theme}`, 'data-testid': `action-${name}`, onclick,
+  }, h('span', { class: 'action-icon' }, icon(iconName, 24)), h('span', { class: 'action-label' }, label));
 
-  const plus = btn('plus', 'Plus', () => openPlus(ctx, { onSignOut: signOutHandler }), 'action-plus');
-  // Mode garde : Biberon / Couche / Dodo / + (ni tétée ni tire-lait).
+  const plus = h('button', {
+    type: 'button', class: 'action action-plus', 'data-testid': 'action-plus', 'aria-label': 'Autre saisie',
+    onclick: () => openPlus(ctx, { openManualTetee: () => openManualTetee(ctx) }),
+  }, icon('plus', 22, 2.2));
+  const dodo = btn('dodo', 'lune', 'Dodo', 'sommeil', () => toggleSommeil(ctx));
+  const couche = btn('couche', 'couche', 'Couche', 'couche', () => openCouche(ctx));
+  // Mode garde : Biberon / Couche / Dodo / + (ni tétée ni tire-lait) ; le biberon devient l'action forte.
   const buttons = isParent()
-    ? [btn('tetee', 'Tétée', () => openTetee(ctx)), btn('couche', 'Couche', () => openCouche(ctx)),
-      btn('dodo', 'Dodo', () => toggleSommeil(ctx)), btn('biberon', 'Biberon', () => openBiberon(ctx)), plus]
-    : [btn('biberon', 'Biberon', () => openBiberon(ctx)), btn('couche', 'Couche', () => openCouche(ctx)),
-      btn('dodo', 'Dodo', () => toggleSommeil(ctx)), plus];
-  return h('nav', { class: 'actionbar', 'aria-label': 'Noter', 'data-count': String(buttons.length) }, ...buttons);
+    ? [btn('tetee', 'goutte', 'Tétée', 'repas-strong', () => openTetee(ctx)),
+      btn('biberon', 'biberon', 'Biberon', 'repas', () => openBiberon(ctx)), couche, dodo, plus]
+    : [btn('biberon', 'biberon', 'Biberon', 'repas-strong', () => openBiberon(ctx)), couche, dodo, plus];
+  return h('nav', { class: 'actionbar', 'aria-label': 'Ajouter', 'data-count': String(buttons.length) }, ...buttons);
 }
 
-/** Libellés qui dépendent de l'état : Dodo / Réveil, tétée en cours. */
+/** États de la barre : Dodo devient Réveil quand elle dort ; Tétée signale une tétée en cours. */
 function updateBar(teteeRunning, sleeping) {
   const dodo = root?.querySelector('[data-testid=action-dodo]');
   if (dodo) {
     dodo.dataset.state = sleeping ? 'dort' : 'eveillee';
+    dodo.querySelector('.action-icon').replaceChildren(icon(sleeping ? 'soleil' : 'lune', 24));
     dodo.querySelector('.action-label').textContent = sleeping ? 'Réveil' : 'Dodo';
     dodo.setAttribute('aria-label', sleeping ? `${babyName(ctx)} se réveille` : `${babyName(ctx)} s'endort`);
   }
   const tetee = root?.querySelector('[data-testid=action-tetee]');
-  if (tetee) tetee.dataset.state = teteeRunning ? 'en-cours' : '';
+  if (tetee) {
+    tetee.dataset.state = teteeRunning ? 'en-cours' : '';
+    tetee.querySelector('.action-label').textContent = teteeRunning ? 'En cours' : 'Tétée';
+  }
 }
 
 /**

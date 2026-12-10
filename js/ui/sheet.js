@@ -1,27 +1,33 @@
-// Clea & Nous — panneau de saisie qui monte du bas de l'écran (à portée de pouce).
+// Clea & Nous — feuille qui monte du bas de l'écran (à portée de pouce) :
+// poignée, titre + sous-titre, bouton rond « Fermer ».
 
 import { h } from './dom.js';
+import { icon } from './icons.js';
 
 let current = null;
 
 /**
- * Ouvre un panneau ; un seul à la fois.
- * @param {{ title: string, testid?: string, onClose?: () => void }} opts
- * @returns {{ body: HTMLElement, close: () => void, setTitle: (t: string) => void }}
+ * Ouvre une feuille ; une seule à la fois.
+ * @param {{ title: string, subtitle?: string, testid?: string, onClose?: () => void }} opts
+ * @returns {{ body: HTMLElement, close: () => void, setTitle: (t: string) => void, setSubtitle: (t: string) => void }}
  */
-export function openSheet({ title, testid, onClose }) {
+export function openSheet({ title, subtitle, testid, onClose }) {
   current?.close();
 
   const heading = h('h2', { class: 'sheet-title', id: 'sheet-title' }, title);
-  const closeBtn = h('button', { class: 'sheet-close', type: 'button', 'aria-label': 'Fermer' }, '×');
+  const sub = h('p', { class: 'sheet-sub', hidden: !subtitle }, subtitle || '');
+  const closeBtn = h('button', { class: 'sheet-close round-btn', type: 'button', 'aria-label': 'Fermer' }, icon('fermer', 20, 2.2));
   const body = h('div', { class: 'sheet-body' });
   const panel = h('div', {
     class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-title',
     'data-testid': testid || 'sheet',
-  }, h('div', { class: 'sheet-head' }, heading, closeBtn), body);
+  },
+  h('div', { class: 'sheet-grab', 'aria-hidden': 'true' }),
+  h('div', { class: 'sheet-head' }, h('div', { class: 'sheet-titles' }, heading, sub), closeBtn),
+  body);
   const backdrop = h('div', { class: 'sheet-backdrop' });
 
-  // Hauteur du panneau : le toast se place juste au-dessus.
+  // Hauteur de la feuille : le toast se place juste au-dessus.
   const ro = new ResizeObserver(() => {
     document.documentElement.style.setProperty('--sheet-h', `${panel.offsetHeight}px`);
   });
@@ -37,7 +43,7 @@ export function openSheet({ title, testid, onClose }) {
     document.removeEventListener('keydown', onKey);
     panel.remove();
     backdrop.remove();
-    previousFocus?.focus?.();
+    previousFocus?.focus?.({ preventScroll: true });
     onClose?.();
   }
 
@@ -46,9 +52,14 @@ export function openSheet({ title, testid, onClose }) {
   document.addEventListener('keydown', onKey);
   document.body.append(backdrop, panel);
   ro.observe(panel);
-  panel.querySelector('button:not(.sheet-close)')?.focus({ preventScroll: true });
+  queueMicrotask(() => panel.querySelector('.sheet-body button')?.focus({ preventScroll: true }));
 
-  const handle = { body, close, setTitle: (t) => { heading.textContent = t; } };
+  const handle = {
+    body,
+    close,
+    setTitle: (t) => { heading.textContent = t; },
+    setSubtitle: (t) => { sub.textContent = t || ''; sub.hidden = !t; },
+  };
   current = handle;
   return handle;
 }

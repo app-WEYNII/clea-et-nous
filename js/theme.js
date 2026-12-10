@@ -8,7 +8,7 @@ import { isNightTime } from './calc.js';
 const MODE_KEY = 'clea-et-nous-theme';           // 'auto' | 'jour' | 'nuit'
 const RANGE_KEY = 'clea-et-nous-plage-nuit';     // « 20:00-07:00 », relu par le script de tête
 const DEFAULT_RANGE = { night_start: '20:00', night_end: '07:00' };
-const BAR_COLORS = { jour: '#EEF1F5', nuit: '#000000' };
+const BAR_COLORS = { jour: '#F6F1EA', nuit: '#000000' };
 
 let household = null;
 let timer = null;

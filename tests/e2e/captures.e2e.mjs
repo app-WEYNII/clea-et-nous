@@ -1,0 +1,183 @@
+// Clea & Nous — captures de chaque écran (iPhone 13 et Pixel 7, jour et nuit, navigateur en fr-FR),
+// à comparer aux maquettes de design/maquettes. Chaque écran est aussi vérifié : pas de
+// défilement horizontal, zones de tap ≥ 44 px, et la nuit aucun blanc.
+// Foyer « TEST e2e » uniquement ; données remises à zéro avant chaque série.
+
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitStatus, checkLayout, checkNoWhite,
+  TEST_HOUSEHOLD, TIMEOUT, SHOTS,
+} from './helpers.mjs';
+
+let env;
+let original;
+let babyId;
+const MIN = 60_000;
+const paris = (ms) => new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
+const iso = (ms) => new Date(ms).toISOString();
+
+before(async () => {
+  env = await setup();
+  [original] = await rest(env.parent, `households?select=night_start,night_end,feeding_alert_hours&id=eq.${TEST_HOUSEHOLD}`);
+  [{ id: babyId }] = await rest(env.parent, `babies?select=id&household_id=eq.${TEST_HOUSEHOLD}`);
+});
+
+after(async () => {
+  if (env?.parent) {
+    await cleanTestHousehold(env.parent).catch(() => {});
+    if (original) await restWrite(env.parent, 'PATCH', `households?id=eq.${TEST_HOUSEHOLD}`, original).catch(() => {});
+  }
+  await env?.browser?.close();
+  await env?.server?.close();
+});
+
+/** Une journée type, proche des maquettes : tétée il y a 2 h 10, couche il y a 1 h 05… */
+async function seed(night) {
+  await cleanTestHousehold(env.parent);
+  const now = Date.now();
+  // Plage nuit du foyer : contient l'heure actuelle la nuit (« Cette nuit »), l'exclut le jour.
+  const range = night
+    ? { night_start: paris(now - 3 * 60 * MIN), night_end: paris(now + 5 * 60 * MIN) }
+    : { night_start: paris(now + 60 * MIN), night_end: paris(now + 120 * MIN) };
+  await restWrite(env.parent, 'PATCH', `households?id=eq.${TEST_HOUSEHOLD}`, { ...range, feeding_alert_hours: 3 });
+
+  const ev = (type, start, end, data, session = env.parent) => restWrite(session, 'POST', 'events', {
+    id: crypto.randomUUID(), household_id: TEST_HOUSEHOLD, baby_id: babyId, type,
+    started_at: iso(start), ended_at: end == null ? null : iso(end), data,
+  });
+  const t0 = now - 148 * MIN;
+  await ev('couche', now - 200 * MIN, null, { pipi: true, caca: false });
+  await ev('sommeil', now - 190 * MIN, now - 150 * MIN, { kind: night ? 'nuit' : 'sieste', kind_manuel: false });
+  await ev('tetee', t0, t0 + 18 * MIN, {
+    segments: [{ sein: 'D', start: iso(t0), end: iso(t0 + 8 * MIN) }, { sein: 'G', start: iso(t0 + 8 * MIN), end: iso(t0 + 18 * MIN) }],
+  });
+  await ev('biberon', now - 100 * MIN, null, { ml: 60, lait: 'maternel' }, env.garde);
+  await ev('couche', now - 65 * MIN, null, { pipi: true, caca: true, couleur: 'jaune' });
+  await ev('sommeil', now - 120 * MIN, now - 45 * MIN, { kind: night ? 'nuit' : 'sieste', kind_manuel: false });
+}
+
+async function shot(page, file, label, theme) {
+  await page.waitForTimeout(350); // fin des animations d'ouverture
+  await page.screenshot({ path: `${SHOTS}${file}.png`, animations: 'disabled' });
+  await checkLayout(page, label);
+  if (theme === 'nuit') await checkNoWhite(page, label);
+}
+
+const closeSheet = (p) => p.click('.sheet-close');
+const back = async (p) => {
+  await p.click('[data-testid=screen-back]');
+  await p.waitForSelector('.screen', { state: 'detached' });
+};
+
+for (const name of ['iPhone 13', 'Pixel 7']) {
+  for (const theme of ['jour', 'nuit']) {
+    test(`captures ${name} ${theme}`, async () => {
+      // App installée (écran d'accueil) : plein écran, comme les maquettes, et non la fenêtre de Safari.
+      const { defaultBrowserType, ...profile } = devices[name];
+      const device = { ...profile, viewport: profile.screen };
+      const prefix = `${name.replace(/\s/g, '-').toLowerCase()}-${theme}`;
+      await seed(theme === 'nuit');
+
+      // ---------- parent ----------
+      const P = await openApp(env, env.parent, `${name} ${theme}`, { device, theme });
+      const p = P.page;
+      assert.equal(await p.getAttribute('html', 'data-theme'), theme);
+      await p.waitForSelector('[data-testid=next-breast]', { timeout: TIMEOUT });
+      await shot(p, `${prefix}-01-accueil`, `${name} ${theme} accueil`, theme);
+
+      await p.click('[data-testid=action-tetee]');
+      await shot(p, `${prefix}-02-tetee-demarrer`, `${name} ${theme} nouvelle tétée`, theme);
+      // Lancée sur G, puis un changement de sein pour avoir deux temps.
+      await p.click('[data-testid=tetee-start-G]');
+      await p.waitForSelector('[data-testid=chrono-screen]');
+      await p.waitForTimeout(1500);
+      await p.click('[data-testid=tt-side-D]');
+      await p.waitForSelector('[data-testid=tt-side-D][data-on=true]');
+      await p.evaluate(() => document.querySelector('[data-testid=toast]')?.remove());
+      await p.waitForTimeout(1200);
+      await shot(p, `${prefix}-03-tetee-en-cours`, `${name} ${theme} tétée en cours`, theme);
+      await back(p);
+      await shot(p, `${prefix}-04-accueil-tetee`, `${name} ${theme} accueil tétée en cours`, theme);
+      await p.click('[data-testid=chrono]');
+      await p.click('[data-testid=chrono-stop]');
+      await p.waitForSelector('[data-testid=toast]');
+      await p.click('[data-testid=toast-undo]'); // la tétée reprend…
+      await p.waitForSelector('[data-testid=chrono]');
+      // …et on la supprime pour revenir à l'état semé.
+      const tid = await p.getAttribute('[data-testid=chrono]', 'data-id');
+      await waitStatus(p, 'tout est à jour');
+      await restWrite(env.parent, 'PATCH', `events?id=eq.${tid}`, { deleted_at: new Date().toISOString() });
+      await p.waitForSelector('[data-testid=hero]', { timeout: TIMEOUT });
+      await p.evaluate(() => document.querySelector('[data-testid=toast]')?.remove());
+
+      await p.click('[data-testid=action-couche]');
+      await shot(p, `${prefix}-05-couche`, `${name} ${theme} couche`, theme);
+      await p.click('[data-testid=couche-caca]');
+      await p.waitForSelector('[data-testid=couleur-jaune]');
+      await shot(p, `${prefix}-06-couche-details`, `${name} ${theme} détails couche`, theme);
+      await p.click('[data-testid=details-ok]');
+      await shot(p, `${prefix}-07-toast`, `${name} ${theme} toast`, theme);
+      await p.click('[data-testid=toast-time]');
+      await shot(p, `${prefix}-08-toast-heure`, `${name} ${theme} toast heure`, theme);
+      await p.click('[data-testid=toast-shift-5]');
+
+      await p.click('[data-testid=action-biberon]');
+      await shot(p, `${prefix}-09-biberon`, `${name} ${theme} biberon`, theme);
+      await closeSheet(p);
+
+      await p.click('[data-testid=action-plus]');
+      await shot(p, `${prefix}-10-plus`, `${name} ${theme} plus`, theme);
+      await p.click('[data-testid=plus-tirage]');
+      await shot(p, `${prefix}-11-tire-lait`, `${name} ${theme} tire-lait`, theme);
+      await closeSheet(p);
+      await p.click('[data-testid=action-plus]');
+      await p.click('[data-testid=plus-tetee-passee]');
+      await shot(p, `${prefix}-12-tetee-passee`, `${name} ${theme} tétée passée`, theme);
+      await closeSheet(p);
+
+      await p.click('[data-testid=action-dodo]');
+      await p.waitForSelector('[data-testid=sleep][data-state=dort]');
+      await p.evaluate(() => document.querySelector('[data-testid=toast]')?.remove());
+      await shot(p, `${prefix}-13-accueil-dort`, `${name} ${theme} accueil dort`, theme);
+      await p.click('[data-testid=sleep]');
+      await shot(p, `${prefix}-14-sommeil`, `${name} ${theme} sommeil`, theme);
+      await closeSheet(p);
+
+      await p.click('[data-testid=open-historique]');
+      await p.waitForSelector('[data-testid=tl-item]');
+      await shot(p, `${prefix}-15-journee`, `${name} ${theme} journée`, theme);
+      await p.click('[data-testid=tl-item][data-type=biberon] button');
+      await shot(p, `${prefix}-16-modifier`, `${name} ${theme} modifier`, theme);
+      await closeSheet(p);
+      await back(p);
+
+      await p.click('[data-testid=open-reglages]');
+      await shot(p, `${prefix}-17-reglages`, `${name} ${theme} réglages`, theme);
+      await p.evaluate(() => document.querySelector('.screen').scrollTo(0, 10_000));
+      await shot(p, `${prefix}-18-reglages-bas`, `${name} ${theme} réglages (bas)`, theme);
+      await back(p);
+      await waitStatus(p, 'tout est à jour');
+      await P.ctx.close();
+
+      // ---------- garde ----------
+      const G = await openApp(env, env.garde, `${name} ${theme} garde`, { device, theme });
+      const g = G.page;
+      await g.waitForSelector('[data-testid=hero]');
+      assert.equal(await g.locator('[data-testid=next-breast]').count(), 0);
+      await shot(g, `${prefix}-19-garde-accueil`, `${name} ${theme} accueil garde`, theme);
+      await g.click('[data-testid=open-reglages]');
+      await shot(g, `${prefix}-20-garde-appareil`, `${name} ${theme} appareil garde`, theme);
+      await G.ctx.close();
+
+      // ---------- connexion ----------
+      const ctx = await env.browser.newContext({ ...device, serviceWorkers: 'block', locale: 'fr-FR', timezoneId: 'Europe/Paris' });
+      await ctx.addInitScript((m) => localStorage.setItem('clea-et-nous-theme', m), theme);
+      const l = await ctx.newPage();
+      await l.goto(env.server.url);
+      await l.waitForSelector('[data-testid=login]');
+      await shot(l, `${prefix}-21-connexion`, `${name} ${theme} connexion`, theme);
+      await ctx.close();
+    });
+  }
+}

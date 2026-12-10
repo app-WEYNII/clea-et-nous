@@ -40,9 +40,9 @@ test('biberon en 2 taps : lait et quantité, héros mis à jour, lait mémorisé
   assert.match(await P.page.textContent('[data-testid=toast-text]'), /Biberon de 90 ml enregistré/);
 
   const hero = await P.page.textContent('[data-testid=hero]');
-  assert.match(hero, /vient de manger|a mangé/);
-  assert.match(hero, /biberon de 90 ml, à \d\d:\d\d/);
-  assert.match(await P.page.textContent('[data-testid=stat-repas]'), /1\s*repas\s*90 ml au biberon/);
+  assert.match(hero, /Dernier repas/);
+  assert.match(hero, /Biberon 90\sml · par /);
+  assert.match(await P.page.textContent('[data-testid=stat-repas]'), /1\s*repas/);
 
   // Le prochain biberon repart du dernier lait et de la dernière quantité.
   await P.page.click('[data-testid=action-biberon]');
@@ -72,7 +72,7 @@ test('caca : enregistré d\'abord, couleur et consistance ensuite', async () => 
   await P.page.click('[data-testid=consistance-molle]');
   await P.page.click('[data-testid=details-ok]');
 
-  await waitStatus(P.page, 'Synchronisé');
+  await waitStatus(P.page, 'tout est à jour');
   const [row] = await rest(env.parent, `events?select=data&id=eq.${id}`);
   assert.deepEqual(row.data, { pipi: false, caca: true, couleur: 'jaune', consistance: 'molle' });
 });
@@ -96,12 +96,24 @@ test('« Modifier l\'heure » : −15 min puis heure précise', async () => {
   await P.page.waitForFunction((id) => document.querySelector('[data-testid=toast-text]')?.textContent.startsWith('Heure modifiée'), bid);
 
   // Le biberon de 90 ml reste le plus récent ; on annule les deux pour tester l'alerte.
-  await waitStatus(P.page, 'Synchronisé');
+  await waitStatus(P.page, 'tout est à jour');
   const all = await rest(env.parent, `events?select=id&household_id=eq.${TEST_HOUSEHOLD}&type=eq.biberon&deleted_at=is.null&id=neq.${bid}`);
   for (const r of all) await restWrite(env.parent, 'PATCH', `events?id=eq.${r.id}`, { deleted_at: new Date().toISOString() });
   for (const r of all) await waitLocal(P.page, r.id, false);
   await P.page.waitForSelector('[data-testid=hero][data-level=alert]', { timeout: TIMEOUT });
-  assert.match(await P.page.textContent('[data-testid=hero]'), /a mangé il y a\s*3\s*h\s*3[01]/);
+  assert.match(await P.page.textContent('[data-testid=hero]'), /il y a\s*3\s*h\s*3[01]/);
+});
+
+test('« C\'était −10 min » avant le tap : la couche est datée d\'il y a 10 min', async () => {
+  await P.page.click('[data-testid=action-couche]');
+  await P.page.waitForFunction(() => /\d+ en 24 h/.test(document.querySelector('[data-count=pipi]')?.textContent));
+  await P.page.click('[data-testid=when-10]');
+  const before = Date.now();
+  await P.page.click('[data-testid=couche-pipi]');
+  await P.page.waitForFunction(() => /Pipi enregistré/.test(document.querySelector('[data-testid=toast-text]')?.textContent));
+  const id = await P.page.getAttribute('[data-testid=toast]', 'data-event-id');
+  const t = Date.parse((await localEvent(P.page, id)).started_at);
+  assert.ok(Math.abs(t - (before - 10 * 60_000)) < 5000, 'heure d\'il y a 10 min');
 });
 
 test('tire-lait depuis « Plus »', async () => {
@@ -109,15 +121,18 @@ test('tire-lait depuis « Plus »', async () => {
   await P.page.click('[data-testid=plus-tirage]');
   await P.page.click('[data-testid=sein-D]');
   await P.page.click('[data-testid=tirage-60]');
-  await P.page.waitForSelector('[data-testid=last-tirage]');
-  assert.match(await P.page.textContent('[data-testid=last-tirage]'), /60 ml, sein droit/);
+  await P.page.waitForFunction(() => /Tire-lait de 60 ml/.test(document.querySelector('[data-testid=toast-text]')?.textContent));
+  const id = await P.page.getAttribute('[data-testid=toast]', 'data-event-id');
+  assert.deepEqual((await localEvent(P.page, id)).data, { ml: 60, sein: 'D' });
+  // La saisie apparaît dans les dernières saisies de l'accueil.
+  await P.page.waitForFunction(() => /Tire-lait · 60/.test(document.querySelector('[data-testid=recent]')?.textContent));
 });
 
 test('mode nuit manuel, mémorisé et appliqué avant le premier affichage', async () => {
-  await P.page.click('[data-testid=action-plus]');
+  await P.page.click('[data-testid=open-reglages]');
   await P.page.click('[data-testid=theme-nuit]');
   assert.equal(await P.page.getAttribute('html', 'data-theme'), 'nuit');
-  await P.page.click('.sheet-close');
+  await P.page.click('[data-testid=screen-back]');
 
   // Au rechargement, le thème est posé dès le HTML (avant les modules).
   await P.page.reload({ waitUntil: 'commit' });
@@ -130,10 +145,10 @@ test('mode nuit manuel, mémorisé et appliqué avant le premier affichage', asy
   assert.equal(await P.page.evaluate(() => document.querySelector('meta[name=theme-color]').content), '#000000');
   await P.page.waitForSelector('[data-testid=home]');
 
-  await P.page.click('[data-testid=action-plus]');
+  await P.page.click('[data-testid=open-reglages]');
   await P.page.click('[data-testid=theme-jour]');
   assert.equal(await P.page.getAttribute('html', 'data-theme'), 'jour');
-  await P.page.click('.sheet-close');
+  await P.page.click('[data-testid=screen-back]');
 });
 
 test('mode nuit automatique selon la plage nuit du foyer', async () => {
@@ -143,9 +158,9 @@ test('mode nuit automatique selon la plage nuit du foyer', async () => {
   await restWrite(env.parent, 'PATCH', `households?id=eq.${TEST_HOUSEHOLD}`,
     { night_start: paris(new Date(now - 3600_000)), night_end: paris(new Date(now + 3600_000)) });
 
-  await P.page.click('[data-testid=action-plus]');
+  await P.page.click('[data-testid=open-reglages]');
   await P.page.click('[data-testid=theme-auto]');
-  await P.page.click('.sheet-close');
+  await P.page.click('[data-testid=screen-back]');
   // Le changement du foyer arrive par Realtime et le thème est réévalué.
   await P.page.reload();
   await P.page.waitForSelector('[data-testid=home]');
@@ -156,38 +171,6 @@ test('mode nuit automatique selon la plage nuit du foyer', async () => {
   await P.page.reload();
   await P.page.waitForSelector('[data-testid=home]');
   await P.page.waitForFunction(() => document.documentElement.dataset.theme === 'jour', null, { timeout: TIMEOUT });
-});
-
-test('rendu iPhone 13 et Pixel 7, jour et nuit (captures)', async () => {
-  for (const name of ['iPhone 13', 'Pixel 7']) {
-    const { defaultBrowserType, ...device } = devices[name];
-    for (const theme of ['jour', 'nuit']) {
-      const file = `${name.replace(/\s/g, '-').toLowerCase()}-${theme}`;
-      const app = await openApp(env, env.garde, `${name} ${theme}`, { device, theme });
-      const p = app.page;
-      assert.equal(await p.getAttribute('html', 'data-theme'), theme);
-
-      await p.screenshot({ path: `${SHOTS}${file}-accueil.png`, animations: 'disabled' });
-      await checkLayout(p, `${name} ${theme} accueil`);
-      if (theme === 'nuit') await checkNoWhite(p, `${name} accueil`);
-
-      await p.click('[data-testid=action-biberon]');
-      await p.waitForTimeout(400); // fin de l'animation d'ouverture du panneau
-      await p.screenshot({ path: `${SHOTS}${file}-biberon.png`, animations: 'disabled' });
-      await checkLayout(p, `${name} ${theme} biberon`);
-      if (theme === 'nuit') await checkNoWhite(p, `${name} biberon`);
-      await p.click('[data-testid=biberon-90]');
-
-      await p.waitForSelector('[data-testid=toast]');
-      await p.click('[data-testid=toast-time]');
-      await p.screenshot({ path: `${SHOTS}${file}-toast.png`, animations: 'disabled' });
-      await checkLayout(p, `${name} ${theme} toast`);
-      if (theme === 'nuit') await checkNoWhite(p, `${name} toast`);
-      await p.click('[data-testid=toast-shift-5]');
-
-      await app.ctx.close();
-    }
-  }
 });
 
 test('écran de connexion en mode nuit : aucun blanc', async () => {

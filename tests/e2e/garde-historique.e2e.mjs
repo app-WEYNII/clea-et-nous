@@ -5,7 +5,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitStatus, waitRealtime, waitLocal,
-  localEvent, recordPipi, recordBiberon, checkLayout, checkNoWhite, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
+  localEvent, recordPipi, recordBiberon, checkLayout, checkNoWhite, openChrono, stopTetee, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
 
 let env, P, G;
@@ -38,28 +38,42 @@ after(async () => {
 
 const testids = (page, sel) => page.$$eval(sel, (els) => els.map((e) => e.dataset.testid));
 
-test('garde : barre Biberon / Couche / Dodo / +, ni Tétée ni réglages', async () => {
+test('garde : barre Biberon / Couche / Dodo / +, ni Tétée ni réglages du foyer', async () => {
   assert.deepEqual(await testids(G.page, '.actionbar .action'),
     ['action-biberon', 'action-couche', 'action-dodo', 'action-plus']);
   assert.deepEqual(await testids(P.page, '.actionbar .action'),
-    ['action-tetee', 'action-couche', 'action-dodo', 'action-biberon', 'action-plus']);
+    ['action-tetee', 'action-biberon', 'action-couche', 'action-dodo', 'action-plus']);
 
   await G.page.click('[data-testid=action-plus]');
   assert.deepEqual(await testids(G.page, '[data-testid=sheet-plus] .menu button'), ['plus-historique']);
   await G.page.click('.sheet-close');
   await P.page.click('[data-testid=action-plus]');
   assert.deepEqual(await testids(P.page, '[data-testid=sheet-plus] .menu button'),
-    ['plus-tirage', 'plus-historique', 'plus-reglages']);
+    ['plus-tirage', 'plus-tetee-passee', 'plus-historique']);
   await P.page.click('.sheet-close');
+
+  // Le bouton rond « réglages » de la garde n'ouvre que l'affichage de son téléphone.
+  assert.equal(await G.page.getAttribute('[data-testid=open-reglages]', 'aria-label'), 'Affichage');
+  await G.page.click('[data-testid=open-reglages]');
+  await G.page.waitForSelector('[data-testid=screen-reglages] [data-testid=theme-auto]');
+  assert.equal(await G.page.locator('[data-testid=reg-enregistrer], [data-testid=reg-alerte]').count(), 0);
+  assert.equal(await G.page.textContent('.screen-title'), 'Cet appareil');
+  await G.page.screenshot({ path: `${SHOTS}iphone-13-jour-garde-appareil.png`, animations: 'disabled' });
+  await G.page.click('[data-testid=screen-back]');
 });
 
 test('garde : « Dernier repas » à la place du prochain sein, chrono sans commandes', async () => {
   await P.page.click('[data-testid=action-tetee]');
   await P.page.click('[data-testid=tetee-start-G]');
   await G.page.waitForSelector('[data-testid=chrono]', { timeout: TIMEOUT });
-  assert.equal(await G.page.locator('[data-testid=chrono-stop]').count(), 0, 'la garde ne pilote pas la tétée');
+  await openChrono(G.page);
+  await G.page.waitForSelector('[data-testid=chrono-readonly]', { state: 'visible' });
+  assert.equal(await G.page.isVisible('[data-testid=chrono-stop]'), false, 'la garde ne pilote pas la tétée');
+  assert.ok(await G.page.isDisabled('[data-testid=tt-side-D]'));
   assert.equal(await G.page.getAttribute('body', 'data-wakelock'), 'off');
-  await P.page.click('[data-testid=chrono-stop]');
+  await stopTetee(P.page);
+  // L'écran de la garde se referme tout seul à la fin de la tétée.
+  await G.page.waitForSelector('[data-testid=screen-tetee]', { state: 'detached', timeout: TIMEOUT });
 
   await G.page.waitForSelector('[data-testid=hero]', { timeout: TIMEOUT });
   await P.page.waitForSelector('[data-testid=next-breast]');
@@ -117,7 +131,7 @@ test('parent : modifier une saisie depuis l\'historique, supprimer puis annuler'
 
   await P.page.waitForFunction((i) => /110 ml, lait maternel/.test(
     document.querySelector(`[data-testid=tl-item][data-id="${i}"]`)?.textContent || ''), id);
-  await waitStatus(P.page, 'Synchronisé');
+  await waitStatus(P.page, 'tout est à jour');
   const [row] = await rest(env.parent, `events?select=data,started_at&id=eq.${id}`);
   assert.deepEqual(row.data, { ml: 110, lait: 'maternel' });
   assert.ok(Math.abs(Date.parse(row.started_at) - (Date.now() - 10 * 60_000)) < 2 * 60_000);
@@ -146,8 +160,7 @@ test('parent : modifier une saisie depuis l\'historique, supprimer puis annuler'
 });
 
 test('parent : réglages (fiche, plage nuit, alerte, prénom) + mention', async () => {
-  await P.page.click('[data-testid=action-plus]');
-  await P.page.click('[data-testid=plus-reglages]');
+  await P.page.click('[data-testid=open-reglages]');
   await P.page.waitForSelector('[data-testid=screen-reglages]');
   assert.match(await P.page.textContent('[data-testid=screen-reglages] [data-testid=disclaimer]'),
     /Indicateurs informatifs : ils ne remplacent pas l'avis d'un professionnel de santé\./);
@@ -178,9 +191,9 @@ test('parent : réglages (fiche, plage nuit, alerte, prénom) + mention', async 
   await P.page.click('[data-testid=action-tetee]');
   await P.page.click('[data-testid=tetee-start-D]');
   await P.page.waitForFunction(() => /par Parent e2e/.test(document.querySelector('[data-testid=chrono]')?.textContent || ''), null, { timeout: TIMEOUT });
-  await P.page.click('[data-testid=chrono-stop]');
+  await stopTetee(P.page);
   await P.page.waitForSelector('[data-testid=hero]');
-  await waitStatus(P.page, 'Synchronisé');
+  await waitStatus(P.page, 'tout est à jour');
   assert.match(await P.page.textContent('[data-testid=home] [data-testid=disclaimer]'), /Indicateurs informatifs/);
 });
 
@@ -205,7 +218,7 @@ test('raccourcis Android : ?action= ouvre la saisie, une seule fois', async () =
   await G.page.waitForSelector('[data-testid=home]');
   await G.page.waitForTimeout(800);
   assert.equal(await G.page.locator('[data-testid=sheet-tetee]').count(), 0);
-  await waitStatus(P.page, 'Synchronisé');
+  await waitStatus(P.page, 'tout est à jour');
 });
 
 test('vibration de confirmation après une saisie (si disponible)', async () => {
@@ -229,8 +242,7 @@ test('historique et réglages en mode nuit : aucun blanc (Pixel 7)', async () =>
   await checkNoWhite(N.page, 'modifier nuit');
   await N.page.click('.sheet-close');
   await N.page.click('[data-testid=screen-back]');
-  await N.page.click('[data-testid=action-plus]');
-  await N.page.click('[data-testid=plus-reglages]');
+  await N.page.click('[data-testid=open-reglages]');
   await N.page.screenshot({ path: `${SHOTS}pixel-7-nuit-reglages.png`, animations: 'disabled' });
   await checkNoWhite(N.page, 'réglages nuit');
   await checkLayout(N.page, 'réglages nuit');
