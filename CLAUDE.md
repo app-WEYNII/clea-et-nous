@@ -153,6 +153,8 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 
 ## Synchronisation (le cœur technique)
 - **Jamais de retour silencieux** : quand le serveur refuse une saisie (erreur 42501, 23514…) ou la **neutralise** (le trigger remet des champs à leur valeur d'origine), l'app revient à l'état du serveur **et l'affiche** (avis d'erreur, `js/ui/notices.js`). L'outbox retient les clés réellement modifiées (`touched` : « ended_at », « data.kind »…) ; seules celles-là sont comparées à la ligne renvoyée par le serveur.
+  - Le texte de l'avis distingue deux causes (`neutralizedDetail` dans `calc.js`, tests `tests/notices-sante.test.js`) : **pas le droit** (garde sur la saisie d'un autre : « seuls les parents ou Maman peuvent la changer ») ou **champ figé pour tout le monde**, parents et auteur compris (type, saisie visée, message cité, rappel visé d'un « Pas aujourd'hui » : « … ne change pas après coup »).
+  - Tout part en **upsert** (INSERT … ON CONFLICT) : le trigger BEFORE INSERT et les CHECK s'appliquent d'abord à la ligne **proposée**. Un changement impossible pour cette ligne (ex. une couche devenue « Pas aujourd'hui » sans rappel) est donc **refusé** (23514, 23503) au lieu d'être neutralisé : c'est l'avis « Saisie non enregistrée » qui s'affiche. Les deux cas sont couverts par l'e2e `sommeil-reveils` (avis).
 - **IndexedDB est la source de vérité de l'affichage.** L'interface lit toujours en local, jamais directement depuis Supabase.
 - Chaque saisie est écrite en local et ajoutée à l'**outbox**, puis envoyée en `upsert` (onConflict `id`). Rejouer un envoi ne crée jamais de doublon.
 - L'outbox est vidée au démarrage, au retour du réseau (`online`), au retour au premier plan (`visibilitychange`) et après chaque saisie.

@@ -6,7 +6,7 @@
 import * as sync from '../sync.js';
 import { showNotice } from './toast.js';
 import { memberName } from './dom.js';
-import { formatClock, toMs } from '../calc.js';
+import { formatClock, toMs, neutralizedDetail } from '../calc.js';
 
 let stop = null;
 
@@ -30,12 +30,12 @@ export function noticeMessage(ctx, n) {
     return null;
   }
   if (n.kind === 'neutralized') {
-    const pilotable = n.row.type === 'sommeil' || n.row.type === 'reveil';
+    // Parent ou auteur : la neutralisation vient d'un champ figé, pas d'un manque de droits.
+    const allowed = ctx.role === 'parent' || n.row.created_by === ctx.userId;
     return {
       tone: 'error',
       message: 'Modification non enregistrée',
-      detail: `Saisie ${by ? `de ${by}` : "d'un autre membre"} : seuls les parents${by ? ` ou ${by}` : ''} peuvent la changer.`
-        + (pilotable ? " Un sommeil ou un réveil reste arrêtable par tous tant qu'il est en cours, et 15 min après." : ''),
+      detail: neutralizedDetail({ keys: n.keys, allowed, by, type: n.row.type }),
     };
   }
   if (n.kind === 'refused') {

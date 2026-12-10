@@ -615,6 +615,38 @@ export function daySummary(events, day, nowMs) {
   return s;
 }
 
+// ---------- modification neutralisée par le serveur ----------
+
+/**
+ * Champs que le trigger fige pour TOUT LE MONDE, parents et auteur compris : le type
+ * (réponses, réactions, « Pas aujourd'hui »), la saisie visée (réveil, réponse, réaction),
+ * le message cité et le rappel visé d'un « Pas aujourd'hui ».
+ */
+const FROZEN = {
+  type: "Le type d'une saisie ne change pas après coup.",
+  'data.cible': 'La saisie visée ne change pas après coup.',
+  'data.reponse_a': 'Le message cité ne change pas après coup.',
+  'data.reminder_id': "Le rappel visé par « Pas aujourd'hui » ne change pas après coup.",
+};
+
+/**
+ * Explication d'une modification que le serveur a remise à l'état d'origine (jamais de
+ * retour silencieux). keys : clés perdues (« type », « data.reminder_id »…) ; allowed :
+ * la personne avait-elle le droit de modifier cette saisie (parent ou auteur) ?
+ * - pas le droit → la règle des droits (garde sur la saisie d'un autre) ;
+ * - le droit, mais un champ figé → ce champ ;
+ * - sinon → message général (cas imprévu : on le dit quand même).
+ */
+export function neutralizedDetail({ keys = [], allowed, by, type }) {
+  if (!allowed) {
+    const pilotable = type === 'sommeil' || type === 'reveil';
+    return `Saisie ${by ? `de ${by}` : "d'un autre membre"} : seuls les parents${by ? ` ou ${by}` : ''} peuvent la changer.`
+      + (pilotable ? " Un sommeil ou un réveil reste arrêtable par tous tant qu'il est en cours, et 15 min après." : '');
+  }
+  const frozen = keys.find((k) => FROZEN[k]);
+  return frozen ? FROZEN[frozen] : 'Le serveur a gardé la version précédente de cette saisie.';
+}
+
 const TITLES = {
   couche: 'Couche', tetee: 'Tétée', biberon: 'Biberon', tirage: 'Tire-lait', sommeil: 'Sommeil',
   croissance: 'Croissance', temperature: 'Température', medicament: 'Médicament', rdv: 'Rendez-vous',

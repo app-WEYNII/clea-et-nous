@@ -245,6 +245,45 @@ test('avis : une modification neutralisée ou refusée par le serveur s\'affiche
   await noErrorNotice(G.page);
   const [c] = await onServer(`id=eq.${pipiId}&select=data`);
   assert.equal(c.data.commentaire, 'vu');
+
+  // 4. Bloc A, champ figé pour TOUT LE MONDE : le parent, auteur d'un « Pas aujourd'hui »,
+  //    tente de changer le rappel visé vers un autre rappel valide du foyer. L'upsert passe,
+  //    le trigger remet l'ancien rappel : l'avis dit pourquoi, sans parler de droits.
+  const babyId = parentRow.baby_id;
+  const [rem1, rem2, sauteId] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  try {
+    for (const [id, label] of [[rem1, 'Vitamine D (e2e)'], [rem2, 'Fer (e2e)']]) {
+      await restWrite(env.parent, 'POST', 'reminders', {
+        id, household_id: TEST_HOUSEHOLD, baby_id: babyId, label, time_of_day: '09:00', active: true,
+      });
+    }
+    await restWrite(env.parent, 'POST', 'events', {
+      id: sauteId, household_id: TEST_HOUSEHOLD, baby_id: babyId, type: 'rappel_saute',
+      started_at: new Date().toISOString(), data: { reminder_id: rem1 },
+    });
+    await waitLocal(A.page, sauteId);
+    await appModule(A.page, 'js/sync.js', (m, a) => m.save({ id: a.id, data: { reminder_id: a.r } }), { id: sauteId, r: rem2 });
+    await waitText(A.page, '[data-testid=notice-text]', /Modification non enregistrée/);
+    assert.equal(await A.page.textContent('[data-testid=notice-detail]'),
+      "Le rappel visé par « Pas aujourd'hui » ne change pas après coup.");
+    await waitStatus(A.page, 'Synchronisé');
+    assert.equal((await localEvent(A.page, sauteId)).data.reminder_id, rem1, 'la copie locale revient à l\'état du serveur');
+    assert.equal((await onServer(`id=eq.${sauteId}&select=data`))[0].data.reminder_id, rem1);
+    await A.page.click('[data-testid=notice-ok]');
+
+    // 5. Avec l'upsert, un changement IMPOSSIBLE pour la ligne proposée (une couche devenue
+    //    « Pas aujourd'hui » sans rappel) est refusé dès l'insertion (CHECK, 23514) au lieu
+    //    d'être neutralisé : c'est l'avis « refusée » qui s'affiche, jamais un retour muet.
+    await appModule(A.page, 'js/sync.js', (m, id) => m.save({ id, type: 'rappel_saute' }), pipiId);
+    await waitText(A.page, '[data-testid=notice-text]', /Saisie non enregistrée/);
+    assert.match(await A.page.textContent('[data-testid=notice-detail]'), /valeur a été refusée/);
+    await waitStatus(A.page, 'Synchronisé');
+    assert.equal((await localEvent(A.page, pipiId)).type, 'couche', 'la copie locale revient à l\'état du serveur');
+    await A.page.click('[data-testid=notice-ok]');
+  } finally {
+    await restWrite(env.parent, 'PATCH', `events?id=eq.${sauteId}`, { deleted_at: new Date().toISOString() }).catch(() => {});
+    await restWrite(env.parent, 'DELETE', `reminders?id=in.(${rem1},${rem2})`).catch(() => {});
+  }
 });
 
 test('bandeau en mode nuit : aucun blanc, zones de tap (iPhone 13 et Pixel 7)', async () => {
