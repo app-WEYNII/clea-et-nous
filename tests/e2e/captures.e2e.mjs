@@ -160,6 +160,10 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
       await shot(p, `${prefix}-15-journee`, `${name} ${theme} journée`, theme);
       await p.evaluate(() => document.querySelector('.screen').scrollTo(0, 10_000));
       await shot(p, `${prefix}-15b-journee-bas`, `${name} ${theme} journée (bas)`, theme);
+      await p.click('[data-testid=tl-item][data-type=note] .tl-btn');
+      await p.waitForSelector('[data-testid=note-complete]');
+      await shot(p, `${prefix}-15c-note`, `${name} ${theme} note (lecture)`, theme);
+      await closeSheet(p);
       await p.click('[data-testid=tl-item][data-type=biberon] button');
       await shot(p, `${prefix}-16-modifier`, `${name} ${theme} modifier`, theme);
       await closeSheet(p);

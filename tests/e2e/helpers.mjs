@@ -48,11 +48,18 @@ export async function restWrite(session, method, path, body) {
   assert.ok(res.ok, `${method} ${path} → ${res.status} ${await res.text()}`);
 }
 
-/** Suppression douce de tous les events actifs du foyer de test. */
-export function cleanTestHousehold(parentSession) {
-  return restWrite(parentSession, 'PATCH',
-    `events?household_id=eq.${TEST_HOUSEHOLD}&deleted_at=is.null`,
-    { deleted_at: new Date().toISOString() });
+/**
+ * Suppression douce de tous les events actifs du foyer de test. Les réponses et réactions
+ * ne peuvent être retirées que par leur auteur (règle du serveur) : chaque session passée
+ * retire les siennes.
+ */
+export async function cleanTestHousehold(parentSession, ...authors) {
+  const at = new Date().toISOString();
+  const base = `events?household_id=eq.${TEST_HOUSEHOLD}&deleted_at=is.null`;
+  await restWrite(parentSession, 'PATCH', `${base}&type=not.in.(reponse,reaction)`, { deleted_at: at });
+  for (const s of [parentSession, ...authors]) {
+    await restWrite(s, 'PATCH', `${base}&type=in.(reponse,reaction)&created_by=eq.${s.user.id}`, { deleted_at: at });
+  }
 }
 
 /**
@@ -201,4 +208,10 @@ export async function checkNoWhite(page, name) {
     return out.slice(0, 10);
   });
   assert.deepEqual(bright, [], `${name} : éléments clairs en mode nuit`);
+}
+
+/** L'app est pour la famille : aucune mention médicale nulle part à l'écran. */
+export async function checkNoDisclaimer(page, name) {
+  const txt = await page.evaluate(() => document.body.innerText);
+  assert.doesNotMatch(txt, /Indicateurs informatifs|professionnel de santé/, `${name} : mention médicale affichée`);
 }

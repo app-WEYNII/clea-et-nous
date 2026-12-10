@@ -5,7 +5,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitStatus, waitRealtime, waitLocal,
-  localEvent, localEvents, recordPipi, recordBiberon, checkLayout, checkNoWhite, openChrono, stopTetee, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
+  localEvent, localEvents, recordPipi, recordBiberon, checkLayout, checkNoWhite, checkNoDisclaimer, openChrono, stopTetee, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
 
 let env, P, G;
@@ -150,8 +150,10 @@ test('garde : note libre à −10 min, visible dans la journée du parent', asyn
   assert.equal(await P.page.textContent(`${sel} [data-testid=tl-note]`), 'Premier sourire au réveil');
   assert.match(await P.page.textContent(sel), /par Garde test/);
 
-  // Le parent corrige le texte de la note
-  await P.page.click(`${sel} button`);
+  // Le parent ouvre la note (lecture), puis la corrige
+  await P.page.click(`${sel} .tl-btn`);
+  await P.page.waitForSelector('[data-testid=note-complete]');
+  await P.page.click('[data-testid=note-modifier]');
   await P.page.fill('[data-testid=edit-note-texte]', 'Premier vrai sourire');
   await P.page.click('[data-testid=edit-save]');
   await waitEvent(G.page, (e) => e.id === note.id && e.data?.texte === 'Premier vrai sourire', 'note corrigée');
@@ -229,11 +231,10 @@ test('parent : modifier une saisie depuis l\'historique, supprimer puis annuler'
   await P.page.waitForSelector('[data-testid=home]');
 });
 
-test('parent : réglages (fiche, plage nuit, alerte, prénom) + mention', async () => {
+test('parent : réglages (fiche, plage nuit, alerte, prénom), sans mention médicale', async () => {
   await P.page.click('[data-testid=open-reglages]');
   await P.page.waitForSelector('[data-testid=screen-reglages]');
-  assert.match(await P.page.textContent('[data-testid=screen-reglages] [data-testid=disclaimer]'),
-    /Indicateurs informatifs : ils ne remplacent pas l'avis d'un professionnel de santé\./);
+  await checkNoDisclaimer(P.page, 'réglages');
 
   await P.page.fill('[data-testid=reg-naissance]', '2026-12-01T03:25');
   await P.page.fill('[data-testid=reg-poids]', '3250');
@@ -264,7 +265,7 @@ test('parent : réglages (fiche, plage nuit, alerte, prénom) + mention', async 
   await stopTetee(P.page);
   await P.page.waitForSelector('[data-testid=hero]');
   await waitStatus(P.page, 'Synchronisé');
-  assert.match(await P.page.textContent('[data-testid=home] [data-testid=disclaimer]'), /Indicateurs informatifs/);
+  await checkNoDisclaimer(P.page, 'accueil');
 });
 
 test('raccourcis Android : ?action= ouvre la saisie, une seule fois', async () => {

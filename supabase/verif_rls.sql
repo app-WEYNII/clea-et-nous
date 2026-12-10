@@ -18,6 +18,8 @@ declare
   e_parent uuid := gen_random_uuid();
   e_garde  uuid := gen_random_uuid();
   e_note   uuid := gen_random_uuid();
+  r_garde  uuid := gen_random_uuid();
+  x_garde  uuid := gen_random_uuid();
   t1 uuid := gen_random_uuid();
   nb int;
   res text;
@@ -272,6 +274,242 @@ begin
   exception when others then res := 'refusé (' || sqlstate || ')';
   end;
   r_test := r_test || 'Anonyme : lire les events'::text; r_att := r_att || 'refusé (42501)'::text; r_obt := r_obt || res;
+
+  -- ======================= RÉPONSES ET RÉACTIONS =======================
+  -- 19. Garde répond à la saisie du parent
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (id, household_id, baby_id, type, started_at, data)
+      values (r_garde, hh, b, 'reponse', now(), jsonb_build_object('cible', e_parent, 'texte', 'Bien bu'));
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : répondre à une saisie'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+  -- 20. Garde réagit ❤️ à la saisie du parent
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (id, household_id, baby_id, type, started_at, data)
+      values (x_garde, hh, b, 'reaction', now(), jsonb_build_object('cible', e_parent, 'emoji', '❤️'));
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : réagir ❤️'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+  -- 21. Garde réagit ❤️ une seconde fois (une réaction par personne et par émoji)
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, data)
+      values (hh, b, 'reaction', now(), jsonb_build_object('cible', e_parent, 'emoji', '❤️'));
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : réagir ❤️ deux fois'::text; r_att := r_att || 'refusé (23505)'::text; r_obt := r_obt || res;
+
+  -- 22. Émoji hors liste
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, data)
+      values (hh, b, 'reaction', now(), jsonb_build_object('cible', e_parent, 'emoji', '🔥'));
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Réaction avec un émoji hors liste'::text; r_att := r_att || 'refusé (23514)'::text; r_obt := r_obt || res;
+
+  -- 23. Réponse de plus de 500 caractères
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, data)
+      values (hh, b, 'reponse', now(), jsonb_build_object('cible', e_parent, 'texte', repeat('a', 501)));
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Réponse de 501 caractères'::text; r_att := r_att || 'refusé (23514)'::text; r_obt := r_obt || res;
+
+  -- 24. Réponse à une saisie inexistante
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, data)
+      values (hh, b, 'reponse', now(), jsonb_build_object('cible', gen_random_uuid(), 'texte', 'x'));
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Réponse à une saisie inexistante'::text; r_att := r_att || 'refusé (23503)'::text; r_obt := r_obt || res;
+
+  -- 25. Parent retire la réaction de la garde
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set deleted_at = now() where id = x_garde;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Parent : retirer la réaction de la garde'::text; r_att := r_att || 'refusé (42501)'::text; r_obt := r_obt || res;
+
+  -- 26. Parent modifie la réponse de la garde
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set data = data || '{"texte":"modifié"}' where id = r_garde;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Parent : modifier la réponse de la garde'::text; r_att := r_att || 'refusé (42501)'::text; r_obt := r_obt || res;
+
+  -- 27. Garde modifie sa réponse (en essayant de changer la cible)
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set data = jsonb_build_object('cible', e_note, 'texte', 'Tout bu') where id = r_garde;
+    reset role;
+    select format('« %s », cible %s', data->>'texte',
+      case when data->>'cible' = e_parent::text then 'inchangée' else 'modifiée' end)
+      into res from public.events where id = r_garde;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : modifier sa propre réponse'::text; r_att := r_att || '« Tout bu », cible inchangée'::text; r_obt := r_obt || res;
+
+  -- 28. Garde retire sa réaction, puis la remet (réactivation de la même ligne)
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set deleted_at = now() where id = x_garde;
+    update public.events set deleted_at = null where id = x_garde;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : retirer puis remettre sa réaction'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+  -- 29. Une saisie ne devient pas une réaction
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set type = 'reaction', data = jsonb_build_object('cible', e_parent, 'emoji', '👍') where id = e_garde;
+    reset role;
+    select type into res from public.events where id = e_garde;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : changer sa couche en réaction'::text; r_att := r_att || 'couche'::text; r_obt := r_obt || res;
+
+  -- 30. Hors foyer : réagir à une saisie du foyer
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', O, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, data)
+      values (hh, b, 'reaction', now(), jsonb_build_object('cible', e_parent, 'emoji', '👍'));
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Hors foyer : réagir'::text; r_att := r_att || 'refusé (23503)'::text; r_obt := r_obt || res;
+
+  -- ======================= PHOTO (Storage, bucket avatars) =======================
+  -- Tout ce bloc est annulé à la fin (exception P0001) : aucun objet ne reste.
+  begin
+    -- 31. Garde dépose la photo
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      insert into storage.objects (bucket_id, name) values ('avatars', hh || '/' || b || '.jpg');
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+    r_test := r_test || 'Garde : déposer la photo'::text; r_att := r_att || 'refusé (42501)'::text; r_obt := r_obt || res;
+
+    -- 32. Parent dépose une photo à un autre chemin
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      insert into storage.objects (bucket_id, name) values ('avatars', hh || '/autre.jpg');
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+    r_test := r_test || 'Parent : photo à un autre chemin'::text; r_att := r_att || 'refusé (42501)'::text; r_obt := r_obt || res;
+
+    -- 33. Parent dépose la photo, puis la remplace (upsert)
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      insert into storage.objects (bucket_id, name) values ('avatars', hh || '/' || b || '.jpg');
+      update storage.objects set metadata = '{"v":2}' where bucket_id = 'avatars' and name = hh || '/' || b || '.jpg';
+      get diagnostics nb = row_count;
+      res := 'accepté, ' || nb || ' remplacée(s)';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+    r_test := r_test || 'Parent : déposer puis remplacer la photo'::text; r_att := r_att || 'accepté, 1 remplacée(s)'::text; r_obt := r_obt || res;
+
+    -- 34. Garde : lit la photo, ne peut pas la remplacer
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      select count(*) into nb from storage.objects where bucket_id = 'avatars' and name = hh || '/' || b || '.jpg';
+      res := 'lit ' || nb;
+      update storage.objects set metadata = '{"v":3}' where bucket_id = 'avatars' and name = hh || '/' || b || '.jpg';
+      get diagnostics nb = row_count;
+      res := res || ', remplace ' || nb;
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+    r_test := r_test || 'Garde : lire / remplacer la photo'::text; r_att := r_att || 'lit 1, remplace 0'::text; r_obt := r_obt || res;
+
+    -- 35. Hors foyer : lire la photo
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', O, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      select count(*) into nb from storage.objects where bucket_id = 'avatars';
+      res := 'lit ' || nb;
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+    r_test := r_test || 'Hors foyer : lire les photos'::text; r_att := r_att || 'lit 0'::text; r_obt := r_obt || res;
+
+    -- 36. Garde : changer babies.photo_path
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      update public.babies set photo_path = hh || '/' || b || '.jpg', photo_updated_at = now() where id = b;
+      get diagnostics nb = row_count;
+      res := nb || ' ligne(s) modifiée(s)';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+    r_test := r_test || 'Garde : changer babies.photo_path'::text; r_att := r_att || '0 ligne(s) modifiée(s)'::text; r_obt := r_obt || res;
+
+    -- 37. Parent : babies.photo_path à un autre chemin
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      update public.babies set photo_path = 'ailleurs/x.jpg' where id = b;
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+    r_test := r_test || 'Parent : photo_path à un autre chemin'::text; r_att := r_att || 'refusé (23514)'::text; r_obt := r_obt || res;
+
+    raise exception 'annulation du bloc photo' using errcode = 'P0001';
+  exception when sqlstate 'P0001' then null;
+  end;
+  reset role;
 
   -- ---------- Résultats puis nettoyage (en postgres) ----------
   reset role;

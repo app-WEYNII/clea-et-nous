@@ -44,10 +44,21 @@ create table if not exists public.babies (
   birth_weight_g  integer check (birth_weight_g > 0),
   birth_length_cm numeric(4,1) check (birth_length_cm > 0),
   created_at      timestamptz not null default now(),
+  -- Photo (Storage, bucket privé « avatars ») : chemin <household_id>/<baby_id>.jpg, et
+  -- l'heure du dernier changement, qui sert de clé de cache sur les téléphones.
+  photo_path      text,
+  photo_updated_at timestamptz,
   -- Cible des clés étrangères composites : un event / rappel ne peut pas
   -- viser le bébé d'un autre foyer.
   unique (household_id, id)
 );
+-- Base déjà créée : colonnes ajoutées ensuite (script rejouable).
+alter table public.babies add column if not exists photo_path text;
+alter table public.babies add column if not exists photo_updated_at timestamptz;
+-- Le chemin de la photo est imposé : <household_id>/<baby_id>.jpg.
+alter table public.babies drop constraint if exists babies_photo_path_check;
+alter table public.babies add constraint babies_photo_path_check
+  check (photo_path is null or photo_path = household_id::text || '/' || id::text || '.jpg');
 
 create table if not exists public.events (
   id           uuid primary key default gen_random_uuid(),  -- normalement fourni par le client (crypto.randomUUID)
@@ -100,7 +111,19 @@ alter table public.household_members add constraint household_members_role_check
 alter table public.events drop constraint if exists events_type_check;
 alter table public.events add constraint events_type_check
   check (type in ('couche', 'tetee', 'biberon', 'tirage', 'sommeil', 'croissance',
-                  'temperature', 'medicament', 'rdv', 'soin', 'note'));
+                  'temperature', 'medicament', 'rdv', 'soin', 'note', 'reponse', 'reaction'));
+
+-- Réponses et réactions : data.cible = id de la saisie visée (même foyer, vérifié par le
+-- trigger) ; réponse de 1 à 500 caractères ; réaction parmi 6 émojis fixes.
+alter table public.events drop constraint if exists events_social_check;
+alter table public.events add constraint events_social_check check (
+  case type
+    when 'reponse' then coalesce(data->>'cible', '') <> ''
+      and length(btrim(coalesce(data->>'texte', ''))) between 1 and 500
+    when 'reaction' then coalesce(data->>'cible', '') <> ''
+      and data->>'emoji' in ('❤️', '😂', '😮', '😢', '👍', '🙏')
+    else true
+  end);
 
 -- Commentaire court sur une saisie (data.commentaire), écrit par n'importe quel membre.
 alter table public.events drop constraint if exists events_commentaire_check;
@@ -118,6 +141,10 @@ create index if not exists events_baby_type_started_idx on public.events (baby_i
 create unique index if not exists events_one_tetee_en_cours on public.events (baby_id)
   where type = 'tetee' and ended_at is null and deleted_at is null;
 -- Un seul sommeil en cours par bébé
+-- Une réaction par personne, par saisie et par émoji (un nouveau tap la retire : suppression douce)
+create unique index if not exists events_one_reaction on public.events
+  (created_by, (data->>'cible'), (data->>'emoji'))
+  where type = 'reaction' and deleted_at is null;
 create unique index if not exists events_one_sommeil_en_cours on public.events (baby_id)
   where type = 'sommeil' and ended_at is null and deleted_at is null;
 
@@ -140,6 +167,23 @@ begin
     new.created_at   := old.created_at;
     new.household_id := old.household_id;
 
+    -- Réponses et réactions : seul leur auteur les modifie ou les retire, parents compris.
+    -- Leur type et leur cible ne changent jamais.
+    if old.type in ('reponse', 'reaction') then
+      if (select auth.uid()) is not null and old.created_by is distinct from (select auth.uid()) then
+        raise exception 'Seul son auteur peut modifier ou retirer une réponse ou une réaction'
+          using errcode = '42501';
+      end if;
+      new.type    := old.type;
+      new.baby_id := old.baby_id;
+      new.data    := coalesce(new.data, '{}'::jsonb) || jsonb_build_object('cible', old.data->'cible');
+      return new;
+    end if;
+    -- Une saisie ne devient pas une réponse ou une réaction.
+    if new.type in ('reponse', 'reaction') then
+      new.type := old.type;
+    end if;
+
     -- Un membre non parent (garde) sur la saisie d'un autre : il ne peut que la
     -- commenter. Tout le reste reprend sa valeur d'origine (la RLS ne sait pas
     -- restreindre une seule clé d'un jsonb). Sans utilisateur (postgres, service) : rien.
@@ -155,6 +199,19 @@ begin
         when coalesce(new.data->>'commentaire', '') = '' then old.data - 'commentaire'
         else (old.data - 'commentaire') || jsonb_build_object('commentaire', new.data->>'commentaire')
       end;
+    end if;
+  end if;
+
+  -- Création d'une réponse / réaction : elle vise une saisie (ni réponse, ni réaction) du
+  -- même foyer. La lecture passe par la RLS : on ne voit que les saisies de son foyer.
+  if tg_op = 'INSERT' and new.type in ('reponse', 'reaction') then
+    if not exists (
+      select 1 from public.events c
+      where c.id::text = new.data->>'cible'
+        and c.household_id = new.household_id
+        and c.type not in ('reponse', 'reaction')
+    ) then
+      raise exception 'Saisie visée introuvable dans ce foyer' using errcode = '23503';
     end if;
   end if;
   return new;
@@ -326,3 +383,44 @@ begin
   end loop;
 end;
 $$;
+
+-- ---------------------------------------------------------------------
+-- 9. Storage : photo du bébé (bucket PRIVÉ « avatars »)
+--    Chemin <household_id>/<baby_id>.jpg ; JPEG de 100 Ko au plus (compressé sur le
+--    téléphone). Lecture : membres du foyer. Écriture : parents. Aucune suppression.
+-- ---------------------------------------------------------------------
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('avatars', 'avatars', false, 102400, array['image/jpeg'])
+on conflict (id) do update
+  set public = false, file_size_limit = 102400, allowed_mime_types = array['image/jpeg'];
+
+-- Foyer d'une photo d'après son chemin, si ce chemin est bien celui d'un bébé ; sinon null.
+create or replace function private.avatar_household(object_name text)
+returns uuid
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select b.household_id from public.babies b
+  where object_name = b.household_id::text || '/' || b.id::text || '.jpg'
+$$;
+revoke all on function private.avatar_household(text) from public, anon;
+grant execute on function private.avatar_household(text) to authenticated;
+
+-- upload avec upsert : select + insert + update (doc Supabase Storage).
+drop policy if exists avatars_select on storage.objects;
+create policy avatars_select on storage.objects
+  for select to authenticated
+  using (bucket_id = 'avatars' and private.is_member(private.avatar_household(name)));
+
+drop policy if exists avatars_insert on storage.objects;
+create policy avatars_insert on storage.objects
+  for insert to authenticated
+  with check (bucket_id = 'avatars' and private.is_parent(private.avatar_household(name)));
+
+drop policy if exists avatars_update on storage.objects;
+create policy avatars_update on storage.objects
+  for update to authenticated
+  using (bucket_id = 'avatars' and private.is_parent(private.avatar_household(name)))
+  with check (bucket_id = 'avatars' and private.is_parent(private.avatar_household(name)));

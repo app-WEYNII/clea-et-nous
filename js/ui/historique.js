@@ -2,6 +2,8 @@
 // Un tap sur une saisie l'ouvre pour la modifier ou la supprimer (avec confirmation).
 // Un membre « garde » ne peut modifier ou supprimer que ses propres saisies,
 // mais il peut commenter toutes les saisies (data.commentaire).
+// Un tap sur une note l'ouvre en lecture (texte complet, échanges, Modifier / Supprimer).
+// Sous chaque élément : réactions et fil de réponses (voir social.js) ; appui long = réagir.
 
 import { h, canEdit, authorName } from './dom.js';
 import { icon } from './icons.js';
@@ -9,6 +11,7 @@ import { openScreen } from './screen.js';
 import { openSheet } from './sheet.js';
 import { showToast } from './toast.js';
 import { segmented, COULEURS, CONSISTANCES } from './entries.js';
+import { socialBlock, onLongPress, openReactionPicker, openThread } from './social.js';
 import * as store from '../store.js';
 import * as sync from '../sync.js';
 import {
@@ -60,7 +63,7 @@ export function openHistorique(ctx) {
 
     const items = eventsOnDay(events, day);
     list.replaceChildren(...(items.length
-      ? items.map((e) => item(ctx, e, now))
+      ? items.map((e) => item(ctx, e, now, events))
       : [h('li', { class: 'timeline-empty' }, 'Rien de noté ce jour-là.')]));
   }
   render();
@@ -68,19 +71,16 @@ export function openHistorique(ctx) {
 
 const COMMENT_MAX = 200;
 
-function item(ctx, e, now) {
+function item(ctx, e, now, events) {
   const { title, detail } = describeEvent(e, now);
   const isNote = e.type === 'note';
   const comment = e.data?.commentaire;
   const by = authorName(ctx, e);
   const editable = canEdit(ctx, e);
   const time = formatClock(toMs(e.started_at));
-  return h('li', {
-    class: 'tl-item', 'data-testid': 'tl-item', 'data-id': e.id, 'data-type': e.type, 'data-editable': String(editable),
-  },
-  h('button', {
-    type: 'button', class: 'tl-btn', onclick: () => openEdit(ctx, e),
-    'aria-label': `${title} à ${time}${editable ? ', modifier' : ', lecture seule'}`,
+  const btn = h('button', {
+    type: 'button', class: 'tl-btn', onclick: () => (isNote ? openNote(ctx, e) : openEdit(ctx, e)),
+    'aria-label': `${title} à ${time}${isNote ? ', lire' : editable ? ', modifier' : ', lecture seule'}`,
   },
   h('span', { class: `dot dot-${THEME_OF[e.type] || 'neutre'}`, 'aria-hidden': 'true' }),
   h('span', { class: 'tl-main' },
@@ -91,7 +91,31 @@ function item(ctx, e, now) {
       : null,
     comment ? h('span', { class: 'tl-comment', 'data-testid': 'tl-comment' }, comment) : null),
   h('span', { class: 'tl-time' }, time),
-  editable ? null : h('span', { class: 'tl-lock' }, icon('cadenas', 16))));
+  editable || isNote ? null : h('span', { class: 'tl-lock' }, icon('cadenas', 16)));
+  onLongPress(btn, () => openReactionPicker(ctx, e));
+  return h('li', {
+    class: 'tl-item', 'data-testid': 'tl-item', 'data-id': e.id, 'data-type': e.type, 'data-editable': String(editable),
+  }, btn, socialBlock(ctx, e, events.filter((x) => !x.deleted_at), now));
+}
+
+/** Lire une note : texte complet, auteur et heure, échanges ; Modifier / Supprimer si on en a le droit. */
+export function openNote(ctx, note) {
+  const actions = canEdit(ctx, note)
+    ? h('div', { class: 'btn-pair' },
+      h('button', { type: 'button', class: 'btn btn-danger', 'data-testid': 'note-supprimer', onclick: () => removeEvent(ctx, note) }, 'Supprimer'),
+      h('button', { type: 'button', class: 'btn btn-neutral', 'data-testid': 'note-modifier', onclick: () => openEdit(ctx, note) }, 'Modifier'))
+    : null;
+  return openThread(ctx, note, { actions });
+}
+
+/** Suppression depuis la journée : confirmation, puis toast « Annuler ». */
+async function removeEvent(ctx, e, closeSheet) {
+  const { title } = describeEvent(e, Date.now());
+  const label = e.type === 'couche' ? `la couche (${describeCouche(e.data)})` : e.type === 'note' ? 'cette note' : `cette saisie (${title.toLowerCase()})`;
+  if (!confirm(`Supprimer ${label} de ${formatClock(toMs(e.started_at))} ?`)) return;
+  closeSheet?.();
+  const row = await sync.softDelete(e.id);
+  showToast({ message: e.type === 'note' ? 'Note supprimée' : 'Saisie supprimée', event: row, onUndo: () => sync.save({ id: e.id, deleted_at: null }) });
 }
 
 // ---------- modification d'une saisie ----------
@@ -248,13 +272,7 @@ async function openEdit(ctx, event) {
     await sync.save(patch);
   };
 
-  const remove = async () => {
-    const label = e.type === 'couche' ? `la couche (${describeCouche(e.data)})` : `cette saisie (${title.toLowerCase()})`;
-    if (!confirm(`Supprimer ${label} de ${formatClock(toMs(e.started_at))} ?`)) return;
-    sheet.close();
-    const row = await sync.softDelete(e.id);
-    showToast({ message: 'Saisie supprimée', event: row, onUndo: () => sync.save({ id: e.id, deleted_at: null }) });
-  };
+  const remove = () => removeEvent(ctx, e, () => sheet.close());
 
   const theme = THEME_OF[e.type] || 'repas';
   sheet.body.append(

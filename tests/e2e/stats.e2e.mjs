@@ -5,7 +5,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  setup, openApp, cleanTestHousehold, rest, restWrite, devices, checkLayout, checkNoWhite,
+  setup, openApp, cleanTestHousehold, rest, restWrite, devices, checkLayout, checkNoWhite, checkNoDisclaimer,
   TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
 
@@ -70,7 +70,7 @@ test('carte Repas → détail : repas par jour, gauche / droite, biberon, mentio
   assert.doesNotMatch(await text(P.page, '[data-testid=chart-repas-valeur]'), /aujourd'hui/i);
   assert.equal(await P.page.locator('[data-testid=chart-repas] table.sr-only tr').count(), 8, 'tableau équivalent');
 
-  assert.match(await P.page.textContent('[data-testid=disclaimer]'), /Indicateurs informatifs/);
+  await checkNoDisclaimer(P.page, 'stats');
   await P.page.screenshot({ path: `${SHOTS}iphone-13-jour-stats-repas.png`, animations: 'disabled' });
   await checkLayout(P.page, 'stats repas');
   await back(P.page);
@@ -83,14 +83,14 @@ test('cartes Sommeil et Couche → détail', async () => {
   assert.match(await text(P.page, '[data-testid=stat-plus-longue]'), /1 h 30/);
   assert.equal(await text(P.page, '[data-testid=stat-siestes] .stat-value'), '1');
   await P.page.waitForSelector('[data-testid=chart-reveils]');
-  assert.match(await P.page.textContent('[data-testid=disclaimer]'), /Indicateurs informatifs/);
+  await checkNoDisclaimer(P.page, 'stats');
   await checkLayout(P.page, 'stats sommeil');
   await back(P.page);
 
   await P.page.click('[data-testid=last-couche]');
   await P.page.waitForSelector('[data-testid=screen-stats-couches] [data-testid=chart-couches] svg', { timeout: TIMEOUT });
   assert.match(await text(P.page, '[data-testid=chart-couches] .chart-legend'), /Pipis.*Cacas/);
-  assert.match(await P.page.textContent('[data-testid=disclaimer]'), /Indicateurs informatifs/);
+  await checkNoDisclaimer(P.page, 'stats');
   await checkLayout(P.page, 'stats couches');
   await back(P.page);
 });
@@ -101,7 +101,7 @@ test('onglet Stats : la semaine et « Qui a fait quoi »', async () => {
   const rows = await P.page.$$eval('[data-testid=qui-ligne]', (trs) => trs.map((tr) =>
     [...tr.children].map((c) => c.textContent.trim())));
   assert.deepEqual(rows, [['Parent test', '2', '0', '1'], ['Garde test', '1', '1', '0']]);
-  assert.match(await P.page.textContent('[data-testid=disclaimer]'), /Indicateurs informatifs/);
+  await checkNoDisclaimer(P.page, 'stats');
   await P.page.screenshot({ path: `${SHOTS}iphone-13-jour-stats.png`, animations: 'disabled' });
   await checkLayout(P.page, 'stats');
 

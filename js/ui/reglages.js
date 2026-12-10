@@ -3,7 +3,7 @@
 // directement sur le serveur (réseau requis) : ce sont des réglages rares, pas des saisies.
 // Tout le monde (garde comprise) : « Cet appareil » — affichage Auto / Jour / Nuit, déconnexion.
 
-import { h, DISCLAIMER } from './dom.js';
+import { h } from './dom.js';
 import { icon } from './icons.js';
 import { openScreen } from './screen.js';
 import { segmented } from './entries.js';
@@ -11,6 +11,7 @@ import { supabase } from '../auth.js';
 import * as sync from '../sync.js';
 import { parisParts, parisWallToMs } from '../calc.js';
 import { getThemeMode, setThemeMode } from '../theme.js';
+import { compressPhoto, uploadPhoto, fillAvatar } from '../photo.js';
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -60,7 +61,7 @@ export function openReglages(ctx, { onSignOut }) {
     }, icon('sortie', 20), 'Se déconnecter'));
 
   if (!parent) {
-    screen.body.append(device, h('p', { class: 'disclaimer', 'data-testid': 'disclaimer' }, DISCLAIMER));
+    screen.body.append(device);
     return;
   }
 
@@ -114,6 +115,7 @@ export function openReglages(ctx, { onSignOut }) {
 
   screen.body.append(
     section(name,
+      baby ? photoField(ctx, baby, name) : null,
       field('Naissance', birth),
       h('div', { class: 'field-row' }, field('Poids (g)', weight), field('Taille (cm)', length))),
     section('Nuit et repas',
@@ -124,6 +126,78 @@ export function openReglages(ctx, { onSignOut }) {
       field('Prénom affiché sur tes saisies', display)),
     status,
     saveBtn,
-    device,
-    h('p', { class: 'disclaimer', 'data-testid': 'disclaimer' }, DISCLAIMER));
+    device);
+}
+
+/**
+ * Photo de profil : galerie ou appareil photo (le sélecteur du téléphone propose les deux),
+ * recadrage carré centré et compression sur place, aperçu, puis envoi (réseau requis).
+ */
+function photoField(ctx, baby, name) {
+  const initial = name.charAt(0).toUpperCase();
+  const preview = h('div', { class: 'avatar avatar-xl', 'aria-hidden': 'true', 'data-testid': 'reg-photo-apercu' });
+  fillAvatar(preview, baby, initial);
+  const status = h('p', { class: 'form-status', role: 'status', 'data-testid': 'reg-photo-statut' });
+  const file = h('input', { type: 'file', accept: 'image/*', class: 'sr-only', tabindex: '-1', 'data-testid': 'reg-photo-fichier' });
+  const pick = h('button', { type: 'button', class: 'btn btn-neutral', 'data-testid': 'reg-photo' },
+    icon('photo', 20), baby.photo_path ? 'Changer la photo' : 'Ajouter une photo');
+  const save = h('button', { type: 'button', class: 'btn btn-primary', hidden: true, 'data-testid': 'reg-photo-enregistrer' }, 'Utiliser cette photo');
+  const cancel = h('button', { type: 'button', class: 'btn btn-neutral', hidden: true, 'data-testid': 'reg-photo-annuler' }, 'Annuler');
+  let pending = null; // { blob, url }
+
+  const say = (text, kind = '') => { status.textContent = text; status.dataset.kind = kind; };
+  const reset = () => {
+    if (pending) URL.revokeObjectURL(pending.url);
+    pending = null;
+    save.hidden = true;
+    cancel.hidden = true;
+    pick.hidden = false;
+    preview.dataset.photo = '-'; // force le rafraîchissement
+    fillAvatar(preview, ctx.babies.find((b) => b.id === baby.id) || baby, initial);
+  };
+
+  pick.addEventListener('click', () => file.click());
+  file.addEventListener('change', async () => {
+    const chosen = file.files?.[0];
+    file.value = '';
+    if (!chosen) return;
+    say('Préparation de la photo…');
+    try {
+      const { blob } = await compressPhoto(chosen);
+      if (pending) URL.revokeObjectURL(pending.url);
+      pending = { blob, url: URL.createObjectURL(blob) };
+      preview.dataset.photo = 'apercu';
+      preview.replaceChildren(h('img', { src: pending.url, alt: '', class: 'avatar-img' }));
+      save.hidden = false;
+      cancel.hidden = false;
+      pick.hidden = true;
+      say(`Aperçu : carré centré, ${Math.max(1, Math.round(blob.size / 1024))} Ko.`);
+    } catch (err) {
+      say(err.message || "Cette image n'a pas pu être lue.", 'error');
+    }
+  });
+  cancel.addEventListener('click', () => { reset(); say(''); });
+  save.addEventListener('click', async () => {
+    if (!pending) return;
+    save.disabled = true;
+    say('Envoi de la photo…');
+    try {
+      const stamp = await uploadPhoto(ctx.householdId, baby.id, pending.blob);
+      baby.photo_path = `${ctx.householdId}/${baby.id}.jpg`;
+      baby.photo_updated_at = stamp;
+      pick.lastChild.textContent = 'Changer la photo';
+      reset();
+      say('Photo enregistrée.', 'ok');
+      sync.notifyContextChange();
+    } catch (err) {
+      say(navigator.onLine ? `Envoi refusé : ${err.message}` : "Pas de connexion : la photo n'est pas envoyée.", 'error');
+    } finally {
+      save.disabled = false;
+    }
+  });
+
+  return h('div', { class: 'photo-field' },
+    preview,
+    h('div', { class: 'photo-actions' }, pick, save, cancel, file),
+    status);
 }

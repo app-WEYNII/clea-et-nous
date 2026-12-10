@@ -17,6 +17,12 @@ export const toMs = (iso) => Date.parse(String(iso).replace(/(\.\d{3})\d+/, '$1'
 
 const isLive = (e) => !e.deleted_at;
 
+/** Réponses et réactions : des échanges, pas des données sur le bébé. */
+export const SOCIAL_TYPES = new Set(['reponse', 'reaction']);
+export const isSocial = (e) => SOCIAL_TYPES.has(e.type);
+/** Saisie qui compte (ni supprimée, ni réponse, ni réaction). */
+const isData = (e) => isLive(e) && !isSocial(e);
+
 // ---------- sélection d'events ----------
 
 /**
@@ -29,7 +35,7 @@ export function lastEvent(events, types) {
   const wanted = new Set([].concat(types));
   let best = null;
   for (const e of events) {
-    if (!isLive(e) || !wanted.has(e.type)) continue;
+    if (!isData(e) || !wanted.has(e.type)) continue;
     if (!best || toMs(e.started_at) > toMs(best.started_at)) best = e;
   }
   return best;
@@ -49,7 +55,7 @@ export function summary24h(events, nowMs) {
   const s = { repas: 0, tetees: 0, biberons: 0, biberonMl: 0, pipis: 0, cacas: 0, tirages: 0, tirageMl: 0, sommeilMs: 0 };
 
   for (const e of events) {
-    if (!isLive(e)) continue;
+    if (!isData(e)) continue;
     const start = toMs(e.started_at);
 
     if (e.type === 'sommeil') {
@@ -236,7 +242,7 @@ export function formatDuration(ms) {
 export function ongoing(events, type) {
   let best = null;
   for (const e of events) {
-    if (!isLive(e) || e.type !== type || e.ended_at) continue;
+    if (!isData(e) || e.type !== type || e.ended_at) continue;
     if (!best || toMs(e.started_at) > toMs(best.started_at)) best = e;
   }
   return best;
@@ -463,7 +469,7 @@ export function dayLabel(day, nowMs) {
 export function eventsOnDay(events, day) {
   const { start, end } = dayBounds(day);
   return events
-    .filter((e) => isLive(e) && toMs(e.started_at) >= start && toMs(e.started_at) < end)
+    .filter((e) => isData(e) && toMs(e.started_at) >= start && toMs(e.started_at) < end)
     .sort((a, b) => toMs(b.started_at) - toMs(a.started_at));
 }
 
@@ -542,7 +548,7 @@ const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : nu
 export function firstEventMs(events) {
   let first = null;
   for (const e of events) {
-    if (!isLive(e)) continue;
+    if (!isData(e)) continue;
     const t = toMs(e.started_at);
     if (first == null || t < first) first = t;
   }
@@ -692,4 +698,65 @@ export function whoDidWhat(events, nowMs, fallbackUserId = null) {
     row.total++;
   }
   return [...by.values()].sort((a, b) => b.total - a.total || a.userId.localeCompare(b.userId));
+}
+
+// ---------- réponses et réactions (types « reponse » et « reaction ») ----------
+
+/** Les 6 réactions possibles, dans l'ordre d'affichage (même liste que la contrainte en base). */
+export const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🙏'];
+
+/** On peut répondre sous une note ou sous une saisie commentée. */
+export const canReply = (e) => e?.type === 'note' || Boolean(e?.data?.commentaire);
+
+const authorOrMe = (e, me) => e.created_by ?? me;
+const byTime = (a, b) => toMs(a.started_at) - toMs(b.started_at) || String(a.id).localeCompare(String(b.id));
+
+/** Fil des réponses à une saisie, dans l'ordre chronologique. */
+export function repliesOf(events, cibleId) {
+  return events.filter((e) => isLive(e) && e.type === 'reponse' && e.data?.cible === cibleId).sort(byTime);
+}
+
+/**
+ * Réactions à une saisie : une entrée par émoji présent, dans l'ordre de REACTIONS.
+ * Une réaction encore sans created_by (en attente d'envoi) vient de « me ».
+ * @returns {{ emoji: string, count: number, users: string[], mine: boolean }[]}
+ */
+export function reactionsOf(events, cibleId, me) {
+  const by = new Map(REACTIONS.map((emoji) => [emoji, new Set()]));
+  for (const e of events) {
+    if (!isLive(e) || e.type !== 'reaction' || e.data?.cible !== cibleId || !by.has(e.data.emoji)) continue;
+    by.get(e.data.emoji).add(authorOrMe(e, me));
+  }
+  return REACTIONS
+    .map((emoji) => { const users = [...by.get(emoji)]; return { emoji, count: users.length, users, mine: users.includes(me) }; })
+    .filter((r) => r.count > 0);
+}
+
+/**
+ * Réaction de « me » à retirer ou à réactiver : la vivante si elle existe, sinon la plus
+ * récente supprimée (on la réactive plutôt que d'en créer une nouvelle), sinon null.
+ */
+export function ownReaction(events, cibleId, emoji, me) {
+  const mine = events.filter((e) => e.type === 'reaction' && e.data?.cible === cibleId
+    && e.data?.emoji === emoji && authorOrMe(e, me) === me);
+  return mine.find(isLive) || mine.sort(byTime).at(-1) || null;
+}
+
+/** Nombre de réponses à une saisie. */
+export const replyCount = (events, cibleId) => repliesOf(events, cibleId).length;
+
+// ---------- photo de profil ----------
+
+/**
+ * Recadrage carré centré d'une image w × h, réduite à max px de côté au plus (jamais agrandie).
+ * @returns {{ sx: number, sy: number, side: number, out: number }} zone source et côté de sortie
+ */
+export function squareCrop(w, h, max = 512) {
+  const side = Math.min(w, h);
+  return {
+    sx: Math.round((w - side) / 2),
+    sy: Math.round((h - side) / 2),
+    side,
+    out: Math.min(side, max),
+  };
 }

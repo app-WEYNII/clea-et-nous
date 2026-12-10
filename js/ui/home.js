@@ -2,14 +2,14 @@
 // Lisible d'un coup d'œil : chaque carte = une icône, un libellé, un gros chiffre, une ligne.
 // Navigation (Journée, Réglages) en haut à droite ; actions dans la barre flottante en bas.
 
-import { h, DISCLAIMER, canEdit, authorName } from './dom.js';
+import { h, canEdit, authorName } from './dom.js';
 import { icon } from './icons.js';
 import * as store from '../store.js';
 import * as sync from '../sync.js';
 import {
   lastEvent, summary24h, elapsedParts, formatElapsed, feedingLevel, describeCouche, describeEvent,
   toMs, ongoing, nextBreast, lastSein, teteeState, formatChrono, formatDuration, formatClock, formatWhen,
-  awakeMs, nightBounds, nightWakings, parisDay, plural, HOUR, DAY,
+  awakeMs, nightBounds, nightWakings, parisDay, plural, isSocial, HOUR, DAY,
 } from '../calc.js';
 import { openCouche, openBiberon, openPlus } from './entries.js';
 import { openTetee, openTeteeScreen, openManualTetee, SEIN, SEIN_NOM } from './tetee.js';
@@ -19,6 +19,7 @@ import { keepAwake } from './wakelock.js';
 import { openHistorique } from './historique.js';
 import { openReglages } from './reglages.js';
 import { mountSyncStatus } from './sync-status.js';
+import { fillAvatar } from '../photo.js';
 
 const isParent = () => ctx?.role === 'parent';
 
@@ -85,8 +86,7 @@ async function refresh() {
   cards.replaceChildren(
     running ? runningCard(running) : mealCard(events, now),
     h('div', { class: 'card-pair' }, sleepCard(events, now, sleeping), coucheCard(events, now)),
-    todayCard(events, now),
-    h('p', { class: 'disclaimer', 'data-testid': 'disclaimer' }, DISCLAIMER));
+    todayCard(events, now));
   updateBar(Boolean(running), Boolean(sleeping));
   updateChrono();
 }
@@ -103,7 +103,7 @@ function header() {
   const age = h('span', { class: 'home-age' });
   const status = h('span', { id: 'sync-status', class: 'sync-pill', role: 'status', 'aria-live': 'polite' },
     h('span', { class: 'sync-dot', 'aria-hidden': 'true' }), h('span', { class: 'sync-label' }));
-  const initial = h('div', { class: 'avatar', 'aria-hidden': 'true' });
+  const initial = h('div', { class: 'avatar', 'aria-hidden': 'true', 'data-testid': 'avatar' });
   // Mode garde : pas de réglages du foyer, seulement l'affichage de cet appareil.
   const settingsLabel = () => (isParent() ? 'Réglages' : 'Affichage');
   const settings = h('button', {
@@ -141,7 +141,7 @@ function ageLabel(birthAt, now) {
 function updateHeader(now) {
   const name = babyName(ctx);
   head.name.textContent = name;
-  head.initial.textContent = name.charAt(0).toUpperCase();
+  fillAvatar(head.initial, ctx.babies[0], name.charAt(0).toUpperCase());
   const age = ageLabel(ctx.babies[0]?.birth_at, now);
   head.age.textContent = age || '';
   head.settings.setAttribute('aria-label', head.settingsLabel());
@@ -318,7 +318,7 @@ function todayCard(events, now) {
     : pill('sommeil', 'stat-sommeil', formatDuration(s.sommeilMs), 'dodo', true);
 
   const recent = [...events]
-    .filter((e) => toMs(e.started_at) <= now)
+    .filter((e) => !isSocial(e) && toMs(e.started_at) <= now)
     .sort((a, b) => toMs(b.started_at) - toMs(a.started_at))
     .slice(0, 2);
 

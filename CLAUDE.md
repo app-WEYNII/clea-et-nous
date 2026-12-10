@@ -13,7 +13,7 @@ Le reste de mes conventions reste valable : JS vanilla, pas de framework, pas de
 
 ## Stack
 - HTML / CSS / JS vanilla, modules ES natifs (`<script type="module">`), **aucune étape de build**.
-- Supabase, projet dédié `clea-et-nous` (région Paris) : Auth, Postgres, Realtime. Storage seulement en V3.
+- Supabase, projet dédié `clea-et-nous` (région Paris) : Auth, Postgres, Realtime, Storage (bucket privé « avatars » : photo du bébé).
 - `@supabase/supabase-js` **copié dans `vendor/`** (build autonome, version figée et notée en commentaire), jamais chargé depuis un CDN : il doit être en cache pour le hors-ligne, et l'app ne contacte aucun service tiers autre que Supabase.
 - Graphiques en SVG fait main, aucune librairie.
 - Hébergement GitHub Pages sous un sous-chemin (`/clea-et-nous/`) : **tous les chemins sont relatifs** (manifest `start_url` et `scope`, service worker, imports).
@@ -33,6 +33,7 @@ js/
   store.js           # IndexedDB : events, outbox, méta (dernier sync)
   sync.js            # file d'envoi, sync delta, Realtime, statut de synchro
   calc.js            # fonctions PURES (aucun accès DOM ni réseau)
+  photo.js           # photo du bébé : compression, Storage, cache IndexedDB
   ui/                # un module par écran ; icons.js : icônes SVG au trait
 icons/
 supabase/
@@ -59,7 +60,7 @@ package.json         # dépendances de DÉVELOPPEMENT (playwright, bcryptjs) ; l
 - Session persistante et rafraîchie automatiquement : on ne revoit **jamais** l'écran de connexion après la première fois. Appeler `navigator.storage.persist()`.
 - Rôles (`household_members.role`) :
   - `parent` : accès complet.
-  - `garde` (grands-parents) : saisit tout, notes libres comprises ; modifie ou supprime **uniquement ses propres saisies** ; peut **commenter** toutes les saisies ; pas d'accès aux réglages du foyer ni à l'export. Interface simplifiée (voir « Mode garde »).
+  - `garde` (grands-parents) : saisit tout, notes libres comprises ; modifie ou supprime **uniquement ses propres saisies** ; peut **commenter**, **répondre** et **réagir** sur toutes les saisies ; pas d'accès aux réglages du foyer ni à l'export. Interface simplifiée (voir « Mode garde »).
 - Chaque membre a un `display_name` (« Papa », « Maman », « Mamie », « Papi ») affiché sur chaque saisie : « par Mamie ».
 
 ## Modèle de données
@@ -67,7 +68,7 @@ Une table `events` unique pour tout ce qui est daté.
 
 - `households` : id, name, night_start (time, défaut 20:00), night_end (défaut 07:00), feeding_alert_hours (défaut 3), created_at
 - `household_members` : household_id, user_id, role (`parent` | `garde`), display_name. PK (household_id, user_id)
-- `babies` : id, household_id, first_name, birth_at (nullable), birth_weight_g, birth_length_cm, created_at
+- `babies` : id, household_id, first_name, birth_at (nullable), birth_weight_g, birth_length_cm, created_at, photo_path (`<household_id>/<baby_id>.jpg`, imposé par un CHECK), photo_updated_at (clé de cache de la photo)
 - `events` :
   - `id` uuid **généré côté client** (`crypto.randomUUID()`)
   - `household_id`, `baby_id`, `type`, `started_at` timestamptz, `ended_at` timestamptz null, `data` jsonb
@@ -92,12 +93,16 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 | `medicament` | instant | `{nom, dose, reminder_id?}` |
 | `rdv` | date du RDV | `{categorie: "pediatre"\|"pmi"\|"vaccin"\|"autre", notes?}` |
 | `soin` | instant | `{soin: "bain"\|"cordon"\|"ongles"}` |
-| `note` | instant | `{texte, premiere_fois, photo_path?}` (note libre depuis « + », affichée dans la journée) |
+| `note` | instant | `{texte, premiere_fois, photo_path?}` (note libre depuis « + », affichée dans la journée ; un tap l'ouvre en entier) |
+| `reponse` | instant | `{cible, texte}` : réponse sous une note ou une saisie commentée (1 à 500 caractères en base) |
+| `reaction` | instant | `{cible, emoji}` : ❤️ 😂 😮 😢 👍 🙏 ; une par personne, par saisie et par émoji (index unique partiel) ; un nouveau tap la retire (suppression douce, la même ligne est réactivée ensuite) |
+
+**Réponses et réactions** sont des échanges, pas des données sur le bébé : `calc.js` (`isSocial`), les totaux, la journée, l'accueil, les stats et « Qui a fait quoi » les **ignorent** (tests : `tests/calc-social.test.js`). `data.cible` vise une saisie du même foyer qui n'est ni une réponse ni une réaction (vérifié par le trigger) ; type et cible ne changent jamais. Affichage : compteurs et fil chronologique (auteur · heure) sous l'élément de la journée ; appui long (ou bouton) pour réagir ; un tap sur un compteur montre qui a réagi (`js/ui/social.js`).
 
 ### Contraintes en base
 - Index unique partiel : **une seule tétée en cours par bébé** (`type = 'tetee' and ended_at is null and deleted_at is null`). Idem pour `sommeil`. Si un insert échoue sur cette contrainte, l'app récupère l'événement déjà en cours et l'affiche, sans afficher d'erreur.
 - Index sur `(household_id, updated_at)` et `(baby_id, type, started_at desc)`.
-- CHECK sur `type` (liste ci-dessus) et sur `role`.
+- CHECK sur `type` (liste ci-dessus) et sur `role` ; `events_social_check` (cible, longueur des réponses, liste des émojis).
 
 ### RLS
 - Fonctions `is_member(hh uuid)` et `is_parent(hh uuid)` en `security definer stable`, avec `search_path` fixé.
@@ -106,7 +111,10 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
   - select : membre du foyer ;
   - insert : membre et `created_by = auth.uid()` (notes comprises, pour tous les rôles) ;
   - update : membre (la suppression douce passe par un update). Le trigger `events_before_write` limite un membre **non parent** sur la saisie d'**un autre** au seul `data.commentaire` : tout le reste reprend sa valeur d'origine (une policy ne sait pas restreindre une clé d'un jsonb) ;
+  - réponses et réactions : **seul leur auteur** les modifie ou les retire, parents compris (le trigger refuse avec 42501) ;
   - **aucune policy delete**.
+- Storage, bucket **privé** `avatars` (JPEG, 100 Ko max) : lecture si membre, dépôt et remplacement (upsert = select + insert + update) si parent, aucune suppression. `private.avatar_household(name)` ne reconnaît que le chemin exact `<household_id>/<baby_id>.jpg` d'un bébé existant.
+- Vérifications par rôle : `supabase/verif_rls.sql` (40 tests, photo et échanges compris).
 - Realtime : ajouter `events`, `babies` et `households` à la publication `supabase_realtime`.
 
 ## Synchronisation (le cœur technique)
@@ -138,13 +146,13 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - **Mode nuit : la même app en tamisé** (voir `design/DESIGN.md`). Fond `#000`, aucun blanc, les mêmes couleurs par thème mais assourdies. Cette règle **remplace** l'ancienne (« texte ambre ou rouge uniquement »). Automatique selon la plage nuit du foyer ; bascule manuelle Auto / Jour / Nuit dans Réglages › Cet appareil (mémorisée par appareil).
 - Mode jour : fond lin `#F6F1EA`, cartes blanches, sobre.
 - Libellés avec le prénom : « Cléa s'endort » / « Cléa se réveille », « éveillée depuis… ».
-- Mention visible (pied des stats et réglages) : « Indicateurs informatifs : ils ne remplacent pas l'avis d'un professionnel de santé. » Une température ≥ 38 °C est mise en évidence, sans commentaire médical.
+- L'app est pour la famille : **aucune mention médicale** (pas de « Indicateurs informatifs… »). Une température ≥ 38 °C est mise en évidence, sans commentaire médical.
 - L'app tourne sur **Safari iOS et Chrome Android** : chaque fonction avancée est testée avant usage.
   - Vibration courte de confirmation (`'vibrate' in navigator`, Android uniquement).
   - Wake Lock pendant une tétée en cours (`'wakeLock' in navigator`), relâché à la fin.
 
 ## Écran d'accueil (maquettes Accueil-jour / Accueil-nuit)
-- En-tête : pastille avec l'initiale, prénom, « 4 jours · tout est à jour » (« hors ligne », « 3 en attente » selon la synchro ; « N jours » depuis `birth_at`, masqué si vide). Pastille de synchro à part (point vert « Synchronisé », orange « Hors ligne » / « 3 en attente »). Boutons ronds Journée, Stats et Réglages.
+- En-tête : photo de Cléa dans la pastille (l'initiale tant qu'il n'y en a pas), prénom, « 4 jours · tout est à jour » (« hors ligne », « 3 en attente » selon la synchro ; « N jours » depuis `birth_at`, masqué si vide). Pastille de synchro à part (point vert « Synchronisé », orange « Hors ligne » / « 3 en attente »). Boutons ronds Journée, Stats et Réglages.
 - Carte Repas : « Dernier repas · il y a · 2 h 10 », badge **PROCHAIN D / Droit**, barre de progression vers `feeding_alert_hours` (« rappel à 3 h »), puis « Tétée 18 min · par Maman ». Le temps passe en ambre puis en rouge au-delà du seuil.
 - Tétée en cours (quel que soit le membre qui l'a lancée) : la carte Repas devient un chrono qui ouvre l'écran « Tétée en cours » : chrono total, cartes G et D avec leur temps (un tap sur l'autre sein change de côté), Pause et Terminer. L'écran se referme tout seul à la fin de la tétée. Le chrono se calcule à partir des horodatages, jamais d'un compteur.
 - Cartes Sommeil (« Éveillée » / « Dort depuis », pastille « Sieste » / « Nuit », réveils de la nuit) et Couche (temps depuis la dernière, contenu).
@@ -154,18 +162,25 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Barre flottante : **Tétée / Biberon / Couche / Dodo / +** (Dodo devient « Réveil » quand elle dort).
 - (V2) Bandeau de rappel : « Vitamine D pas encore donnée aujourd'hui » ; un tap l'enregistre.
 
+## Photo de Cléa (`js/photo.js`)
+- Réglages (parents) › fiche de Cléa : « Ajouter une photo » (le sélecteur du téléphone propose galerie et appareil photo), aperçu puis « Utiliser cette photo ».
+- Sur le téléphone, avant l'envoi : carré centré (`squareCrop` dans `calc.js`), 512 × 512 au plus, JPEG ~80 %, **moins de 100 Ko** (qualité puis taille réduites si besoin).
+- Envoi en upsert vers `avatars/<household_id>/<baby_id>.jpg` (`cacheControl: '0'`), puis `babies.photo_path` et `photo_updated_at` : le Realtime sur `babies` la fait apparaître chez tout le monde.
+- Affichage : téléchargement authentifié, copie dans IndexedDB (`meta`, clé `photo:<baby_id>`, avec `photo_updated_at`) pour le hors-ligne ; l'initiale tant qu'il n'y a pas de photo. Tamisée en mode nuit.
+
 ## Statistiques (7 jours calendaires, Europe/Paris)
 - Calculs dans `calc.js` (`mealStats`, `sleepStats`, `diaperStats`, `whoDidWhat`, `dailyAverage`), testés dans `tests/calc-stats.test.js`.
 - Moyennes par jour : **jours complets seulement** (aujourd'hui exclu), à partir du premier jour où quelque chose a été noté ; à défaut, la valeur du jour.
 - Repas : repas par jour, intervalle moyen, durée moyenne des tétées, gauche / droite, ml de biberon par jour. Sommeil : total par jour (nuit / siestes), plus longue période, réveils par nuit (rangés au jour du réveil), siestes. Couches : pipis et cacas par jour.
 - Onglet « Stats » (tous les rôles) : la semaine + « Qui a fait quoi » (couches, biberons, couchers par personne).
-- Graphiques SVG faits main (`js/ui/charts.js`) : teintes `--chart-*` validées (chroma, daltonisme, contraste) en jour et en nuit ; légende dès 2 séries ; valeur du jour touché au-dessus du graphique ; moyenne en pointillé ; tableau équivalent pour les lecteurs d'écran. Mention « Indicateurs informatifs » en bas de chaque page.
+- Graphiques SVG faits main (`js/ui/charts.js`) : teintes `--chart-*` validées (chroma, daltonisme, contraste) en jour et en nuit ; légende dès 2 séries ; valeur du jour touché au-dessus du graphique ; moyenne en pointillé ; tableau équivalent pour les lecteurs d'écran.
 
 ## Mode garde (rôle `garde`)
 - Barre d'actions : **Biberon / Couche / Dodo / +** (ni tétée ni tire-lait) ; le biberon est l'action forte.
 - Carte Repas sans badge de sein : le dernier repas, tous types confondus.
 - Peut regarder le chrono d'une tétée en cours, sans le piloter.
-- Peut écrire des notes libres et commenter toutes les saisies (lecture seule pour le reste de celles des autres).
+- Peut écrire des notes libres, commenter, répondre et réagir sur toutes les saisies (lecture seule pour le reste de celles des autres).
+- Voit la photo de Cléa, mais ne peut pas la changer.
 - Pas d'export ; le bouton rond Réglages n'ouvre que « Cet appareil » (affichage, déconnexion).
 
 ## PWA
@@ -175,7 +190,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Dans le HTML, écrire `Clea &amp; Nous`.
 
 ## Hors périmètre (ne pas coder sans demande explicite)
-Notifications push, Supabase Storage / photos (V3), sélecteur multi-bébés dans l'interface (V3, mais `baby_id` présent partout dès maintenant), code d'invitation, librairies de graphiques, frameworks.
+Notifications push, photos dans les notes (V3), sélecteur multi-bébés dans l'interface (V3, mais `baby_id` présent partout dès maintenant), code d'invitation, librairies de graphiques, frameworks.
 
 ## Feuille de route
 - **V1** (à utiliser dès la maternité) : connexion, foyer, couches, tétée, biberon, tire-lait, sommeil, accueil, timeline modifiable, hors-ligne, mode nuit, mode garde, raccourcis Android, réglages minimum.

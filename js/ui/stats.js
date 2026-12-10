@@ -5,7 +5,7 @@
 //   et « Qui a fait quoi ».
 // Les calculs sont dans calc.js (fonctions pures, testées) ; ici, seulement l'affichage.
 
-import { h, memberName, DISCLAIMER } from './dom.js';
+import { h, memberName } from './dom.js';
 import { icon } from './icons.js';
 import { openScreen } from './screen.js';
 import { barChart, splitBar, statTile, shortDay } from './charts.js';
@@ -24,10 +24,6 @@ const TITLES = { repas: 'Repas', sommeil: 'Sommeil', couches: 'Couches' };
 const dec = (v) => (v == null ? '–' : new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(v));
 const dur = (ms) => (ms == null ? '–' : formatDuration(ms));
 const countOf = (word, pluralWord) => (v) => `${dec(v)} ${v >= 2 ? (pluralWord || `${word}s`) : word}`;
-
-function disclaimer() {
-  return h('p', { class: 'disclaimer', 'data-testid': 'disclaimer' }, DISCLAIMER);
-}
 
 /** Écran rafraîchi à chaque changement des données (sync, Realtime). */
 function liveScreen(id, title, render) {
@@ -87,7 +83,6 @@ function mealPage(events, now) {
         format: (v) => `${dec(v)} ml`, average: avgMl, title: 'Biberon : ml par jour', testid: 'chart-ml',
       }))
       : null,
-    disclaimer(),
   ];
 }
 
@@ -127,7 +122,6 @@ function sleepPage(ctx, events, now) {
       rows: nightRows, series: [{ key: 'reveils', label: 'Réveils', color: 'nuit' }],
       format: countOf('réveil'), average: st.reveilsMoyen, title: 'Réveils nocturnes, par nuit (jour du réveil)', testid: 'chart-reveils',
     })),
-    disclaimer(),
   ];
 }
 
@@ -162,7 +156,6 @@ function diaperPage(events, now) {
       series: [{ key: 'pipis', label: 'Pipis', color: 'pipi' }, { key: 'cacas', label: 'Cacas', color: 'caca' }],
       format: (v) => dec(v), title: 'Pipis et cacas par jour', testid: 'chart-couches',
     })),
-    disclaimer(),
   ];
 }
 
@@ -210,8 +203,7 @@ export function openStats(ctx) {
       })),
       h('h3', { class: 'stats-h' }, 'Qui a fait quoi'),
       whoTable(ctx, who),
-      disclaimer(),
-    ];
+      ];
   });
 }
 

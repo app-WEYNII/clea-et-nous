@@ -371,7 +371,9 @@ button.card { width: 100%; font: inherit; }
   color: var(--avatar-ink);
   font-size: 21px;
   font-weight: 700;
+  overflow: hidden;
 }
+.avatar-img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .home-name {
   grid-column: 2;
   overflow: hidden;
@@ -516,13 +518,6 @@ button.card { width: 100%; font: inherit; }
 .dot-sommeil { background: var(--sommeil); }
 .dot-couche { background: var(--couche); }
 :root[data-theme="nuit"] .dot-repas { background: var(--repas); }
-
-.disclaimer {
-  padding: 0 8px;
-  font-size: 13px;
-  color: var(--ink-2);
-  text-align: center;
-}
 
 /* ---------- Barre d'actions flottante ---------- */
 .actionbar {
@@ -1138,3 +1133,85 @@ body.has-screen { overflow: hidden; }
 .who tbody th { font-weight: 600; }
 .who .who-n { width: 22%; text-align: right; }
 .who td.who-n { font-size: 17px; }
+
+/* ---------- Photo de Cléa ---------- */
+.avatar-xl { width: 72px; height: 72px; font-size: 30px; }
+:root[data-theme="nuit"] .avatar-img { filter: brightness(0.7) saturate(0.85); }
+.photo-field {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  column-gap: 14px;
+  row-gap: 8px;
+  align-items: center;
+}
+.photo-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.photo-actions .btn { flex: 1 1 auto; }
+.photo-field .form-status { grid-column: 1 / -1; }
+
+/* ---------- Échanges : réactions et réponses ---------- */
+/* Appui long sur une saisie : pas de sélection de texte ni de menu iOS. */
+.tl-btn { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+/* Dans la journée, une note longue est coupée : un tap l'ouvre en entier. */
+.tl-note { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.social { display: flex; flex-direction: column; gap: 6px; padding: 0 0 10px 22px; }
+.social-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.react-count, .social-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 22px;
+  background: none;
+  color: var(--ink-2);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.react-count[aria-pressed="true"] { border-color: var(--repas-border); background: var(--repas-soft); color: var(--repas-soft-ink); }
+.social-btn { border-style: dashed; }
+.react-emoji { font-size: 18px; line-height: 1; }
+:root[data-theme="nuit"] .react-emoji { filter: brightness(0.72) saturate(0.8); }
+
+.thread { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.reply-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 14px;
+  background: var(--neutral);
+  color: var(--ink);
+  text-align: left;
+}
+.reply-meta { font-size: 13px; color: var(--ink-2); }
+.reply-text { font-size: 15px; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; }
+.reply[data-mine="true"] .reply-btn { background: var(--repas-soft); }
+
+.react-bar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.react-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 56px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: none;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.react-pick .react-emoji { font-size: 24px; }
+.react-pick[aria-pressed="true"] { border: 2px solid var(--repas-border); background: var(--repas-soft); color: var(--repas-soft-ink); }
+.who-reacted { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 15px; }
+.who-reacted li { display: flex; align-items: center; gap: 10px; }
+.note-full { margin: 0; font-size: 17px; line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; }
+.thread-live { display: flex; flex-direction: column; gap: 12px; }
+.reply-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
