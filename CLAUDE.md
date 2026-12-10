@@ -39,6 +39,7 @@ icons/
 supabase/
   schema.sql         # script complet et rejouable
   migrations/        # migrations appliquées depuis la V2 (additives ; leur contenu est aussi dans schema.sql)
+    _proposition/    # brouillons NON appliqués, en attente du « go » (jamais repris dans schema.sql)
   seed.example.sql   # création du foyer + rattachement des comptes (seed.sql réel : ignoré par git)
   verif_rls.sql      # vérifications des droits par rôle
   test_fixture.sql   # foyer « TEST e2e » + comptes de test (hash du mot de passe seulement)
@@ -56,13 +57,33 @@ package.json         # dépendances de DÉVELOPPEMENT (playwright, bcryptjs) ; l
 - `captures.e2e.mjs` : capture de chaque écran en iPhone 13 et Pixel 7, de jour et de nuit (plein écran, comme l'app installée), dans `test-results/`, à comparer aux maquettes.
 
 ## Utilisateurs et rôles
-- Inscription **fermée**. Les 4 comptes sont créés à la main dans Supabase et rattachés au foyer par le seed.
+- Inscription **fermée**. Les comptes sont créés à la main dans Supabase et rattachés au foyer par le seed. Aujourd'hui 3 comptes : Papa et Maman (`parent`), et **un compte partagé par les grands-parents paternels** (`garde`, affiché « Papi & Mamie »). Un 4e compte est prévu pour la belle-mère (`garde`, procédure ci-dessous).
 - Connexion par **code à 6 chiffres reçu par e-mail** (`signInWithOtp` avec `shouldCreateUser: false`, puis `verifyOtp` type `email`). **Pas de lien magique** : sur iPhone, il ouvrirait Safari et non la PWA installée.
 - Session persistante et rafraîchie automatiquement : on ne revoit **jamais** l'écran de connexion après la première fois. Appeler `navigator.storage.persist()`.
 - Rôles (`household_members.role`) :
   - `parent` : accès complet.
   - `garde` (grands-parents) : saisit tout, notes libres comprises ; modifie ou supprime **uniquement ses propres saisies** ; peut **commenter**, **répondre** et **réagir** sur toutes les saisies ; pas d'accès aux réglages du foyer ni à l'export. Interface simplifiée (voir « Mode garde »).
-- Chaque membre a un `display_name` (« Papa », « Maman », « Mamie », « Papi ») affiché sur chaque saisie : « par Mamie ».
+- Chaque membre a un `display_name` (« Papa », « Maman », « Papi & Mamie ») affiché sur chaque saisie : « par Papi & Mamie ». Deux membres n'ont **jamais** le même nom affiché (sinon « par Mamie » devient ambigu) : la belle-mère sera « Mamie <prénom> ».
+
+### Ajouter un compte (ex. la belle-mère, rôle `garde`)
+Écritures sur la prod : montrer le SQL et attendre l'accord avant chaque étape.
+1. **Créer le compte** : tableau de bord › Authentication › Users › *Add user* › *Create new user*, avec son e-mail et « Auto Confirm User » coché. Le mot de passe demandé est provisoire (remplacé à l'étape 3).
+2. **Rattacher au foyer** avec le rôle `garde` et un nom affiché distinct :
+   ```sql
+   insert into public.household_members (household_id, user_id, role, display_name)
+   select h.id, u.id, 'garde', 'Mamie <prénom>'
+     from public.households h, auth.users u
+    where h.name <> 'TEST e2e' and u.email = '<e-mail>'
+   returning household_id, role, display_name;   -- exactement 1 ligne
+   ```
+3. **Mot de passe aléatoire que personne ne connaît**, comme les 3 autres :
+   ```sql
+   update auth.users
+      set encrypted_password = extensions.crypt(encode(extensions.gen_random_bytes(48), 'base64'), extensions.gen_salt('bf'))
+    where email = '<e-mail>'
+   returning email;                               -- exactement 1 ligne
+   ```
+4. Elle installe la PWA et se connecte avec le **code à 6 chiffres** reçu par e-mail. Vérifier dans l'app : son nom sur une saisie, l'interface garde. Les autres téléphones voient son nom à la prochaine ouverture de l'app.
 
 ## Modèle de données
 Une table `events` unique pour tout ce qui est daté.
@@ -124,7 +145,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 
 ### Alertes de sécurité Supabase
 - `auth_leaked_password_protection` (WARN) : **acceptée**. La protection contre les mots de passe divulgués (HaveIBeenPwned) n'existe qu'à partir du plan Pro ; l'organisation est sur le plan gratuit. Compensations : l'app ne se connecte que par code ; minimum de 16 caractères (minuscules, majuscules, chiffres) réglé dans le tableau de bord (Auth › Providers › Email) ; les comptes réels n'ont pas de mot de passe connu (voir ci-dessous).
-- Comptes réels : leur mot de passe (posé à la création dans le tableau de bord) est à remplacer par un mot de passe aléatoire que personne ne connaît (en attente d'accord). Les seuls mots de passe connus sont ceux des comptes de test (`@clea-test.invalid`, foyer « TEST e2e », dans `.env.test`).
+- Comptes réels : leur mot de passe (posé à la création dans le tableau de bord) a été remplacé le 10 déc. 2026 par un mot de passe aléatoire que personne ne connaît (3 comptes). Tout nouveau compte suit la même règle (procédure « Ajouter un compte »). Les seuls mots de passe connus sont ceux des comptes de test (`@clea-test.invalid`, foyer « TEST e2e », dans `.env.test`).
 - Toute migration sur la prod : plan validé **et** accord explicite pour la migration, SQL montré avant.
 
 ## Synchronisation (le cœur technique)

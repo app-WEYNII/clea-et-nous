@@ -15,8 +15,7 @@ declare
   -- ⚠️ Remplacer ces placeholders par les vrais user_id
   uid_papa  uuid := '00000000-0000-0000-0000-00000000000a';
   uid_maman uuid := '00000000-0000-0000-0000-00000000000b';
-  uid_mamie uuid := '00000000-0000-0000-0000-00000000000c';
-  uid_papi  uuid := '00000000-0000-0000-0000-00000000000d';
+  uid_papi_mamie uuid := '00000000-0000-0000-0000-00000000000c';   -- compte partagé
 
   hh uuid;
 begin
@@ -35,8 +34,8 @@ begin
   insert into public.household_members (household_id, user_id, role, display_name) values
     (hh, uid_papa,  'parent', 'Papa'),
     (hh, uid_maman, 'parent', 'Maman'),
-    (hh, uid_mamie, 'garde',  'Mamie'),
-    (hh, uid_papi,  'garde',  'Papi');
+    (hh, uid_papi_mamie, 'garde', 'Papi & Mamie');   -- un compte partagé
+  -- Un autre membre « garde » s'ajoute plus tard : voir « Ajouter un compte » dans CLAUDE.md.
 
   raise notice 'Foyer créé : %', hh;
 end;
