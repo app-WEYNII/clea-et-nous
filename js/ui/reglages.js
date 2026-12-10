@@ -9,7 +9,7 @@ import { openScreen } from './screen.js';
 import { segmented } from './entries.js';
 import { supabase } from '../auth.js';
 import * as sync from '../sync.js';
-import { parisParts, parisWallToMs, kgInput, parseKg } from '../calc.js';
+import { parisParts, parisWallToMs, kgInput, parseKg, parseCm, weightError, lengthError } from '../calc.js';
 import { getThemeMode, setThemeMode } from '../theme.js';
 import { compressPhoto, uploadPhoto, fillAvatar } from '../photo.js';
 
@@ -71,7 +71,9 @@ export function openReglages(ctx, { onSignOut }) {
   // Poids en kilos à la virgule française (« 3,250 »), enregistré en grammes.
   const weight = input({ type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: '3,250', value: kgInput(baby?.birth_weight_g), 'data-testid': 'reg-poids' });
   weight.addEventListener('blur', () => { const g = parseKg(weight.value); if (g > 0) weight.value = kgInput(g); });
-  const length = input({ type: 'number', inputmode: 'decimal', min: '20', max: '70', step: '0.5', value: baby?.birth_length_cm ?? '', 'data-testid': 'reg-taille' });
+  // Taille en cm, virgule française (« 49,5 »).
+  const cmInput = (v) => (v == null || v === '' ? '' : String(Number(v)).replace('.', ','));
+  const length = input({ type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: '49,5', value: cmInput(baby?.birth_length_cm), 'data-testid': 'reg-taille' });
   const nightStart = input({ type: 'time', value: hh.night_start.slice(0, 5), 'data-testid': 'reg-nuit-debut' });
   const nightEnd = input({ type: 'time', value: hh.night_end.slice(0, 5), 'data-testid': 'reg-nuit-fin' });
   const alert = input({ type: 'number', inputmode: 'decimal', min: '1', max: '8', step: '0.5', value: hh.feeding_alert_hours, 'data-testid': 'reg-alerte' });
@@ -85,7 +87,9 @@ export function openReglages(ctx, { onSignOut }) {
     if (!nightStart.value || !nightEnd.value) { status.textContent = 'Indique le début et la fin de la nuit.'; status.dataset.kind = 'error'; return; }
     if (!display.value.trim()) { status.textContent = 'Indique ton prénom affiché.'; status.dataset.kind = 'error'; return; }
     const grams = parseKg(weight.value);
-    if (grams !== null && !(grams >= 300 && grams <= 7000)) { status.textContent = 'Poids de naissance : entre 0,300 et 7,000 kg (par exemple 3,250).'; status.dataset.kind = 'error'; return; }
+    const cm = parseCm(length.value);
+    const invalid = weightError(grams, 'naissance') || lengthError(cm);
+    if (invalid) { status.textContent = invalid; status.dataset.kind = 'error'; return; }
 
     saveBtn.disabled = true;
     status.textContent = 'Enregistrement…';
@@ -94,7 +98,7 @@ export function openReglages(ctx, { onSignOut }) {
       baby && supabase.from('babies').update({
         birth_at: fromLocalInput(birth.value),
         birth_weight_g: grams,
-        birth_length_cm: length.value === '' ? null : Number(length.value),
+        birth_length_cm: cm,
       }).eq('id', baby.id),
       supabase.from('households').update({
         night_start: nightStart.value, night_end: nightEnd.value, feeding_alert_hours: hours,
@@ -112,7 +116,7 @@ export function openReglages(ctx, { onSignOut }) {
         : 'Pas de connexion : les réglages ne sont pas enregistrés.';
       return;
     }
-    if (baby) Object.assign(baby, { birth_at: fromLocalInput(birth.value), birth_weight_g: grams, birth_length_cm: length.value === '' ? null : Number(length.value) });
+    if (baby) Object.assign(baby, { birth_at: fromLocalInput(birth.value), birth_weight_g: grams, birth_length_cm: cm });
     status.dataset.kind = 'ok';
     status.textContent = 'Réglages enregistrés.';
     sync.notifyContextChange();

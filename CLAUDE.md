@@ -145,7 +145,8 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Confirmation uniquement pour la suppression depuis l'historique.
 - **Mode nuit : la même app en tamisé** (voir `design/DESIGN.md`). Fond `#000`, aucun blanc, les mêmes couleurs par thème mais assourdies. Cette règle **remplace** l'ancienne (« texte ambre ou rouge uniquement »). Automatique selon la plage nuit du foyer ; bascule manuelle Auto / Jour / Nuit dans Réglages › Cet appareil (mémorisée par appareil).
 - Mode jour : fond lin `#F6F1EA`, cartes blanches, sobre.
-- **Poids en kilos** à la virgule française (« 3,250 kg »), saisis et affichés ainsi partout ; stockés en **grammes** (`formatKg`, `kgInput`, `parseKg` dans `calc.js`). La taille reste en cm.
+- **Poids en kilos** à la virgule française (« 3,250 kg »), saisis et affichés ainsi partout ; stockés en **grammes** (`formatKg`, `kgInput`, `parseKg` dans `calc.js`). La taille reste en cm, saisie à la virgule (« 49,5 »).
+- **Limites** (`LIMITS`, `weightError`, `lengthError` dans `calc.js`) : poids de naissance 0,300 – 7,000 kg ; pesées 0,300 – 30,000 kg ; taille 30 – 130 cm (naissance comprise).
 - Libellés avec le prénom : « Cléa s'endort » / « Cléa se réveille », « éveillée depuis… ».
 - L'app est pour la famille : **aucune mention médicale** (pas de « Indicateurs informatifs… »). Une température ≥ 38 °C est mise en évidence, sans commentaire médical.
 - L'app tourne sur **Safari iOS et Chrome Android** : chaque fonction avancée est testée avant usage.

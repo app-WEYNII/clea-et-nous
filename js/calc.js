@@ -796,3 +796,39 @@ export function quotedReply(events, reply) {
   if (!id) return null;
   return events.find((e) => e.id === id && e.type === 'reponse') || null;
 }
+
+// ---------- limites de saisie (poids et taille) ----------
+
+/** Bornes acceptées, en grammes et en centimètres. */
+export const LIMITS = {
+  poidsNaissance: { min: 300, max: 7000 },   // 0,300 – 7,000 kg
+  poidsPesee: { min: 300, max: 30000 },      // 0,300 – 30,000 kg
+  taille: { min: 30, max: 130 },             // cm (naissance et mesures)
+};
+
+/**
+ * Vérifie un poids (grammes, null = non renseigné).
+ * @param {'naissance'|'pesee'} kind
+ * @returns {string|null} message d'erreur, ou null si valable
+ */
+export function weightError(grams, kind = 'pesee') {
+  if (grams === null) return null;
+  const { min, max } = kind === 'naissance' ? LIMITS.poidsNaissance : LIMITS.poidsPesee;
+  if (Number.isFinite(grams) && grams >= min && grams <= max) return null;
+  const label = kind === 'naissance' ? 'Poids de naissance' : 'Poids';
+  return `${label} : entre ${kgInput(min)} et ${kgInput(max)} kg (par exemple 3,250).`;
+}
+
+/** Saisie de taille (« 49,5 », « 49.5 ») → centimètres ; null si vide, NaN si illisible. */
+export function parseCm(text) {
+  const t = String(text ?? '').trim().toLowerCase().replace(/\s+/g, '').replace(/cm$/, '').replace(',', '.');
+  if (!t) return null;
+  return /^\d+(\.\d+)?$/.test(t) ? Number(t) : NaN;
+}
+
+/** Vérifie une taille (cm, null = non renseignée) ; message d'erreur ou null. */
+export function lengthError(cm) {
+  if (cm === null) return null;
+  const { min, max } = LIMITS.taille;
+  return Number.isFinite(cm) && cm >= min && cm <= max ? null : `Taille : entre ${min} et ${max} cm.`;
+}

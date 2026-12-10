@@ -244,7 +244,11 @@ test('parent : réglages (fiche, plage nuit, alerte, prénom), sans mention méd
   await P.page.fill('[data-testid=reg-poids]', '3,25');
   await P.page.locator('[data-testid=reg-poids]').blur();
   assert.equal(await P.page.inputValue('[data-testid=reg-poids]'), '3,250');
-  await P.page.fill('[data-testid=reg-taille]', '49.5');
+  // Taille : 25 cm est refusé (30 – 130 cm), 49,5 à la virgule est accepté.
+  await P.page.fill('[data-testid=reg-taille]', '25');
+  await P.page.click('[data-testid=reg-enregistrer]');
+  await P.page.waitForFunction(() => document.querySelector('[data-testid=reg-statut]')?.textContent === 'Taille : entre 30 et 130 cm.');
+  await P.page.fill('[data-testid=reg-taille]', '49,5');
   await P.page.fill('[data-testid=reg-nuit-debut]', '21:30');
   await P.page.fill('[data-testid=reg-nuit-fin]', '06:45');
   await P.page.fill('[data-testid=reg-alerte]', '2.5');

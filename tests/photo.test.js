@@ -29,3 +29,22 @@ test('poids : kilos à la virgule française, grammes en base', () => {
   assert.ok(Number.isNaN(parseKg('trois')));
   for (const g of [300, 2995, 3250, 7000]) assert.equal(parseKg(kgInput(g)), g, `aller-retour ${g}`);
 });
+
+import { weightError, lengthError, parseCm, LIMITS } from '../js/calc.js';
+
+test('limites : poids de naissance 0,300–7,000 kg, pesées 0,300–30,000 kg, taille 30–130 cm', () => {
+  assert.deepEqual(LIMITS, { poidsNaissance: { min: 300, max: 7000 }, poidsPesee: { min: 300, max: 30000 }, taille: { min: 30, max: 130 } });
+  // naissance
+  for (const g of [300, 3250, 7000, null]) assert.equal(weightError(g, 'naissance'), null, `${g} accepté`);
+  for (const g of [299, 7001, 12000, NaN]) assert.equal(weightError(g, 'naissance'), 'Poids de naissance : entre 0,300 et 7,000 kg (par exemple 3,250).');
+  // pesées : un enfant de 12 kg est accepté, pas un poids de naissance de 12 kg
+  for (const g of [300, 12000, 30000]) assert.equal(weightError(g, 'pesee'), null, `${g} accepté`);
+  for (const g of [299, 30001, NaN]) assert.equal(weightError(g, 'pesee'), 'Poids : entre 0,300 et 30,000 kg (par exemple 3,250).');
+  // taille
+  assert.equal(parseCm('49,5'), 49.5);
+  assert.equal(parseCm('49.5 cm'), 49.5);
+  assert.equal(parseCm(''), null);
+  assert.ok(Number.isNaN(parseCm('4,9,5')));
+  for (const cm of [30, 49.5, 130, null]) assert.equal(lengthError(cm), null, `${cm} accepté`);
+  for (const cm of [29.9, 130.5, 20, NaN]) assert.equal(lengthError(cm), 'Taille : entre 30 et 130 cm.');
+});
