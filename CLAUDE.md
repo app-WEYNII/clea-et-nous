@@ -34,7 +34,7 @@ js/
   sync.js            # file d'envoi, sync delta, Realtime, statut de synchro
   calc.js            # fonctions PURES (aucun accès DOM ni réseau)
   photo.js           # photo du bébé : compression, Storage, cache IndexedDB
-  ui/                # un module par écran ; icons.js : icônes SVG au trait ; notices.js : avis du serveur
+  ui/                # un module par écran ; icons.js : icônes SVG au trait ; notices.js : avis du serveur ; wake-prompt.js : « elle est réveillée ? »
 icons/
 supabase/
   schema.sql         # script complet et rejouable
@@ -201,6 +201,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Carte « Aujourd'hui » (24 h glissantes : repas, pipis, cacas, sommeil) ; pendant la plage nuit, « Cette nuit » (depuis le début de la nuit : repas, pipis, cacas, réveils). Puis les 2 dernières saisies (heure · auteur) et « Tout voir ».
 - Barre flottante : **Tétée / Biberon / Couche / Dodo / +** (Dodo devient « Réveil » quand elle dort).
 - **Bandeau de sommeil** (V2, bloc 0) : tant qu'elle dort, un bandeau indigo permanent au-dessus de la barre : « Sieste 1:12:05 · dormi 58 min · 1 réveil », boutons **Réveillée** (réveil noté, le sommeil continue) / **Rendormie** et **Terminer**. Compteur à la seconde, calculé à partir des heures enregistrées (jamais un minuteur local) : juste après réouverture et identique sur tous les téléphones. Tous les rôles, garde comprise. Un tap sur le texte ouvre la page Sommeil.
+- **« Elle est réveillée ? »** : une tétée (lancée ou passée), un biberon, une couche ou un bain noté **pendant un sommeil, sans réveil ouvert**, n'est jamais bloqué ; son toast (10 s au lieu de 5) demande « Sommeil en cours : elle est réveillée ? » [Noter un réveil] (réveil ouvert à l'heure de la saisie) / [Non, elle dort]. Sans réponse, la question reste dans le bandeau **du téléphone qui a fait la saisie** (« Saisie à 03:12 : réveillée ? Oui / Non », mémorisée dans le `localStorage`) jusqu'à une réponse, la fin du sommeil, l'annulation de la saisie ou un réveil noté ailleurs. Rien n'est demandé si l'heure de la saisie précède l'endormissement ou tombe dans un réveil déjà noté. Tous les rôles. Calcul : `suggestsAwake`, `wakingPrompt`, `pendingWakingPrompt` (`tests/calc-wake-prompt.test.js`) ; interface : `js/ui/wake-prompt.js` ; e2e : `reveil-question.e2e.mjs`.
 - (V2) Bandeau de rappel : « Vitamine D pas encore donnée aujourd'hui » ; un tap l'enregistre.
 
 ## Photo de Cléa (`js/photo.js`)

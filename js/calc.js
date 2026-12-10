@@ -446,6 +446,46 @@ export function openWaking(events, sleep, nowMs) {
   return sleepWakings(events, sleep, nowMs).find((w) => w.end == null)?.event || null;
 }
 
+// ---------- « elle est réveillée ? » après une saisie pendant un sommeil ----------
+
+/** Saisies qui supposent qu'elle est éveillée : tétée, biberon, couche, bain. */
+export function suggestsAwake(e) {
+  return ['tetee', 'biberon', 'couche'].includes(e?.type) || (e?.type === 'soin' && e.data?.soin === 'bain');
+}
+
+/**
+ * Faut-il demander « elle est réveillée ? » pour une saisie faite à atMs ? Renvoie le
+ * sommeil concerné, ou null. Oui si : un sommeil est en cours, atMs tombe pendant ce
+ * sommeil (ni avant l'endormissement, ni dans le futur), aucun réveil n'est ouvert, et
+ * aucun réveil noté ne couvre atMs ni ne commence après (elle a déjà été vue réveillée).
+ * sleepId : ne regarder que ce sommeil (question en attente dans le bandeau).
+ */
+export function wakingPrompt(events, atMs, nowMs, sleepId = null) {
+  const sleep = sleepId
+    ? events.find((e) => e.id === sleepId && isLive(e) && e.type === 'sommeil' && !e.ended_at)
+    : ongoing(events, 'sommeil');
+  if (!sleep || atMs == null || Number.isNaN(atMs)) return null;
+  if (atMs < toMs(sleep.started_at) || atMs > nowMs) return null;
+  const answered = sleepWakings(events, sleep, nowMs)
+    .some((w) => w.end == null || w.start >= atMs || (w.start <= atMs && atMs <= w.end));
+  return answered ? null : sleep;
+}
+
+/**
+ * Question restée sans réponse (bandeau du téléphone qui a fait la saisie) : toujours
+ * d'actualité ? prompt = { sleepId, eventId }. Suit l'heure de la saisie si elle a été
+ * modifiée ; disparaît si la saisie est annulée, si le sommeil se termine, ou si un réveil
+ * a été noté entre-temps (ici ou ailleurs). Renvoie { sleep, atMs } ou null.
+ */
+export function pendingWakingPrompt(events, prompt, nowMs) {
+  if (!prompt?.sleepId || !prompt?.eventId) return null;
+  const entry = events.find((e) => e.id === prompt.eventId);
+  if (!entry || !isLive(entry) || !suggestsAwake(entry)) return null;
+  const atMs = toMs(entry.started_at);
+  const sleep = wakingPrompt(events, atMs, nowMs, prompt.sleepId);
+  return sleep ? { sleep, atMs } : null;
+}
+
 /** Trous (réveils) d'un sommeil, fusionnés s'ils se chevauchent : [[a, b], …]. */
 function wakingGaps(wakings, sleepEnd) {
   const gaps = [];

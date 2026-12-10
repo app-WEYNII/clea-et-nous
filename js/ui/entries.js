@@ -7,12 +7,17 @@ import { h } from './dom.js';
 import { icon } from './icons.js';
 import { openSheet } from './sheet.js';
 import { showToast } from './toast.js';
+import * as wakePrompt from './wake-prompt.js';
 import * as sync from '../sync.js';
 import * as store from '../store.js';
 import { lastEvent, summary24h, atClockTime, formatClock, MINUTE } from '../calc.js';
 import { openHistorique } from './historique.js';
 
-/** Enregistre une saisie (maintenant ou à l'heure choisie), puis le toast « Annuler · Modifier l'heure ». */
+/**
+ * Enregistre une saisie (maintenant ou à l'heure choisie), puis le toast « Annuler ·
+ * Modifier l'heure » ; pendant un sommeil, il demande aussi « elle est réveillée ? »
+ * (tétée, biberon, couche, bain : voir wake-prompt.js).
+ */
 export async function record(ctx, fields, message, atMs = Date.now()) {
   const row = await sync.save({
     baby_id: ctx.babies[0].id,
@@ -22,7 +27,8 @@ export async function record(ctx, fields, message, atMs = Date.now()) {
   showToast({
     message,
     event: row,
-    onUndo: () => sync.softDelete(row.id),
+    question: await wakePrompt.questionFor(ctx, row),
+    onUndo: () => { wakePrompt.forget(row.id); return sync.softDelete(row.id); },
     onChangeTime: (ms) => sync.save({ id: row.id, started_at: new Date(ms).toISOString() }),
   });
   return row;

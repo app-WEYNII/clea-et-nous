@@ -7,6 +7,7 @@ import { icon } from './icons.js';
 import { openSheet } from './sheet.js';
 import { openScreen, currentScreen } from './screen.js';
 import { showToast } from './toast.js';
+import * as wakePrompt from './wake-prompt.js';
 import { segmented, stepper } from './entries.js';
 import * as sync from '../sync.js';
 import * as store from '../store.js';
@@ -63,7 +64,8 @@ export async function startTetee(ctx, sein) {
   showToast({
     message: `Tétée commencée, sein ${SEIN[sein]}`,
     event: row,
-    onUndo: () => sync.softDelete(row.id),
+    question: await wakePrompt.questionFor(ctx, row),
+    onUndo: () => { wakePrompt.forget(row.id); return sync.softDelete(row.id); },
     onChangeTime: async (ms) => {
       const cur = await store.getEvent(row.id);
       if (cur) await sync.save({ id: row.id, ...teteeSetStart(cur, ms) });
@@ -236,7 +238,8 @@ export async function openManualTetee(ctx) {
         showToast({
           message: `Tétée de ${formatDuration(dur)} notée`,
           event: row,
-          onUndo: () => sync.softDelete(row.id),
+          question: await wakePrompt.questionFor(ctx, row),
+          onUndo: () => { wakePrompt.forget(row.id); return sync.softDelete(row.id); },
         });
       },
     }, 'Enregistrer'));

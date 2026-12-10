@@ -6,6 +6,7 @@ import { h } from './dom.js';
 import { atClockTime, formatClock, MINUTE, toMs } from '../calc.js';
 
 const DURATION = 5000;
+const QUESTION_DURATION = 10000; // une question laisse le temps de répondre, à moitié endormi
 let current = null;
 
 /**
@@ -17,8 +18,11 @@ let current = null;
  * @param {(ms: number) => Promise} [opts.onChangeTime] absent : pas de bouton « Modifier l'heure »
  * @param {{ label: string, testid?: string, run: () => Promise<string> }} [opts.extra] action en plus
  *   (« Changer en sieste ») ; run renvoie le message de confirmation.
+ * @param {{ text: string, yes: object, no: object, onClose?: () => void }} [opts.question]
+ *   question à deux réponses (« elle est réveillée ? ») : le toast reste alors 10 s ;
+ *   fermé sans réponse, onClose prévient l'appelant (la question passe dans le bandeau).
  */
-export function showToast({ message, event, baseMs: base, onUndo, onChangeTime, extra }) {
+export function showToast({ message, event, baseMs: base, onUndo, onChangeTime, extra, question }) {
   current?.dismiss();
 
   const text = h('p', { class: 'toast-text', 'data-testid': 'toast-text' }, message);
@@ -29,10 +33,24 @@ export function showToast({ message, event, baseMs: base, onUndo, onChangeTime, 
     : null;
   const actions = h('div', { class: 'toast-actions' }, extraBtn, undo, onChangeTime ? when : null);
   const timerBar = h('div', { class: 'toast-timer' });
+  let questionRow = null;
+  if (question) {
+    const answerBtn = (opt, strong) => h('button', {
+      class: `toast-btn${strong ? ' toast-btn-strong' : ''}`, type: 'button', 'data-testid': opt.testid,
+      onclick: async () => {
+        questionRow?.remove();
+        questionRow = null;
+        await opt.run(); // « Oui » ouvre le toast du réveil, qui remplace celui-ci
+      },
+    }, opt.label);
+    questionRow = h('div', { class: 'toast-question', 'data-testid': 'toast-wake' },
+      h('p', { class: 'toast-question-text' }, question.text),
+      h('div', { class: 'toast-question-actions' }, answerBtn(question.yes, true), answerBtn(question.no, false)));
+  }
   const el = h('div', {
     class: 'toast', role: 'status', 'aria-live': 'polite', 'data-testid': 'toast',
     dataset: { eventId: event.id },
-  }, text, actions, timerBar);
+  }, text, questionRow, actions, timerBar);
 
   let timeout = null;
   const baseMs = base ?? toMs(event.started_at); // les décalages partent de l'heure enregistrée
@@ -55,11 +73,14 @@ export function showToast({ message, event, baseMs: base, onUndo, onChangeTime, 
     clearTimeout(timeout);
     el.remove();
     if (current === handle) current = null;
+    question?.onClose?.();
   }
 
   function finish(msg) {
     text.textContent = msg;
     actions.replaceChildren();
+    questionRow?.remove(); // sans réponse, la question passe dans le bandeau
+    questionRow = null;
     arm(2500);
   }
 
@@ -106,7 +127,7 @@ export function showToast({ message, event, baseMs: base, onUndo, onChangeTime, 
   document.body.append(el);
   // Vibration courte de confirmation (Android ; absente sur iOS, d'où le test).
   if ('vibrate' in navigator) navigator.vibrate(30);
-  arm(DURATION);
+  arm(question ? QUESTION_DURATION : DURATION);
   const handle = { dismiss };
   current = handle;
   return handle;

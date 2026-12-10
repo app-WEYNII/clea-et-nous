@@ -635,6 +635,22 @@ body[data-screen="home"]::after {
 body[data-sleep="on"] .home { padding-bottom: calc(var(--bar-bottom) + var(--bar-h) + 96px); }
 /* Avis et toasts au-dessus du bandeau quand elle dort. */
 body[data-sleep="on"] .toast { bottom: calc(max(var(--sheet-h), var(--bar-bottom) + var(--bar-h) + 76px) + 10px); }
+/* Question restée sans réponse (« Saisie à 03:12 : réveillée ? ») : une ligne au-dessus. */
+.sleep-banner { flex-wrap: wrap; }
+.sb-prompt {
+  display: flex;
+  flex-basis: 100%;
+  order: -1;
+  align-items: center;
+  gap: 6px;
+  padding: 0 0 8px 6px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+}
+.sb-prompt[hidden] { display: none; }
+.sb-prompt-text { flex: 1; min-width: 0; font-size: 14px; font-weight: 700; }
+.sb-prompt .sb-btn { min-height: 44px; }
+body[data-sleep-prompt="on"] .home { padding-bottom: calc(var(--bar-bottom) + var(--bar-h) + 156px); }
+body[data-sleep-prompt="on"] .toast { bottom: calc(max(var(--sheet-h), var(--bar-bottom) + var(--bar-h) + 136px) + 10px); }
 
 /* ---------- Feuilles (panneaux du bas) ---------- */
 .sheet-backdrop {
@@ -938,6 +954,12 @@ body[data-sleep="on"] .toast { bottom: calc(max(var(--sheet-h), var(--bar-bottom
 }
 .toast-btn.toast-btn-extra { background: var(--sommeil-soft); color: var(--sommeil-soft-ink); }
 .toast-btn-strong { flex: none; background: var(--repas-strong); color: var(--repas-strong-ink); }
+/* « Sommeil en cours : elle est réveillée ? » dans le toast d'une saisie. */
+.toast-question { margin: 0 0 10px; padding: 10px; border-radius: 16px; background: var(--sommeil-soft); color: var(--sommeil-soft-ink); }
+.toast-question-text { margin: 0 0 8px; font-size: 15px; font-weight: 700; }
+.toast-question-actions { display: flex; gap: 8px; }
+.toast-question .toast-btn { flex: 1; background: var(--surface); color: var(--sommeil-soft-ink); }
+.toast-question .toast-btn-strong { background: var(--sommeil-strong); color: var(--sommeil-strong-ink); }
 .toast-shifts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .toast-shifts .toast-btn { padding: 0 4px; }
 .toast-exact { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }

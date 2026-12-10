@@ -8,7 +8,7 @@
 import { showToast } from './toast.js';
 import * as sync from '../sync.js';
 import * as store from '../store.js';
-import { ongoing, sleepKind, toMs, endSleepPlan, openWaking } from '../calc.js';
+import { ongoing, sleepKind, toMs, endSleepPlan, openWaking, formatClock } from '../calc.js';
 
 const iso = (ms) => new Date(ms).toISOString();
 export const babyName = (ctx) => ctx.babies[0]?.first_name || 'Bébé';
@@ -69,17 +69,21 @@ export async function endSleep(ctx, sleep, events) {
   return row;
 }
 
-/** « Réveillée » : un réveil s'ouvre pendant le sommeil, qui continue. */
-export async function startWaking(ctx, sleep) {
+/**
+ * « Réveillée » : un réveil s'ouvre pendant le sommeil, qui continue. atMs : heure de début
+ * (celle d'une saisie, « elle est réveillée ? ») ; par défaut maintenant.
+ */
+export async function startWaking(ctx, sleep, atMs = null) {
   const existing = openWaking(await store.listEvents(ctx.householdId), sleep, Date.now());
   if (existing) return existing; // déjà réveillée (noté ailleurs) : rien à faire
   const now = Date.now();
+  const startMs = Math.min(Math.max(atMs ?? now, toMs(sleep.started_at)), now);
   const row = await sync.save({
-    baby_id: sleep.baby_id, type: 'reveil', started_at: iso(Math.max(now, toMs(sleep.started_at))),
+    baby_id: sleep.baby_id, type: 'reveil', started_at: iso(startMs),
     data: { cible: sleep.id },
   });
   showToast({
-    message: 'Réveil noté',
+    message: atMs == null ? 'Réveil noté' : `Réveil noté à ${formatClock(startMs)}`,
     event: row,
     onUndo: () => sync.softDelete(row.id),
     onChangeTime: (ms) => sync.save({ id: row.id, started_at: iso(Math.min(Math.max(ms, toMs(sleep.started_at)), Date.now())) }),

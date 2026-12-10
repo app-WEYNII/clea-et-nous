@@ -14,6 +14,7 @@ import {
 import { openCouche, openBiberon, openPlus } from './entries.js';
 import { openTetee, openTeteeScreen, openManualTetee, SEIN, SEIN_NOM } from './tetee.js';
 import { toggleSommeil, endSleep, startWaking, resumeSleep, babyName, KIND_LABEL } from './sommeil.js';
+import * as wakePrompt from './wake-prompt.js';
 import { openStatDetail, openStats } from './stats.js';
 import { keepAwake } from './wakelock.js';
 import { openHistorique } from './historique.js';
@@ -73,6 +74,7 @@ export function unmountHome() {
   running = null;
   sleepingNow = null;
   delete document.body.dataset.sleep;
+  delete document.body.dataset.sleepPrompt;
   root = null;
 }
 
@@ -96,6 +98,10 @@ async function refresh() {
   sleepingNow = sleeping ? { sleep: sleeping, events } : null;
   root.querySelector('.sleep-banner-slot').replaceChildren(...(sleeping ? [sleepBanner(sleeping)] : []));
   if (sleeping) document.body.dataset.sleep = 'on'; else delete document.body.dataset.sleep;
+  if (!sleeping) {
+    delete document.body.dataset.sleepPrompt;
+    wakePrompt.pending(ctx, events, now); // sommeil terminé : la question en attente s'efface
+  }
   updateChrono();
 }
 
@@ -285,7 +291,18 @@ function sleepBanner(sleep) {
         h('span', { class: 'sb-chrono', 'data-sleep': 'chrono' })),
       h('span', { class: 'sb-detail', 'data-sleep': 'detail' }),
       h('span', { class: 'sr-only', 'data-sleep': 'by' }, by ? `lancé par ${by}` : ''))),
-  h('div', { class: 'sb-actions' }, waking, stop));
+  h('div', { class: 'sb-actions' }, waking, stop),
+  // Question restée sans réponse, sur CE téléphone seulement (voir wake-prompt.js).
+  h('div', { class: 'sb-prompt', 'data-testid': 'sleep-prompt', hidden: true },
+    h('span', { class: 'sb-prompt-text', 'data-sleep': 'prompt' }),
+    h('button', {
+      type: 'button', class: 'sb-btn sb-btn-strong', 'data-testid': 'sleep-prompt-yes',
+      onclick: async () => { await wakePrompt.answer(ctx, true); updateSleepBanner(); },
+    }, 'Oui'),
+    h('button', {
+      type: 'button', class: 'sb-btn', 'data-testid': 'sleep-prompt-no',
+      onclick: async () => { await wakePrompt.answer(ctx, false); updateSleepBanner(); },
+    }, 'Non')));
 }
 
 function updateSleepBanner() {
@@ -314,6 +331,12 @@ function updateSleepBanner() {
       ? `dormi ${formatDuration(st.sleptMs)}${reveils}`
       : `depuis ${formatClock(toMs(sleep.started_at))}`);
   }
+  const ask = wakePrompt.pending(ctx, events, now);
+  const promptEl = el.querySelector('[data-testid=sleep-prompt]');
+  if (promptEl.hidden !== !ask) promptEl.hidden = !ask;
+  if (ask) set('prompt', `Saisie à ${formatClock(ask.atMs)} : réveillée ?`);
+  if (ask) document.body.dataset.sleepPrompt = 'on'; else delete document.body.dataset.sleepPrompt;
+
   const btn = el.querySelector('[data-testid=sleep-waking]');
   const label = awake ? 'Rendormie' : 'Réveillée';
   if (btn.textContent !== label) {
