@@ -1,7 +1,7 @@
 -- =====================================================================
 -- Clea & Nous — vérification des règles d'accès (RLS, droits, index uniques)
 -- Rejouable. Crée un foyer de TEST et 3 faux comptes (@example.invalid),
--- simule chaque rôle, puis supprime tout ce qu'il a créé.
+-- simule chaque rôle, puis supprime tout ce qu'il a créé. 87 tests (bloc B compris).
 -- Résultat : une ligne par test (attendu / obtenu / ok).
 -- =====================================================================
 
@@ -34,6 +34,9 @@ declare
   j1    uuid := gen_random_uuid();  -- « Pas aujourd'hui » de la garde
   j2    uuid := gen_random_uuid();  -- « Pas aujourd'hui » du parent
   c_a   uuid := gen_random_uuid();  -- couche du parent (type figé)
+  m_p   uuid := gen_random_uuid();  -- pesée du parent (bloc B)
+  m_g   uuid := gen_random_uuid();  -- mesure de la garde (bloc B)
+  c_b   uuid := gen_random_uuid();  -- couche du parent (bloc B)
   nb int;
   res text;
   r_test text[] := '{}'; r_att text[] := '{}'; r_obt text[] := '{}';
@@ -977,6 +980,135 @@ begin
   end;
   reset role;
   r_test := r_test || 'RDV sans catégorie, soin inconnu'::text; r_att := r_att || 'rdv 23514, soin 23514'::text; r_obt := r_obt || res;
+
+  -- ======================= CROISSANCE (V2, bloc B) =======================
+  -- events_croissance_check : forme des mesures (au moins une valeur, limites larges). Droits :
+  -- règle générale (la garde ne change que le commentaire des saisies des autres).
+  -- 77. Parent : pesée 3,450 kg
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, data, id) values (hh, b, 'croissance', now(), '{"poids_g":3450}', m_p);
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Parent : pesée 3,450 kg'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+  -- 78. Garde : mesure complète (poids, taille, PC)
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, data, id) values (hh, b, 'croissance', now(), '{"poids_g":3600,"taille_cm":52.5,"perimetre_cm":36}', m_g);
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Garde : mesure complète (poids, taille, PC)'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+  -- 79. Mesure vide, commentaire seul
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    begin insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'croissance', now(), '{}'); res := 'vide accepté'; exception when others then res := 'vide ' || sqlstate; end;
+    begin insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'croissance', now(), '{"commentaire":"x"}'); res := res || ', commentaire seul accepté'; exception when others then res := res || ', commentaire seul ' || sqlstate; end;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Mesure vide, commentaire seul'::text; r_att := r_att || 'vide 23514, commentaire seul 23514'::text; r_obt := r_obt || res;
+
+  -- 80. Poids en texte, poids non entier
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    begin insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'croissance', now(), '{"poids_g":"3450"}'); res := 'texte accepté'; exception when others then res := 'texte ' || sqlstate; end;
+    begin insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'croissance', now(), '{"poids_g":3450.5}'); res := res || ', non entier accepté'; exception when others then res := res || ', non entier ' || sqlstate; end;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Poids en texte, poids non entier'::text; r_att := r_att || 'texte 23514, non entier 23514'::text; r_obt := r_obt || res;
+
+  -- 81. Hors limites : poids 150 g, taille 200 cm, PC 90 cm
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    begin insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'croissance', now(), '{"poids_g":150}'); res := 'poids accepté'; exception when others then res := 'poids ' || sqlstate; end;
+    begin insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'croissance', now(), '{"taille_cm":200}'); res := res || ', taille acceptée'; exception when others then res := res || ', taille ' || sqlstate; end;
+    begin insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'croissance', now(), '{"perimetre_cm":90}'); res := res || ', PC accepté'; exception when others then res := res || ', PC ' || sqlstate; end;
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Hors limites : poids 150 g, taille 200 cm, PC 90 cm'::text; r_att := r_att || 'poids 23514, taille 23514, PC 23514'::text; r_obt := r_obt || res;
+
+  -- 82. Garde : changer le poids de la pesée du parent
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set data = '{"poids_g":4000}' where id = m_p;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  if res = 'accepté' then select case when (data->>'poids_g')::int = 3450 then 'poids inchangé' else 'poids MODIFIÉ' end into res from public.events where id = m_p; end if;
+  r_test := r_test || 'Garde : changer le poids de la pesée du parent'::text; r_att := r_att || 'poids inchangé'::text; r_obt := r_obt || res;
+
+  -- 83. Garde : commenter la pesée du parent
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set data = data || '{"commentaire":"belle prise"}' where id = m_p;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  if res = 'accepté' then select case when data->>'commentaire' = 'belle prise' and (data->>'poids_g')::int = 3450 then 'commentaire posé, poids inchangé' else data::text end into res from public.events where id = m_p; end if;
+  r_test := r_test || 'Garde : commenter la pesée du parent'::text; r_att := r_att || 'commentaire posé, poids inchangé'::text; r_obt := r_obt || res;
+
+  -- 84. Garde : supprimer la pesée du parent
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set deleted_at = now() where id = m_p;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  if res = 'accepté' then select case when deleted_at is null then 'toujours présente' else 'SUPPRIMÉE' end into res from public.events where id = m_p; end if;
+  r_test := r_test || 'Garde : supprimer la pesée du parent'::text; r_att := r_att || 'toujours présente'::text; r_obt := r_obt || res;
+
+  -- 85. Garde : corriger sa propre mesure
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set data = '{"poids_g":3620,"taille_cm":52.5,"perimetre_cm":36}' where id = m_g;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  if res = 'accepté' then select case when (data->>'poids_g')::int = 3620 then 'modifiée' else 'NON modifiée' end into res from public.events where id = m_g; end if;
+  r_test := r_test || 'Garde : corriger sa propre mesure'::text; r_att := r_att || 'modifiée'::text; r_obt := r_obt || res;
+
+  -- 86. Parent : rendre sa pesée invalide (10 g)
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set data = '{"poids_g":10}' where id = m_p;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Parent : rendre sa pesée invalide (10 g)'::text; r_att := r_att || 'refusé (23514)'::text; r_obt := r_obt || res;
+
+  -- 87. Parent : changer une couche en croissance (sans mesure)
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (household_id, baby_id, type, started_at, data, id) values (hh, b, 'couche', now(), '{"pipi":true,"caca":false}', c_b); update public.events set type = 'croissance' where id = c_b;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  r_test := r_test || 'Parent : changer une couche en croissance (sans mesure)'::text; r_att := r_att || 'refusé (23514)'::text; r_obt := r_obt || res;
 
   -- ---------- Résultats puis nettoyage (en postgres) ----------
   reset role;

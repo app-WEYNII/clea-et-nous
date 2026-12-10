@@ -1,6 +1,7 @@
 -- =====================================================================
--- Clea & Nous — V2, bloc B : croissance. PROPOSITION, NON APPLIQUÉE (en attente du « go »).
--- Essai à blanc : supabase/essais/bloc_b_essai_a_blanc.sql (rien ne reste en base).
+-- Clea & Nous — V2, bloc B : croissance. APPLIQUÉE le 10 déc. 2026 (migration « bloc_b_croissance »),
+-- après un essai à blanc conforme (25/25, supabase/essais/bloc_b_essai_a_blanc.sql) et accord.
+-- Contenu repris dans schema.sql ; tests 77 à 87 de verif_rls.sql.
 -- Strictement additive : une contrainte CHECK nouvelle. Aucun DROP d'existant, aucune
 -- policy ni trigger modifié : la règle générale du trigger events_before_write donne déjà
 -- « la garde saisit les pesées et ne modifie que les siennes » (sur la saisie d'un autre,

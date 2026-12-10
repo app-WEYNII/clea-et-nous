@@ -133,8 +133,9 @@ Croissance + courbe SVG. Arbitrages :
 - pas de courbes OMS ;
 - périmètre crânien et écart depuis la dernière pesée (« +180 g en 7 j ») ;
 - CHECK de forme en base (`events_croissance_check`) : essai à blanc 25/25
-  (`supabase/essais/bloc_b_essai_a_blanc.sql`), migration dans
-  `supabase/migrations/_proposition/`, appliquée seulement après le « go ».
+  (`supabase/essais/bloc_b_essai_a_blanc.sql`), migration
+  `supabase/migrations/20261210_bloc_b_croissance.sql`, appliquée le 10 déc. 2026 après le « go » ;
+  `verif_rls.sql` : tests 77 à 87, 87/87 conformes.
 
 ### Bloc C : export (codé le 10 déc. 2026, sans migration)
 Export JSON + impression de la semaine pour le pédiatre (CSS print + `window.print()`). Arbitrages :

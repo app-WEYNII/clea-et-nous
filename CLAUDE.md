@@ -130,6 +130,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Index sur `(household_id, updated_at)` et `(baby_id, type, started_at desc)`.
 - CHECK sur `type` (liste ci-dessus) et sur `role` ; `events_social_check` (cible, longueur des réponses, liste des émojis).
 - Santé (V2, bloc A, appliquée le 10 déc. 2026) : `events_sante_check` (forme des données, limites larges : température nombre de 30 à 45 °C, nom de médicament 1 à 100 caractères, dose ≤ 100, catégorie de RDV et soin dans leur liste, notes ≤ 1000, `reminder_id` UUID) ; `reminders_sante_check` (libellé 1 à 100, dose ≤ 100) ; index `events_one_rappel_saute_par_jour`. **Les limites fines restent dans l'app** (température 34–43 °C). Une clé absente ne passe pas : le CHECK est enveloppé dans `coalesce(…, false)`, car un CHECK à NULL est accepté.
+- Croissance (V2, bloc B, appliquée le 10 déc. 2026) : `events_croissance_check` (au moins une mesure ; poids nombre entier de 200 à 40 000 g, taille 20 à 150 cm, PC 15 à 80 cm ; même enveloppe `coalesce(…, false)`, type JSON vérifié avant toute conversion).
 
 ### RLS
 - Fonctions `is_member(hh uuid)` et `is_parent(hh uuid)` en `security definer stable`, avec `search_path` fixé.
@@ -142,7 +143,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
   - réponses et réactions : **seul leur auteur** les modifie ou les retire, parents compris (le trigger refuse avec 42501) ;
   - **aucune policy delete**.
 - Storage, bucket **privé** `avatars` (JPEG, 100 Ko max) : lecture si membre, dépôt et remplacement (upsert = select + insert + update) si parent, aucune suppression. `private.avatar_household(name)` ne reconnaît que le chemin exact `<household_id>/<baby_id>.jpg` d'un bébé existant.
-- Vérifications par rôle : `supabase/verif_rls.sql` (76 tests, photo, échanges, sommeil et santé compris).
+- Vérifications par rôle : `supabase/verif_rls.sql` (87 tests, photo, échanges, sommeil, santé et croissance compris).
 - Realtime : ajouter `events`, `babies`, `households` et `reminders` à la publication `supabase_realtime`.
 - `push_subscriptions` : aucun droit, et une policy **restrictive** `push_subscriptions_aucun_acces` (refus explicite, appliquée le 10 déc. 2026). **⚠️ La SUPPRIMER le jour où les push sont implémentées** : une policy restrictive s'ajoute (AND) à toutes les autres et bloquerait toute nouvelle policy sur cette table.
 

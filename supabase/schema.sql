@@ -172,6 +172,29 @@ alter table public.reminders add constraint reminders_sante_check check (
   length(btrim(label)) between 1 and 100
   and coalesce(length(dose), 0) <= 100);
 
+-- Croissance (V2, bloc B) : { poids_g?, taille_cm?, perimetre_cm? }, au moins une valeur numérique.
+-- Limites LARGES (fines dans l'app) : poids entier 200 à 40 000 g, taille 20 à 150 cm, PC 15 à 80 cm.
+-- Clé absente ou JSON null = non renseignée. CASE sur jsonb_typeof AVANT toute conversion (l'ordre
+-- d'un AND n'est pas garanti) ; coalesce(…, false) : un CHECK à NULL serait ACCEPTÉ.
+alter table public.events drop constraint if exists events_croissance_check;
+alter table public.events add constraint events_croissance_check check (
+  type <> 'croissance' or coalesce(
+    (case jsonb_typeof(data->'poids_g')
+       when 'number' then (data->'poids_g')::numeric between 200 and 40000
+                          and (data->'poids_g')::numeric = trunc((data->'poids_g')::numeric)
+       when 'null' then true
+       else data->'poids_g' is null end)
+    and (case jsonb_typeof(data->'taille_cm')
+       when 'number' then (data->'taille_cm')::numeric between 20 and 150
+       when 'null' then true
+       else data->'taille_cm' is null end)
+    and (case jsonb_typeof(data->'perimetre_cm')
+       when 'number' then (data->'perimetre_cm')::numeric between 15 and 80
+       when 'null' then true
+       else data->'perimetre_cm' is null end)
+    and 'number' in (jsonb_typeof(data->'poids_g'), jsonb_typeof(data->'taille_cm'), jsonb_typeof(data->'perimetre_cm')),
+  false));
+
 -- ---------------------------------------------------------------------
 -- 3. Index
 -- ---------------------------------------------------------------------
