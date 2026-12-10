@@ -136,8 +136,12 @@ Croissance + courbe SVG. Arbitrages :
   (`supabase/essais/bloc_b_essai_a_blanc.sql`), migration dans
   `supabase/migrations/_proposition/`, appliquée seulement après le « go ».
 
-### Bloc C : export
-Export JSON + impression de la semaine pour le pédiatre (CSS print + `window.print()`).
+### Bloc C : export (codé le 10 déc. 2026, sans migration)
+Export JSON + impression de la semaine pour le pédiatre (CSS print + `window.print()`). Arbitrages :
+- export sans saisies supprimées, réactions ni photo, mais avec notes et commentaires ;
+- impression : 7 derniers jours par défaut, une autre semaine au choix (« jusqu'au ») ;
+  notes incluses ; parents seulement ;
+- import hors périmètre.
 
 ## V3
 Journal et « premières fois » avec photos compressées (Storage), sélecteur multi-bébés, éventuellement push.

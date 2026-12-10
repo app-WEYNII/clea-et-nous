@@ -13,6 +13,8 @@ import * as sync from '../sync.js';
 import { parisParts, parisWallToMs, kgInput, parseKg, parseCm, weightError, lengthError } from '../calc.js';
 import { getThemeMode, setThemeMode } from '../theme.js';
 import { compressPhoto, uploadPhoto, fillAvatar } from '../photo.js';
+import { exportData } from './export.js';
+import { openImpression } from './impression.js';
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -137,7 +139,38 @@ export function openReglages(ctx, { onSignOut }) {
     status,
     saveBtn,
     remindersSection(ctx),
+    exportSection(ctx),
     device);
+}
+
+// ---------- export et impression (parents, bloc C) ----------
+
+function exportSection(ctx) {
+  const status = h('p', { class: 'form-status', role: 'status', 'data-testid': 'reg-export-statut' });
+  const btn = h('button', { type: 'button', class: 'btn btn-neutral btn-wide', 'data-testid': 'reg-export' }, 'Exporter les données (JSON)');
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    status.dataset.kind = '';
+    status.textContent = 'Préparation…';
+    try {
+      const r = await exportData(ctx);
+      status.dataset.kind = 'ok';
+      status.textContent = r.how === 'annule' ? 'Export annulé.'
+        : `${r.name} : ${r.count} saisie${r.count >= 2 ? 's' : ''}${r.how === 'partage' ? ', partagé.' : ', téléchargé.'}`;
+    } catch (err) {
+      status.dataset.kind = 'error';
+      status.textContent = `Export impossible : ${err?.message || err}`;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  return section('Export et impression',
+    h('p', { class: 'field-hint' }, 'Toutes les saisies (notes et commentaires compris, sans les réactions ni la photo), dans un fichier à garder.'),
+    btn,
+    status,
+    h('button', {
+      type: 'button', class: 'btn btn-neutral btn-wide', 'data-testid': 'reg-impression', onclick: () => openImpression(ctx),
+    }, '7 jours pour le pédiatre (impression)'));
 }
 
 // ---------- rappels (parents) ----------

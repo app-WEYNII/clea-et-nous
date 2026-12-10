@@ -1397,3 +1397,140 @@ export function growthSummary(events, baby, nowMs = Infinity) {
     return { kind, series, last: series[series.length - 1] || null, gain: growthGain(series) };
   });
 }
+
+// ---------- export JSON (V2, bloc C) ----------
+// Pour les parents : foyer, membres (nom affiché et rôle, jamais d'e-mail ni d'identifiant
+// de compte), bébé (sans photo), rappels et saisies. Arbitrage du 10 déc. 2026 : SANS les
+// saisies supprimées, les réactions ni la photo ; AVEC les notes, commentaires et réponses.
+
+export const EXPORT_VERSION = 1;
+
+/** Nom du fichier : « clea-et-nous-2026-12-10.json » (jour de Paris). */
+export function exportFileName(nowMs) {
+  const p = parisParts(nowMs);
+  return `clea-et-nous-${p.y}-${String(p.mo).padStart(2, '0')}-${String(p.d).padStart(2, '0')}.json`;
+}
+
+/**
+ * Contenu de l'export.
+ * @param {{ household: object, members: object[], babies: object[], reminders?: object[], events: object[], nowMs: number }} o
+ */
+export function buildExport({ household, members = [], babies = [], reminders = [], events = [], nowMs }) {
+  const name = (userId) => members.find((m) => m.user_id === userId)?.display_name || null;
+  const babyName = (id) => babies.find((b) => b.id === id)?.first_name || null;
+  const saisies = events
+    .filter((e) => !e.deleted_at && e.type !== 'reaction')
+    .sort((a, b) => toMs(a.started_at) - toMs(b.started_at) || String(a.id).localeCompare(String(b.id)))
+    .map((e) => {
+      const { photo_path: _photo, ...data } = e.data || {}; // photo d'une note (V3) : jamais exportée
+      return {
+        id: e.id,
+        type: e.type,
+        bebe: babyName(e.baby_id),
+        debut: e.started_at,
+        fin: e.ended_at ?? null,
+        par: name(e.created_by),
+        data,
+      };
+    });
+  return {
+    application: 'Clea & Nous',
+    format: EXPORT_VERSION,
+    exporte_le: new Date(nowMs).toISOString(),
+    fuseau: 'Europe/Paris',
+    unites: { poids_g: 'grammes', taille_cm: 'centimètres', perimetre_cm: 'centimètres', ml: 'millilitres', celsius: 'degrés Celsius' },
+    foyer: household ? {
+      nom: household.name,
+      nuit_debut: household.night_start,
+      nuit_fin: household.night_end,
+      rappel_repas_heures: household.feeding_alert_hours,
+    } : null,
+    membres: members.map((m) => ({ nom: m.display_name, role: m.role })),
+    bebes: babies.map((b) => ({
+      prenom: b.first_name,
+      naissance: b.birth_at ?? null,
+      poids_naissance_g: b.birth_weight_g ?? null,
+      taille_naissance_cm: b.birth_length_cm ?? null,
+    })),
+    rappels: reminders.map((r) => ({
+      id: r.id, bebe: babyName(r.baby_id), libelle: r.label, dose: r.dose ?? null, heure: r.time_of_day ?? null, actif: Boolean(r.active),
+    })),
+    saisies,
+  };
+}
+
+// ---------- semaine pour le pédiatre (V2, bloc C : impression) ----------
+
+/**
+ * Fin de la période imprimée : maintenant si le dernier jour choisi est aujourd'hui (ou
+ * dans le futur), sinon la fin de ce jour-là (Paris). null si la date est illisible.
+ */
+export function periodEndMs(dateValue, nowMs) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateValue || ''));
+  if (!m) return null;
+  const end = dayBounds({ y: +m[1], mo: +m[2], d: +m[3] }).end - 1;
+  return Math.min(end, nowMs);
+}
+
+/**
+ * Contenu de la page « 7 jours pour le pédiatre » : 7 jours calendaires de Paris se
+ * terminant à endMs (les calculs des stats, rappelés avec cette fin), puis le détail de la
+ * période : températures, médicaments, mesures, RDV (et ceux des 14 jours suivants), soins,
+ * notes et commentaires avec leurs réponses. Réactions et saisies supprimées : jamais.
+ */
+export function weekReport(events, { endMs, nightStart = '20:00', nightEnd = '07:00', baby = null }) {
+  const live = events.filter((e) => !e.deleted_at && e.type !== 'reaction' && (!baby?.id || !e.baby_id || e.baby_id === baby.id));
+  const meals = mealStats(live, endMs);
+  const sleep = sleepStats(live, endMs, nightStart, nightEnd);
+  const diapers = diaperStats(live, endMs);
+  const days = meals.rows.map((r, i) => ({
+    day: r.day,
+    repas: r.repas,
+    tetees: r.tetees,
+    biberons: r.biberons,
+    biberonMl: r.biberonMl,
+    dormiMs: sleep.rows[i].totalMs,
+    nuitMs: sleep.rows[i].nuitMs,
+    siesteMs: sleep.rows[i].siesteMs,
+    reveils: sleep.rows[i].reveils,
+    pipis: diapers.rows[i].pipis,
+    cacas: diapers.rows[i].cacas,
+  }));
+  const from = dayBounds(days[0].day).start;
+  const inPeriod = (e) => { const t = toMs(e.started_at); return t >= from && t <= endMs; };
+  const chrono = (a, b) => toMs(a.started_at) - toMs(b.started_at);
+  const ofType = (type) => live.filter((e) => e.type === type && inPeriod(e)).sort(chrono);
+
+  const replies = new Map();
+  for (const e of live.filter((x) => x.type === 'reponse' && inPeriod(x)).sort(chrono)) {
+    const k = e.data?.cible;
+    if (!replies.has(k)) replies.set(k, []);
+    replies.get(k).push(e);
+  }
+  const withReplies = (e) => ({ event: e, reponses: replies.get(e.id) || [] });
+  const notes = ofType('note').map(withReplies);
+  const commentaires = live
+    .filter((e) => isEntry(e) && e.type !== 'note' && inPeriod(e) && String(e.data?.commentaire || '').trim())
+    .sort(chrono).map(withReplies);
+
+  return {
+    from,
+    to: endMs,
+    days,
+    semaine: {
+      repas: days.reduce((a, d) => a + d.repas, 0),
+      biberonMl: days.reduce((a, d) => a + d.biberonMl, 0),
+      teteeMoyenneMs: meals.teteeMoyenneMs,
+      intervalMoyenMs: meals.intervalMoyenMs,
+      plusLongue: sleep.plusLongue,
+    },
+    temperatures: ofType('temperature'),
+    medicaments: ofType('medicament'),
+    mesures: ofType('croissance'),
+    croissance: growthSummary(live, baby, endMs),
+    rdvs: live.filter((e) => e.type === 'rdv' && toMs(e.started_at) >= from && toMs(e.started_at) <= endMs + 14 * DAY).sort(chrono),
+    soins: ofType('soin'),
+    notes,
+    commentaires,
+  };
+}

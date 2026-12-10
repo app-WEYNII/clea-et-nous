@@ -35,6 +35,8 @@ const PRECACHE = [
   './js/ui/wake-prompt.js',
   './js/ui/sante.js',
   './js/ui/croissance.js',
+  './js/ui/export.js',
+  './js/ui/impression.js',
   './js/ui/reglages.js',
   './js/ui/screen.js',
   './js/ui/sheet.js',

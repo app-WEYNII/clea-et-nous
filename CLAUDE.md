@@ -34,7 +34,7 @@ js/
   sync.js            # file d'envoi, sync delta, Realtime, statut de synchro
   calc.js            # fonctions PURES (aucun accès DOM ni réseau)
   photo.js           # photo du bébé : compression, Storage, cache IndexedDB
-  ui/                # un module par écran ; icons.js : icônes SVG au trait ; notices.js : avis du serveur ; wake-prompt.js : « elle est réveillée ? » ; sante.js : santé (bloc A) ; croissance.js : croissance (bloc B)
+  ui/                # un module par écran ; icons.js : icônes SVG au trait ; notices.js : avis du serveur ; wake-prompt.js : « elle est réveillée ? » ; sante.js : santé (bloc A) ; croissance.js : croissance (bloc B) ; export.js, impression.js : export et impression (bloc C)
 icons/
 supabase/
   schema.sql         # script complet et rejouable
@@ -237,6 +237,12 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Droits : la garde saisit les mesures et ne modifie que les siennes (règle générale du trigger, rien de spécifique).
 - **La croissance n'entre dans aucun total** et ne fait pas démarrer les moyennes des stats (`firstEventMs` l'ignore : une pesée est souvent notée après coup, à la naissance ou au RDV). Calculs : `growthSeries`, `growthGain`, `formatGain`, `ageAt`, `growthSummary` (`tests/calc-croissance.test.js`) ; e2e : `tests/e2e/croissance.e2e.mjs`.
 
+## Export et impression (V2, bloc C : `js/ui/export.js`, `js/ui/impression.js`)
+- Réglages › Export et impression : **parents seulement** (la garde n'a pas l'entrée). Pas de migration : c'est une lecture de la base locale, après un coup d'œil au serveur (3 s au plus), donc possible hors ligne.
+- **Export JSON** (`buildExport`, `exportFileName` dans `calc.js`) : `clea-et-nous-AAAA-MM-JJ.json` ; foyer, membres (nom affiché et rôle), bébé (sans photo), rappels, saisies (id, type, bébé, début, fin, auteur par son nom, data). **Sans** saisies supprimées, réactions ni photo (`data.photo_path` retiré) ; **avec** notes, commentaires et réponses (leur `cible` renvoie à l'id exporté). Jamais d'e-mail ni d'identifiant de compte. Envoi par la feuille de partage (`navigator.canShare` avec un fichier), sinon téléchargement.
+- **« 7 jours pour le pédiatre »** (`weekReport`, `periodEndMs`) : 7 jours calendaires de Paris jusqu'à aujourd'hui, ou jusqu'au jour choisi (« 7 jours, jusqu'au »). Jour par jour (repas, ml, temps dormi nuit / siestes, réveils, pipis, cacas : les calculs des stats rappelés avec la fin de période), puis températures (fièvre en gras), médicaments, croissance, RDV (et ceux des 14 jours suivants), soins, notes et commentaires avec leurs réponses. Aperçu à l'écran (thème du téléphone), impression par `window.print()` : CSS `@media print`, A4, noir sur blanc, seul le rapport. Tests : `tests/calc-export.test.js` ; e2e : `tests/e2e/export-impression.e2e.mjs` (PDF A4 dans `test-results/semaine-pediatre.pdf`).
+- Import (restauration) : **hors périmètre**.
+
 ## Mode garde (rôle `garde`)
 - Barre d'actions : **Biberon / Couche / Dodo / +** (ni tétée ni tire-lait) ; le biberon est l'action forte.
 - Carte Repas sans badge de sein : le dernier repas, tous types confondus.
@@ -245,7 +251,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Peut écrire des notes libres, commenter, répondre et réagir sur toutes les saisies (lecture seule pour le reste de celles des autres).
 - Santé : saisit température, médicament, RDV, soins et mesures de croissance (modifie les siens), « Donnée » et « Pas aujourd'hui » depuis le bandeau ; rappels en lecture seule.
 - Voit la photo de Cléa, mais ne peut pas la changer.
-- Pas d'export ; le bouton rond Réglages n'ouvre que « Cet appareil » (affichage, déconnexion).
+- Ni export ni impression ; le bouton rond Réglages n'ouvre que « Cet appareil » (affichage, déconnexion).
 
 ## PWA
 - `manifest.json` : `name` et `short_name` « Clea & Nous », `lang` « fr », `display` « standalone », `start_url` et `scope` relatifs, couleurs du mode nuit, icônes 192 / 512 + maskable, `apple-touch-icon` 180 dans le HTML.
@@ -254,7 +260,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Dans le HTML, écrire `Clea &amp; Nous`.
 
 ## Hors périmètre (ne pas coder sans demande explicite)
-Notifications push, photos dans les notes (V3), sélecteur multi-bébés dans l'interface (V3, mais `baby_id` présent partout dès maintenant), code d'invitation, librairies de graphiques, frameworks.
+Notifications push, import / restauration d'un export, photos dans les notes (V3), sélecteur multi-bébés dans l'interface (V3, mais `baby_id` présent partout dès maintenant), code d'invitation, librairies de graphiques, frameworks.
 
 ## Feuille de route
 - **V1** (à utiliser dès la maternité) : connexion, foyer, couches, tétée, biberon, tire-lait, sommeil, accueil, timeline modifiable, hors-ligne, mode nuit, mode garde, raccourcis Android, réglages minimum.

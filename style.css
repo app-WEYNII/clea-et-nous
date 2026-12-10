@@ -1520,3 +1520,43 @@ button.reply-quote { text-decoration: underline; text-decoration-color: var(--li
 .croissance .card-chart { gap: 4px; }
 .growth-big { margin: 0; font-size: 30px; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; }
 [data-testid=sante-croissance] .btn-pair { grid-template-columns: 1fr 1fr; margin-top: 8px; }
+
+/* ---------- 7 jours pour le pédiatre (V2, bloc C) : aperçu à l'écran ---------- */
+.print-report { display: flex; flex-direction: column; gap: 16px; margin-top: 12px; padding: 18px 16px; border-radius: 22px; background: var(--surface); }
+.pr-head { display: flex; flex-direction: column; gap: 2px; }
+.pr-h1 { margin: 0 0 4px; font-size: 22px; font-weight: 800; }
+.pr-h2 { margin: 0 0 6px; font-size: 16px; font-weight: 700; }
+.pr-meta { margin: 0; font-size: 14px; }
+.pr-muted, .pr-sub, .pr-empty { color: var(--ink-2); }
+.pr-sub { font-size: 12px; }
+.pr-block { display: block; }
+.pr-empty { margin: 0; font-size: 14px; }
+.pr-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.pr-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.pr-table th, .pr-table td { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.pr-table thead th { font-size: 12px; color: var(--ink-2); font-weight: 600; }
+.pr-table tbody th { font-weight: 700; white-space: nowrap; }
+.pr-week { margin: 8px 0 0; font-size: 13px; color: var(--ink-2); }
+.pr-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0 0 0 18px; font-size: 14px; }
+.pr-replies { margin: 4px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--ink-2); }
+
+/* Impression : seul le rapport, noir sur blanc, A4, quel que soit le thème de l'écran. */
+@media print {
+  @page { size: A4; margin: 12mm; }
+  html, body { background: #fff !important; color: #000 !important; }
+  body > :not([data-screen="impression"]) { display: none !important; }
+  body::before, body::after { display: none !important; } /* fondu sous la barre d'actions de l'accueil */
+  .screen[data-screen="impression"] { position: static; inset: auto; overflow: visible; background: #fff; }
+  .screen[data-screen="impression"] .screen-inner { padding: 0; max-width: none; min-height: 0; }
+  .screen-head, .no-print { display: none !important; }
+  .print-report { margin: 0; padding: 0; gap: 10pt; border-radius: 0; background: #fff; font-size: 10.5pt; }
+  .print-report, .print-report * { color: #000 !important; }
+  .pr-h1 { font-size: 16pt; }
+  .pr-h2 { font-size: 12pt; border-bottom: 1px solid #000; padding-bottom: 2pt; }
+  .pr-table { font-size: 9.5pt; }
+  .pr-table th, .pr-table td { border: 1px solid #888; padding: 3pt 4pt; }
+  .pr-scroll { overflow: visible; }
+  .pr-list { font-size: 10pt; gap: 2pt; }
+  .pr-list li, .pr-table tr { break-inside: avoid; }
+  .pr-h2 { break-after: avoid; }
+}
