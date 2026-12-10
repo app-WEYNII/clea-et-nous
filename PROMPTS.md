@@ -109,8 +109,23 @@ Choix validés : réveil = saisie séparée de type `reveil` (pas un tableau dan
 `events_type_check` supprimée puis recréée dans une transaction pour ajouter `reveil` ;
 fenêtre de 15 min pour la garde (colonne `closed_at`, heure serveur).
 
-### Bloc A : santé
+### Bloc A : santé (plan validé le 10 déc. 2026 ; migration en attente du « go »)
 Température, médicaments + table reminders + bandeau de rappel, RDV, soins.
+Décisions :
+- CHECK de forme en base pour les données de santé (limites larges ; fines dans l'app).
+- Écran Santé depuis « + » ; prochain RDV (7 jours) sur l'accueil.
+- Une heure de rappel par jour ; « dernière prise à HH:MM par X (il y a …) » par médicament,
+  sur l'accueil et l'écran Santé ; rythme hebdomadaire (jours de la semaine) : en option.
+- Gris neutre pour la santé ; la couleur d'alerte est réservée à la fièvre (≥ 38 °C).
+- Anti double dose : une prise fait disparaître le rappel du jour partout ; une 2e prise du
+  même médicament le même jour → « Déjà donné aujourd'hui à 9:02 par Maman. Enregistrer
+  quand même ? » (Playwright parent + garde).
+- Correspondance des prises : reminder_id d'abord ; sinon le nom, sans majuscules, accents
+  ni espaces.
+- RDV futurs : hors de tout calcul existant (tests), dans la journée une fois passés.
+- Bandeau de rappel : « Pas aujourd'hui », enregistré (type rappel_saute) et visible par
+  tous, masque le bandeau pour la journée.
+- Capture Pixel 7 : bandeau sommeil + bandeau rappel affichés ensemble.
 
 ### Bloc B : croissance
 Croissance + courbe SVG.

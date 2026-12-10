@@ -120,6 +120,12 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Storage, bucket **privé** `avatars` (JPEG, 100 Ko max) : lecture si membre, dépôt et remplacement (upsert = select + insert + update) si parent, aucune suppression. `private.avatar_household(name)` ne reconnaît que le chemin exact `<household_id>/<baby_id>.jpg` d'un bébé existant.
 - Vérifications par rôle : `supabase/verif_rls.sql` (60 tests, photo et échanges compris).
 - Realtime : ajouter `events`, `babies` et `households` à la publication `supabase_realtime`.
+- `push_subscriptions` : aucun droit, et une policy **restrictive** `push_subscriptions_aucun_acces` (refus explicite, appliquée le 10 déc. 2026). **⚠️ La SUPPRIMER le jour où les push sont implémentées** : une policy restrictive s'ajoute (AND) à toutes les autres et bloquerait toute nouvelle policy sur cette table.
+
+### Alertes de sécurité Supabase
+- `auth_leaked_password_protection` (WARN) : **acceptée**. La protection contre les mots de passe divulgués (HaveIBeenPwned) n'existe qu'à partir du plan Pro ; l'organisation est sur le plan gratuit. Compensations : l'app ne se connecte que par code ; minimum de 16 caractères (minuscules, majuscules, chiffres) réglé dans le tableau de bord (Auth › Providers › Email) ; les comptes réels n'ont pas de mot de passe connu (voir ci-dessous).
+- Comptes réels : leur mot de passe (posé à la création dans le tableau de bord) est à remplacer par un mot de passe aléatoire que personne ne connaît (en attente d'accord). Les seuls mots de passe connus sont ceux des comptes de test (`@clea-test.invalid`, foyer « TEST e2e », dans `.env.test`).
+- Toute migration sur la prod : plan validé **et** accord explicite pour la migration, SQL montré avant.
 
 ## Synchronisation (le cœur technique)
 - **Jamais de retour silencieux** : quand le serveur refuse une saisie (erreur 42501, 23514…) ou la **neutralise** (le trigger remet des champs à leur valeur d'origine), l'app revient à l'état du serveur **et l'affiche** (avis d'erreur, `js/ui/notices.js`). L'outbox retient les clés réellement modifiées (`touched` : « ended_at », « data.kind »…) ; seules celles-là sont comparées à la ligne renvoyée par le serveur.

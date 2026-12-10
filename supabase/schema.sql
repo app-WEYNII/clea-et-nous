@@ -437,7 +437,13 @@ create policy events_update on public.events
   with check (private.is_member(household_id));
 -- Aucune policy delete : DELETE est impossible (et non accordé).
 
--- push_subscriptions : RLS active, aucune policy → inaccessible aux clients.
+-- push_subscriptions : RLS active, aucun droit accordé, et un refus EXPLICITE (policy
+-- restrictive, qui lève l'alerte Supabase « rls_enabled_no_policy »).
+-- ⚠️ À SUPPRIMER le jour où les notifications push sont implémentées : une policy
+-- restrictive s'ajoute (AND) à toutes les autres et bloquerait toute nouvelle policy.
+drop policy if exists push_subscriptions_aucun_acces on public.push_subscriptions;
+create policy push_subscriptions_aucun_acces on public.push_subscriptions
+  as restrictive for all to anon, authenticated using (false) with check (false);
 
 -- ---------------------------------------------------------------------
 -- 8. Realtime
