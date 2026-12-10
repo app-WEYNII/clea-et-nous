@@ -6,7 +6,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   setup, openApp, cleanTestHousehold, rest, devices, waitStatus, waitRealtime, localEvents,
-  checkLayout, checkNoWhite, openChrono, stopTetee, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
+  checkLayout, checkNoWhite, openChrono, stopTetee, waitChronoAtLeast, waitChronoSince, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
 
 let env, A, B, G;
@@ -28,6 +28,7 @@ after(async () => {
 
 // La carte « Tétée en cours » de l'accueil (présente sur tous les téléphones).
 const LEAD = '[data-testid=chrono] [data-chrono=lead]';
+const TOTAL = '[data-testid=chrono] [data-chrono=total]';
 const chronoId = (page) => page.getAttribute('[data-testid=chrono]', 'data-id');
 const chronoSeconds = async (page) => {
   const t = (await page.textContent('[data-testid=chrono] [data-chrono=total]')).split(':').map(Number);
@@ -39,7 +40,7 @@ const waitText = (page, sel, re) => page.waitForFunction(
 /** Tous les appareils ont vu la fin de la tétée (sinon Tétée ramène au chrono). */
 const allIdle = () => Promise.all([A, B, G].map((x) => x.page.waitForSelector('[data-testid=hero]', { timeout: TIMEOUT })));
 const ongoingOnServer = (type) => rest(env.parent,
-  `events?select=id,data&household_id=eq.${TEST_HOUSEHOLD}&type=eq.${type}&ended_at=is.null&deleted_at=is.null`);
+  `events?select=id,data,started_at&household_id=eq.${TEST_HOUSEHOLD}&type=eq.${type}&ended_at=is.null&deleted_at=is.null`);
 
 test('tétée lancée dans A : le chrono tourne dans B et chez la garde', async () => {
   await A.page.click('[data-testid=action-tetee]');
@@ -52,14 +53,14 @@ test('tétée lancée dans A : le chrono tourne dans B et chez la garde', async 
     await x.page.waitForSelector(`[data-testid=chrono][data-id="${id}"]`, { timeout: TIMEOUT });
     await waitText(x.page, LEAD, /sein gauche/);
   }
-  const s1 = await chronoSeconds(B.page);
-  await B.page.waitForTimeout(2200);
-  const s2 = await chronoSeconds(B.page);
-  assert.ok(s2 >= s1 + 2, `le chrono avance dans B (${s1} s → ${s2} s)`);
+  // Le chrono avance dans B (attente sur un état, pas sur un délai fixe).
+  await waitChronoAtLeast(B.page, TOTAL, (await chronoSeconds(B.page)) + 2);
 
-  // Même horodatage de départ partout : A et B affichent le même temps, à 1 s près.
-  const [a, b] = [await chronoSeconds(A.page), await chronoSeconds(B.page)];
-  assert.ok(Math.abs(a - b) <= 1, `A ${a} s, B ${b} s`);
+  // Même horodatage de départ partout : chaque téléphone affiche le temps écoulé depuis
+  // l'heure de début enregistrée sur le serveur (aucune course entre deux lectures).
+  const [srv] = await ongoingOnServer('tetee');
+  assert.equal(srv?.id, id);
+  for (const x of [A, B]) await waitChronoSince(x.page, TOTAL, Date.parse(srv.started_at));
 
   // Écran maintenu allumé pendant la tétée (Wake Lock demandé)
   assert.notEqual(await A.page.getAttribute('body', 'data-wakelock'), 'off');

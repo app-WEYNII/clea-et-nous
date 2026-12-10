@@ -215,3 +215,20 @@ export async function checkNoDisclaimer(page, name) {
   const txt = await page.evaluate(() => document.body.innerText);
   assert.doesNotMatch(txt, /Indicateurs informatifs|professionnel de santé/, `${name} : mention médicale affichée`);
 }
+
+// ── Chronos (tétée, bandeau de sommeil) : attentes sur un état, jamais sur un délai fixe ──
+// Sur une machine chargée, le minuteur de la page peut prendre du retard sans que le chrono
+// soit faux : on attend l'état voulu (jusqu'à TIMEOUT) au lieu de lire après un délai.
+const chronoFn = ([sel, min, start, tol]) => {
+  const t = document.querySelector(sel)?.textContent || '';
+  const shown = t.split(':').map(Number).reduce((acc, n) => acc * 60 + n, 0);
+  if (start == null) return shown >= min;
+  return Math.abs(shown - (Date.now() - start) / 1000) <= tol;
+};
+/** Le chrono `sel` affiche au moins `min` secondes. */
+export const waitChronoAtLeast = (page, sel, min) =>
+  page.waitForFunction(chronoFn, [sel, min, null, 0], { timeout: TIMEOUT });
+/** Le chrono `sel` affiche, à 1,5 s près, le temps écoulé depuis `startMs` (heure enregistrée
+ *  sur le serveur), mesuré dans la page au même instant que la lecture. */
+export const waitChronoSince = (page, sel, startMs) =>
+  page.waitForFunction(chronoFn, [sel, 0, startMs, 1.5], { timeout: TIMEOUT });

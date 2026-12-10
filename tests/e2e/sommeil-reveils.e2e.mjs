@@ -6,7 +6,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitStatus, waitRealtime, localEvent, waitLocal,
-  checkLayout, checkNoWhite, recordPipi, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
+  checkLayout, checkNoWhite, recordPipi, waitChronoAtLeast, waitChronoSince, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
 
 let env, A, G;
@@ -76,18 +76,18 @@ test('un seul sommeil : la garde, hors ligne, lance « Dodo » pendant que le pa
 test('bandeau : compteur calculé depuis l\'heure enregistrée, identique partout, juste après réouverture', async () => {
   const id = await A.page.getAttribute(BANNER, 'data-id');
   await G.page.waitForSelector(`${BANNER}[data-id="${id}"]`);
-  const s1 = await chronoSeconds(G.page);
-  await G.page.waitForTimeout(2200);
-  const s2 = await chronoSeconds(G.page);
-  assert.ok(s2 >= s1 + 1, `le compteur avance chez la garde (${s1} s → ${s2} s)`);
-  const [a, g] = [await chronoSeconds(A.page), await chronoSeconds(G.page)];
-  assert.ok(Math.abs(a - g) <= 1, `A ${a} s, G ${g} s`);
+  // Attentes sur un état, jamais sur un délai fixe (machine chargée : minuteur en retard).
+  const CHRONO = `${BANNER} [data-sleep=chrono]`;
+  await waitChronoAtLeast(G.page, CHRONO, (await chronoSeconds(G.page)) + 1);
+  // Identique partout : chaque téléphone affiche le temps écoulé depuis l'heure enregistrée.
+  const [srv] = await onServer(`id=eq.${id}&select=started_at`);
+  const startMs = Date.parse(srv.started_at);
+  for (const x of [A, G]) await waitChronoSince(x.page, CHRONO, startMs);
 
   // Fermeture / réouverture de l'app : le compteur reprend au bon temps (pas un minuteur local).
   await G.page.reload();
   await G.page.waitForSelector(`${BANNER}[data-id="${id}"]`, { timeout: TIMEOUT });
-  const [a2, g2] = [await chronoSeconds(A.page), await chronoSeconds(G.page)];
-  assert.ok(Math.abs(a2 - g2) <= 1 && g2 >= g, `après rechargement : A ${a2} s, G ${g2} s`);
+  await waitChronoSince(G.page, CHRONO, startMs);
   assert.match(await G.page.textContent(`${BANNER} [data-sleep=label]`), /Sieste|Nuit/);
   assert.equal((await G.page.textContent('[data-testid=sleep-stop]')).trim(), 'Terminer');
 
