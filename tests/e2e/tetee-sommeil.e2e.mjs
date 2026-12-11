@@ -6,7 +6,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   setup, openApp, cleanTestHousehold, rest, devices, waitStatus, waitRealtime, localEvents,
-  checkLayout, checkNoWhite, openChrono, stopTetee, waitChronoAtLeast, waitChronoSince, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
+  checkLayout, checkNoWhite, openChrono, stopTetee, waitChronoAtLeast, waitChronoSince, waitSettled, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
 
 let env, A, B, G;
@@ -240,10 +240,16 @@ test('sommeil : s\'endort dans A, se réveille dans B, sieste / nuit', async () 
   await B.page.click('[data-testid=action-dodo]');
   await B.page.waitForSelector('[data-testid=sleep][data-state=eveillee]');
   await B.page.click('[data-testid=toast-undo]');
-  // A peut encore afficher « dort » depuis le sommeil précédent : on attend l'état du serveur.
-  const deadline = Date.now() + TIMEOUT;
-  while ((await ongoingOnServer('sommeil')).length !== 1 && Date.now() < deadline) await B.page.waitForTimeout(200);
-  assert.equal((await ongoingOnServer('sommeil')).length, 1);
+  // « 1 sommeil en cours » sur le serveur est vrai deux fois : avant que le réveil n'y arrive, puis
+  // après « Annuler ». On attend donc l'état de B (sommeil rouvert en local, outbox vide : les trois
+  // envois sont arrivés, dans l'ordre), puis on lit le serveur une seule fois.
+  await waitSettled(B.page, (events) => {
+    const s = events.filter((e) => e.type === 'sommeil' && !e.deleted_at)
+      .sort((x, y) => Date.parse(y.started_at) - Date.parse(x.started_at))[0];
+    return Boolean(s) && s.ended_at == null;
+  });
+  const ongoing = await ongoingOnServer('sommeil');
+  assert.equal(ongoing.length, 1, `un seul sommeil en cours sur le serveur : ${JSON.stringify(ongoing)}`);
   await A.page.waitForSelector('[data-testid=sleep][data-state=dort]', { timeout: TIMEOUT });
   await B.page.click('[data-testid=action-dodo]');
   await waitStatus(B.page, 'Synchronisé');

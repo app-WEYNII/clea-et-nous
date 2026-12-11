@@ -132,6 +132,30 @@ export async function localEvent(page, id) {
   return (await localEvents(page)).find((e) => e.id === id);
 }
 
+/**
+ * Attend un état du téléphone, sans délai fixe : `pred(events)` vrai sur les events locaux
+ * (supprimés compris) ET outbox vide. L'event et son entrée d'outbox sont écrits dans la même
+ * transaction : une fois l'état local atteint, une outbox vide garantit que le serveur a reçu
+ * tous les envois, dans l'ordre (aucun état intermédiaire ne peut passer pour l'état final).
+ * `pred` est sérialisé et exécuté dans la page.
+ */
+export async function waitSettled(page, pred, arg) {
+  // page.evaluate attend la promesse (page.waitForFunction, non : une promesse y compte comme vraie).
+  const check = () => page.evaluate(async ([src, a]) => {
+    const db = await new Promise((r) => { const q = indexedDB.open('clea-et-nous'); q.onsuccess = () => r(q.result); });
+    const tx = db.transaction(['events', 'outbox']);
+    const get = (q) => new Promise((r) => { q.onsuccess = () => r(q.result); });
+    const [events, pending] = await Promise.all([get(tx.objectStore('events').getAll()), get(tx.objectStore('outbox').count())]);
+    db.close();
+    return pending === 0 && Boolean((0, eval)(src)(events, a));
+  }, [pred.toString(), arg]);
+  const deadline = Date.now() + TIMEOUT;
+  while (!(await check())) {
+    assert.ok(Date.now() < deadline, 'waitSettled : état local ou outbox vide jamais atteint');
+    await new Promise((ok) => setTimeout(ok, 100));
+  }
+}
+
 /** Attend qu'un event soit (ou ne soit plus) présent en local. */
 export async function waitLocal(page, id, present = true) {
   const deadline = Date.now() + TIMEOUT;
