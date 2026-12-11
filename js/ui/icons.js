@@ -29,6 +29,8 @@ const PATHS = {
   thermometre: '<path d="M10 13.8V5a2 2 0 1 1 4 0v8.8a4 4 0 1 1-4 0z"/><path d="M12 9v8"/>',
   pilule: '<g transform="rotate(-45 12 12)"><rect x="3" y="8" width="18" height="8" rx="4"/><path d="M12 8v8"/><path d="M12 8H7a4 4 0 0 0 0 8h5z" fill="currentColor"/></g>',
   calendrier: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>',
+  // Bouton rond de l'en-tête (bloc D5) : le même calendrier, avec sa grille de jours.
+  agenda: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4M8 13.5h.01M12 13.5h.01M16 13.5h.01M8 17h.01M12 17h.01"/>',
   bain: '<path d="M3 12h18v2a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5z"/><path d="M6 12V6.5a2.5 2.5 0 0 1 5 0M7 19l-1 2M17 19l1 2"/>',
   cordon: '<circle cx="12" cy="12" r="8"/><path d="M12 9.5a2.5 2.5 0 1 0 2.5 2.5"/>',
   ciseaux: '<circle cx="6" cy="7" r="2.5"/><circle cx="6" cy="17" r="2.5"/><path d="M8.2 8.3L20 17M8.2 15.7L20 7"/>',

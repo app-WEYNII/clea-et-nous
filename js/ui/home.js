@@ -20,6 +20,7 @@ import * as wakePrompt from './wake-prompt.js';
 import { openStatDetail, openStats } from './stats.js';
 import { keepAwake } from './wakelock.js';
 import { openHistorique } from './historique.js';
+import { openCalendrier } from './calendrier.js';
 import { openReglages } from './reglages.js';
 import { mountSyncStatus } from './sync-status.js';
 import { fillAvatar } from '../photo.js';
@@ -162,6 +163,10 @@ function header() {
         type: 'button', class: 'round-btn head-btn', 'data-testid': 'open-stats', 'aria-label': 'Stats',
         onclick: () => openStats(ctx),
       }, icon('stats', 21)),
+      h('button', {
+        type: 'button', class: 'round-btn head-btn', 'data-testid': 'open-calendrier', 'aria-label': 'Calendrier',
+        onclick: () => openCalendrier(ctx),
+      }, icon('agenda', 21)),
       settings),
     age,
     status);

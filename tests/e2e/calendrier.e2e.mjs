@@ -40,9 +40,17 @@ const ev = (type, startedAt, data) => restWrite(env.parent, 'POST', 'events', {
   id: type === 'rdv' ? RDV_ID : randomUUID(), household_id: TEST_HOUSEHOLD, baby_id: babyId, type, started_at: startedAt, data,
 });
 
-async function openCal(page) {
-  await page.click('[data-testid=health-card]');
-  await page.click('[data-testid=sante-calendrier]');
+async function openCal(page, via = 'entete') {
+  if (via === 'entete') {
+    // 4e bouton rond (bloc D5), après Journée et Stats, avant Réglages ; tous les rôles.
+    const order = await page.$$eval('.head-btns > button', (b) => b.map((x) => x.dataset.testid));
+    assert.deepEqual(order, ['open-historique', 'open-stats', 'open-calendrier', 'open-reglages']);
+    await checkLayout(page, 'en-tête à 4 boutons');
+    await page.click('[data-testid=open-calendrier]');
+  } else {
+    await page.click('[data-testid=health-card]');
+    await page.click('[data-testid=sante-calendrier]');
+  }
   await page.waitForSelector('[data-testid=screen-calendrier] [data-testid=cal-mois]');
 }
 /** Mois suivant / précédent jusqu'à voir le jour demandé. */
@@ -77,7 +85,7 @@ after(async () => {
 test('accès depuis Santé ; aujourd\'hui sélectionné ; « Prochains RDV » sélectionne le jour du RDV', async () => {
   const p = A.page;
   await p.waitForFunction(() => /Pédiatre/.test(document.querySelector('[data-testid=hc-rdv]')?.textContent || ''), null, { timeout: TIMEOUT });
-  await openCal(p);
+  await openCal(p, 'sante');
   const today = parisKey(Date.now());
   assert.equal(await p.getAttribute(`${day(today)}`, 'data-today'), '');
   assert.equal(await p.getAttribute('[data-testid=cal-jour]', 'data-day'), today);

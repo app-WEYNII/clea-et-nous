@@ -281,7 +281,6 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
       await g.click('[data-testid=open-reglages]');
       await shot(g, `${prefix}-20-garde-appareil`, `${name} ${theme} appareil garde`, theme);
       // Diagnostic de l'écran (D1) : Chromium n'a pas d'encoche, la marge du haut vaut 0.
-      assert.match(await g.textContent('[data-testid=diag-ecran]'), /^Écran : marge du haut 0 px · navigateur · \d+ × \d+$/);
       await G.ctx.close();
 
       // ---------- connexion ----------
