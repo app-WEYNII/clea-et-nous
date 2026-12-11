@@ -32,6 +32,10 @@ Les maquettes de référence sont dans `design/maquettes/*.dc.html`. Ce sont des
 - Sommeil : `#9BA3D6` · doux `#181B2B`
 - Couche : `#7DBAA9` · doux `#14221E`
 
+**Santé** (jour et nuit) : **gris neutre** (texte et texte secondaire du thème). Deux exceptions seulement :
+- **couleur d'alerte** pour la fièvre (≥ 38 °C) et pour deux prises du même médicament le même jour ;
+- **vert « fait »**, dans la carte Santé de l'accueil seulement, pour la valeur de la case médicament quand tout est fait aujourd'hui : « Donnée ✓ » (un rappel donné) et, avec plusieurs rappels, « 2/2 faits ». Vert du thème Couche (`#2F7A68` jour, `#7DBAA9` nuit, variable `--couche`). Exception validée par Luc le 11 déc. 2026 (bloc D2). Rien d'autre en vert : ni « Pas aujourd'hui », ni l'écran Santé, ni le calendrier.
+
 ## Formes et tailles
 - Rayons : cartes 24 à 26 · boutons d'action 20 · barre flottante 28 · pastilles 12 · feuilles 28 (en haut) · boutons d'icône ronds.
 - Texte : chiffre principal 50/700 · chiffres des cartes 30/700 · chrono 84/300 · libellés 14/600 · détails 14–15 · titres d'écran 22–24/700.
@@ -42,7 +46,8 @@ Les maquettes de référence sont dans `design/maquettes/*.dc.html`. Ce sont des
    - En-tête : pastille avec l'initiale, prénom, puis « N jours · tout est à jour ». La deuxième partie suit l'état de la synchro : « tout est à jour », « hors ligne » ou « 3 en attente ». « N jours » se calcule depuis `birth_at` ; si la date est vide, on ne l'affiche pas.
    - Carte Repas : « Dernier repas · il y a · 2 h 10 », badge **PROCHAIN D / Droit**, barre de progression vers `feeding_alert_hours` avec « rappel à 3 h », ligne de détail « Tétée 18 min · par Maman ».
    - Deux cartes Sommeil (« Éveillée » ou « Dort depuis ») et Couche.
-   - Carte « Aujourd'hui » (« Cette nuit » pendant la plage nuit) : 4 pastilles de compteurs sur 24 h glissantes, les 2 dernières saisies (heure · auteur) et un lien « Tout voir ».
+   - Carte Santé (bloc D2) : trois cases côte à côte, Température / médicament du jour / Prochain RDV (libellé 12/600 avec icône 15 px, valeur 18/700, détail 13), séparées par un filet ; un tap ouvre l'écran Santé. Couleurs : voir « Santé » ci-dessus.
+   - Carte « Aujourd'hui » (« Cette nuit » pendant la plage nuit) : 4 pastilles de compteurs sur 24 h glissantes, les 2 dernières saisies (heure · auteur) et un lien « Tout voir ». Pas de lignes santé (elles sont dans la carte Santé).
    - Barre flottante : Tétée / Biberon / Couche / Dodo (le bouton devient « Réveil » quand Cléa dort) / +.
 2. **Nouvelle tétée** (feuille) : deux grandes cartes G et D ; le sein conseillé est rempli et porte un badge « Conseillé ». En bas, un lien « Oublié le chrono ? Noter une tétée passée ».
 3. **Tétée en cours** : chrono total, puis « depuis HH:MM · lancée par X ». Deux cartes G et D avec leur temps et un badge « En cours », « En pause » ou « Changer » ; un tap sur l'autre carte change de sein. Pause et Terminer en bas.
