@@ -147,3 +147,39 @@ test('la garde crée un RDV depuis le calendrier', async () => {
   // Chez le parent : dans « Prochains RDV ».
   await A.page.waitForFunction((n) => document.querySelectorAll('[data-testid=cal-prochain]').length === n, 3, { timeout: TIMEOUT });
 });
+
+test('« Ajouter à mon agenda » : options iPhone (parent), Android (garde), fichier .ics, lien Google', async () => {
+  // Parent (iPhone 13) : Calendrier et partage du fichier.
+  const p = A.page;
+  await p.click(`[data-testid=cal-prochain][data-id="${RDV_ID}"] button`);
+  await p.click(`[data-testid=cal-rdv][data-id="${RDV_ID}"] [data-testid=agenda-ajouter]`);
+  await p.waitForSelector('[data-testid=sheet-agenda]');
+  assert.match(await p.textContent('[data-testid=sheet-agenda] .sheet-sub'), /Bébé test · RDV pédiatre · .*17:15/);
+  assert.equal(await p.locator('[data-testid=agenda-ios]').count(), 1);
+  assert.equal(await p.locator('[data-testid=agenda-android]').count(), 0);
+  await checkLayout(p, 'agenda (iPhone 13)');
+  // Fichier : sans feuille de partage (Chromium de test), il est téléchargé.
+  await p.evaluate(() => { navigator.canShare = undefined; });
+  const [download] = await Promise.all([p.waitForEvent('download'), p.click('[data-testid=agenda-fichier]')]);
+  assert.match(download.suggestedFilename(), new RegExp(`^rdv-pediatre-${RDV_KEY}\\.ics$`));
+  const ics = (await import('node:fs')).readFileSync(await download.path(), 'utf8');
+  assert.match(ics, new RegExp(`UID:${RDV_ID}@clea-et-nous\\r\\n`));
+  assert.match(ics, /SUMMARY:Bébé test · RDV pédiatre\r\n/);
+  assert.match(ics, /DESCRIPTION:Vaccins des 2 mois\r\n/);
+  await p.waitForSelector('[data-testid=sheet-agenda]', { state: 'detached' });
+
+  // Garde (Pixel 7) : sur le RDV du parent, agenda du téléphone, Google Agenda, fichier.
+  const g = G.page;
+  await g.click(`[data-testid=cal-prochain][data-id="${RDV_ID}"] button`);
+  await g.click(`[data-testid=cal-rdv][data-id="${RDV_ID}"] [data-testid=agenda-ajouter]`);
+  await g.waitForSelector('[data-testid=sheet-agenda]');
+  for (const id of ['agenda-android', 'agenda-google', 'agenda-fichier']) assert.equal(await g.locator(`[data-testid=${id}]`).count(), 1, id);
+  assert.equal(await g.locator('[data-testid=agenda-ios]').count(), 0);
+  await checkLayout(g, 'agenda (Pixel 7, garde)');
+  await g.evaluate(() => { window.__opened = []; window.open = (u) => { window.__opened.push(u); return null; }; });
+  await g.click('[data-testid=agenda-google]');
+  const [url] = await g.evaluate(() => window.__opened);
+  const u = new URL(url);
+  assert.equal(u.hostname, 'calendar.google.com');
+  assert.equal(u.searchParams.get('text'), 'Bébé test · RDV pédiatre');
+});

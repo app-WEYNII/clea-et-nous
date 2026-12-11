@@ -3,7 +3,7 @@
 // Seules les requêtes GET de la même origine sont gérées : Supabase (autre origine)
 // n'est donc JAMAIS mis en cache, ni intercepté.
 
-const CACHE = 'clea-et-nous-v19';
+const CACHE = 'clea-et-nous-v20';
 
 // App shell, chemins relatifs au scope du SW (sous-chemin GitHub Pages compatible).
 const PRECACHE = [
@@ -36,6 +36,7 @@ const PRECACHE = [
   './js/ui/sante.js',
   './js/ui/croissance.js',
   './js/ui/calendrier.js',
+  './js/ui/agenda.js',
   './js/ui/export.js',
   './js/ui/impression.js',
   './js/ui/reglages.js',

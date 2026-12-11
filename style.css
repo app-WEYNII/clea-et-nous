@@ -1583,6 +1583,28 @@ button.reply-quote { text-decoration: underline; text-decoration-color: var(--li
   font-weight: 700;
 }
 
+/* « Ajouter à mon agenda » (bloc D4) */
+.agenda-opts { display: flex; flex-direction: column; gap: 10px; }
+.agenda-opt {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 64px;
+  padding: 12px 16px;
+  border: none;
+  border-radius: 18px;
+  background: var(--neutral);
+  color: var(--neutral-ink);
+  font: inherit;
+  text-align: left;
+}
+.agenda-opt-strong { background: var(--ink); color: var(--surface); }
+:root[data-theme="nuit"] .agenda-opt-strong { background: var(--line-strong); color: var(--ink); }
+.agenda-ico { display: flex; flex: none; }
+.agenda-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.agenda-label { font-size: 16px; font-weight: 700; }
+.agenda-hint { font-size: 13px; opacity: 0.8; }
+
 /* Écran Santé */
 .sante { display: flex; flex-direction: column; gap: 14px; }
 .sante-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }

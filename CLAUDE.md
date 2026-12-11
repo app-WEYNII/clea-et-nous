@@ -34,7 +34,7 @@ js/
   sync.js            # file d'envoi, sync delta, Realtime, statut de synchro
   calc.js            # fonctions PURES (aucun accès DOM ni réseau)
   photo.js           # photo du bébé : compression, Storage, cache IndexedDB
-  ui/                # un module par écran ; calendrier.js : calendrier (bloc D3) ; icons.js : icônes SVG au trait ; notices.js : avis du serveur ; wake-prompt.js : « elle est réveillée ? » ; sante.js : santé (bloc A) ; croissance.js : croissance (bloc B) ; export.js, impression.js : export et impression (bloc C)
+  ui/                # un module par écran ; calendrier.js : calendrier (bloc D3) ; agenda.js : « Ajouter à mon agenda » (bloc D4) ; icons.js : icônes SVG au trait ; notices.js : avis du serveur ; wake-prompt.js : « elle est réveillée ? » ; sante.js : santé (bloc A) ; croissance.js : croissance (bloc B) ; export.js, impression.js : export et impression (bloc C)
 icons/
 supabase/
   schema.sql         # script complet et rejouable
@@ -242,6 +242,13 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - **« Prochains RDV »** : tous, sans limite ; un tap sélectionne le jour dans la grille.
 - Calculs en dates murales de Paris (changements d'heure) : `monthGrid`, `calendarMarks`, `calendarDay`, `calendarRange`, `daysUntilLabel`… (`tests/calc-calendrier.test.js`) ; e2e : `tests/e2e/calendrier.e2e.mjs`.
 - Aucune migration : lecture de la base locale, et les RDV créés passent par la saisie existante.
+- **« Ajouter à mon agenda »** (bloc D4, `js/ui/agenda.js`) : bouton sous chaque RDV **à venir** du détail du jour, **tous les rôles** (garde comprise, décision du 11 déc. 2026). Une feuille propose selon le téléphone :
+  - iPhone : « Ouvrir dans Calendrier » (le .ics en lien `data:text/calendar`) et « Partager le fichier » (`navigator.share`, sinon téléchargement) ;
+  - Android : « Agenda du téléphone » (lien `intent:` ACTION_INSERT pré-rempli, avec `browser_fallback_url` vers Google Agenda), « Google Agenda (site) », « Fichier .ics » (l'app Google Agenda n'importe pas les .ics) ;
+  - ailleurs : fichier .ics et Google Agenda.
+  - **Exception à « aucun service tiers »** : le lien Google Agenda ouvre `calendar.google.com` avec le titre, l'heure et les notes du RDV, **seulement sur choix explicite** (accord de Luc du 11 déc. 2026 : le RDV finit dans Google Agenda de toute façon). L'app elle-même ne contacte toujours que Supabase.
+  - Fichier : un VEVENT, heures en UTC, durée 1 h (un RDV n'a pas de fin en base), alerte 1 h avant, `UID` = id de la saisie, texte échappé, lignes repliées à 75 octets (`buildIcs`, `googleCalendarUrl`, `androidCalendarIntent` ; `tests/calc-agenda.test.js`). Une modification ultérieure du RDV ne suit pas dans l'agenda (dit dans la feuille).
+  - **À confirmer sur les vrais téléphones** (Playwright ne peut pas le prouver) : la remise du `data:` à Calendrier sur iPhone (app installée, iOS 26) et l'ouverture de l'agenda par l'`intent:` sur Android. Garder ce qui marche, retirer le reste.
 
 ## Croissance (V2, bloc B : `js/ui/croissance.js`)
 - Saisie depuis « + › Pesée / mesure » (tous les rôles) : poids en kg à la virgule, taille et périmètre crânien en cm, date (aujourd'hui par défaut, jamais dans le futur) ; une seule valeur suffit. Toast « Pesée enregistrée · 3,400 kg (+180 g en 7 j) », sans « Modifier l'heure » (la date se règle dans la saisie) ; modification depuis la journée ou l'écran Croissance (date comprise).

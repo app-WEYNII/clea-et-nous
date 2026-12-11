@@ -1742,3 +1742,116 @@ export function daysUntilLabel(ms, nowMs) {
   if (diff === 1) return 'demain';
   return `dans ${diff}${NBSP}jours`;
 }
+
+// ---------- « Ajouter à mon agenda » (bloc D4) : fichier .ics, lien Android, lien Google ----------
+// Un RDV n'a pas de durée en base : 1 h dans l'agenda, avec une alerte 1 h avant.
+
+export const AGENDA_DURATION = HOUR;
+
+/** « Cléa · RDV pédiatre », « Cléa · rendez-vous » (autre). */
+export function agendaTitle(rdv, babyName = '') {
+  const c = rdv.data?.categorie;
+  const what = c && c !== 'autre' ? `RDV ${RDV_LABEL[c]}` : 'rendez-vous';
+  return babyName ? `${babyName} · ${what}` : cap1(what);
+}
+const cap1 = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** Horodatage iCalendar en UTC : « 20261230T161500Z ». */
+export function icsDate(ms) {
+  return new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+}
+
+/** Texte iCalendar : antislash, point-virgule, virgule et retours à la ligne échappés. */
+export function icsText(s) {
+  return String(s ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+}
+
+/** Ligne repliée à 75 octets (UTF-8), sans couper un caractère : suite précédée d'une espace. */
+export function icsFold(line) {
+  const enc = new TextEncoder();
+  const out = [];
+  let cur = '';
+  let bytes = 0;
+  for (const ch of line) {
+    const n = enc.encode(ch).length;
+    const max = out.length ? 74 : 75; // la suite commence par une espace
+    if (bytes + n > max) { out.push(cur); cur = ''; bytes = 0; }
+    cur += ch;
+    bytes += n;
+  }
+  out.push(cur);
+  return out.join('\r\n ');
+}
+
+/**
+ * Fichier .ics d'un RDV (un VEVENT, heure en UTC, alerte 1 h avant). UID = id de la saisie :
+ * l'ajouter deux fois peut mettre à jour l'événement au lieu de le dupliquer (selon l'agenda).
+ */
+export function buildIcs(rdv, { babyName = '', nowMs = Date.now() } = {}) {
+  const start = toMs(rdv.started_at);
+  const title = agendaTitle(rdv, babyName);
+  const notes = String(rdv.data?.notes || '').trim();
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Clea et Nous//RDV//FR',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'BEGIN:VEVENT',
+    `UID:${rdv.id}@clea-et-nous`,
+    `DTSTAMP:${icsDate(nowMs)}`,
+    `DTSTART:${icsDate(start)}`,
+    `DTEND:${icsDate(start + AGENDA_DURATION)}`,
+    `SUMMARY:${icsText(title)}`,
+    notes ? `DESCRIPTION:${icsText(notes)}` : null,
+    'BEGIN:VALARM',
+    'ACTION:DISPLAY',
+    `DESCRIPTION:${icsText(title)}`,
+    'TRIGGER:-PT1H',
+    'END:VALARM',
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].filter(Boolean);
+  return `${lines.map(icsFold).join('\r\n')}\r\n`;
+}
+
+/** Nom du fichier : « rdv-pediatre-2026-12-30.ics ». */
+export function icsFileName(rdv) {
+  return `rdv-${rdv.data?.categorie || 'autre'}-${dayKey(parisDay(toMs(rdv.started_at)))}.ics`;
+}
+
+/** Lien Google Agenda (création pré-remplie). Ouvre le site de Google : seulement sur choix explicite. */
+export function googleCalendarUrl(rdv, babyName = '') {
+  const start = toMs(rdv.started_at);
+  const q = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: agendaTitle(rdv, babyName),
+    dates: `${icsDate(start)}/${icsDate(start + AGENDA_DURATION)}`,
+    ctz: 'Europe/Paris',
+  });
+  const notes = String(rdv.data?.notes || '').trim();
+  if (notes) q.set('details', notes);
+  return `https://calendar.google.com/calendar/render?${q}`;
+}
+
+/**
+ * Android : « nouvel événement » de l'agenda du téléphone, pré-rempli (Intent ACTION_INSERT,
+ * extras beginTime / endTime / title / description). Si aucune app ne répond, Chrome suit
+ * browser_fallback_url (le lien Google Agenda).
+ */
+export function androidCalendarIntent(rdv, babyName = '', fallbackUrl = googleCalendarUrl(rdv, babyName)) {
+  const start = toMs(rdv.started_at);
+  const enc = encodeURIComponent;
+  const notes = String(rdv.data?.notes || '').trim();
+  return [
+    'intent:#Intent',
+    'action=android.intent.action.INSERT',
+    'type=vnd.android.cursor.item/event',
+    `l.beginTime=${start}`,
+    `l.endTime=${start + AGENDA_DURATION}`,
+    `S.title=${enc(agendaTitle(rdv, babyName))}`,
+    notes ? `S.description=${enc(notes)}` : null,
+    `S.browser_fallback_url=${enc(fallbackUrl)}`,
+    'end',
+  ].filter(Boolean).join(';');
+}

@@ -244,6 +244,10 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
       await p.click('[data-testid=cal-prochain] button');
       await p.waitForSelector('[data-testid=cal-jour] [data-testid=cal-rdv]');
       await shot(p, `${prefix}-29b-calendrier-rdv`, `${name} ${theme} calendrier, jour du RDV`, theme);
+      await p.click('[data-testid=cal-rdv] [data-testid=agenda-ajouter]');
+      await p.waitForSelector('[data-testid=sheet-agenda]');
+      await shot(p, `${prefix}-29d-agenda`, `${name} ${theme} ajouter à mon agenda`, theme);
+      await closeSheet(p);
       await p.evaluate(() => document.querySelector('.screen').scrollTo(0, 10_000));
       await shot(p, `${prefix}-29c-calendrier-bas`, `${name} ${theme} calendrier (bas)`, theme);
       await back(p);

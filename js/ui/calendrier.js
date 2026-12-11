@@ -10,6 +10,7 @@ import { icon } from './icons.js';
 import { openScreen } from './screen.js';
 import { openRdv } from './sante.js';
 import { openEventEdit } from './historique.js';
+import { addToAgenda } from './agenda.js';
 import * as sync from '../sync.js';
 import * as store from '../store.js';
 import {
@@ -119,7 +120,14 @@ function rdvRow(ctx, e, now) {
   const by = authorName(ctx, e);
   return row('cal-rdv', 'calendrier', `RDV ${RDV_LABEL[e.data?.categorie] || 'autre'} · ${formatClock(t)}`,
     [t > now ? daysUntilLabel(t, now) : null, e.data?.notes, by ? `par ${by}` : null].filter(Boolean).join(' · '),
-    { onclick: () => openEventEdit(ctx, e), attrs: { 'data-id': e.id } });
+    {
+      onclick: () => openEventEdit(ctx, e),
+      attrs: { 'data-id': e.id },
+      // RDV à venir : vers l'agenda du téléphone (tous les rôles).
+      extra: t > now ? h('button', {
+        type: 'button', class: 'cal-ics', 'data-testid': 'agenda-ajouter', onclick: () => addToAgenda(ctx, e),
+      }, icon('calendrier', 18), 'Ajouter à mon agenda') : null,
+    });
 }
 
 function reminderRow(ctx, st) {
