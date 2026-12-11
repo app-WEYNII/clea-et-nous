@@ -31,6 +31,26 @@ function fromLocalInput(v) {
   return m ? new Date(parisWallToMs(+m[1], +m[2], +m[3], +m[4], +m[5])).toISOString() : null;
 }
 
+/**
+ * Diagnostic de l'écran (bloc D1, provisoire) : marge réservée en haut par le téléphone
+ * (safe-area-inset-top), app installée ou non, version d'iOS. Sert à vérifier sur l'iPhone
+ * pourquoi l'heure et la batterie chevauchent l'en-tête.
+ */
+function screenInfo() {
+  const probe = h('div', { style: 'position:fixed;top:0;left:0;width:1px;height:env(safe-area-inset-top, 0px);visibility:hidden;pointer-events:none' });
+  document.body.append(probe);
+  const inset = Math.round(probe.getBoundingClientRect().height);
+  probe.remove();
+  const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const ios = /OS (\d+)_(\d+)(?:_(\d+))? like Mac OS X/.exec(navigator.userAgent);
+  return [
+    `marge du haut ${inset} px`,
+    installed ? 'app installée' : 'navigateur',
+    ios ? `iOS ${ios[1]}.${ios[2]}${ios[3] ? `.${ios[3]}` : ''}` : null,
+    `${innerWidth} × ${innerHeight}`,
+  ].filter(Boolean).join(' · ');
+}
+
 function field(label, input, hint) {
   return h('label', { class: 'field' },
     h('span', { class: 'field-label' }, label),
@@ -61,7 +81,8 @@ export function openReglages(ctx, { onSignOut }) {
         const warn = pending ? `\n${pending} saisie(s) pas encore envoyée(s) seront perdues.` : '';
         if (confirm(`Se déconnecter de ce téléphone ?${warn}`)) { screen.close(); onSignOut(); }
       },
-    }, icon('sortie', 20), 'Se déconnecter'));
+    }, icon('sortie', 20), 'Se déconnecter'),
+    h('p', { class: 'field-hint', 'data-testid': 'diag-ecran' }, `Écran : ${screenInfo()}`));
 
   if (!parent) {
     screen.body.append(device);

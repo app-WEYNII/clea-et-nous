@@ -210,6 +210,21 @@
 /* ---------- Base ---------- */
 *, *::before, *::after { box-sizing: border-box; }
 
+/* Zone de la barre d'état (heure, réseau, batterie) : une bande de la couleur du fond, fixe,
+   pour que rien de ce qui défile ne passe sous l'heure. Au-dessus des écrans (15), sous les
+   feuilles (20). Sans encoche ni barre d'état superposée, sa hauteur est nulle. */
+body::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 16;
+  height: var(--safe-top);
+  background: var(--bg);
+  pointer-events: none;
+}
+
 html, body {
   margin: 0;
   background: var(--bg);

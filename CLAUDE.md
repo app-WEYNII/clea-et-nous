@@ -259,6 +259,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - `shortcuts` (Android) : Biberon, Couche, Dodo, Tétée → `./?action=…`. Au démarrage, l'app lit le paramètre et ouvre directement la saisie.
 - `sw.js` : réseau d'abord avec repli sur le cache (comme mes autres PWA). Précache de l'app shell **et** de `vendor/supabase.js`. Les URL `./?action=*` sont servies depuis le cache hors ligne. **Ne jamais mettre en cache les requêtes vers Supabase.**
 - Dans le HTML, écrire `Clea &amp; Nous`.
+- **Zone de la barre d'état (bloc D1)** : en-têtes décalés de `env(safe-area-inset-top)` (`--safe-top`), et une bande fixe couleur de fond (`body::before`, z-index 16 : au-dessus des écrans, sous les feuilles) masque ce qui défile sous l'heure. Diagnostic **provisoire** dans Réglages › Cet appareil (« Écran : marge du haut 47 px · app installée · iOS 26.6 ») : à retirer une fois le chevauchement réglé sur iPhone. iOS 26.1+ peut renvoyer une marge nulle alors que la page passe sous la barre d'état ; le correctif suivant (retirer `apple-mobile-web-app-status-bar-style`) impose de **supprimer et réinstaller la PWA** (données locales perdues, nouvelle connexion) : à décider avec Luc avant.
 
 ## Hors périmètre (ne pas coder sans demande explicite)
 Notifications push, import / restauration d'un export, photos dans les notes (V3), sélecteur multi-bébés dans l'interface (V3, mais `baby_id` présent partout dès maintenant), code d'invitation, librairies de graphiques, frameworks.
