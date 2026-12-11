@@ -6,7 +6,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   setup, openApp, cleanTestHousehold, rest, waitStatus, waitRealtime, waitLocal,
-  localEvents, recordPipi, notReloaded, TEST_HOUSEHOLD, TIMEOUT,
+  localEvents, recordPipi, notReloaded, restWrite, waitSettled, TEST_HOUSEHOLD, TIMEOUT,
 } from './helpers.mjs';
 
 let env, A, B;
@@ -136,4 +136,49 @@ test('5. un écho du serveur arrivé en retard n\'écrase pas une version plus r
   assert.equal(r.changed, 0, 'la ligne périmée est ignorée');
   assert.equal(r.caca, true, 'B garde la version la plus récente');
   assert.ok(r.same);
+});
+
+test('6. une modification locale pas encore envoyée n\'est ni écrasée ni perdue par un écho du serveur', async () => {
+  // B (hors ligne) modifie sa couche ; pendant ce temps A la modifie sur le serveur. L'écho de A
+  // est PLUS RÉCENT que la copie locale de B (qui garde l'ancien updated_at) : seule l'outbox protège.
+  const { id } = await B.page.evaluate(async () => {
+    const store = await import('./js/store.js');
+    const sync = await import('./js/sync.js');
+    const ctx = await store.metaGet('context');
+    const babyId = ctx?.babies?.[0]?.id ?? ctx?.babyId
+      ?? (await store.listEvents(ctx.householdId)).find((e) => e.baby_id)?.baby_id;
+    const row = await sync.save({ type: 'couche', baby_id: babyId, started_at: new Date().toISOString(), data: { pipi: true, caca: false } });
+    return { id: row.id };
+  });
+  await waitSettled(B.page, (events, id) => events.some((e) => e.id === id && !e._pending), id);
+
+  await B.ctx.setOffline(true);
+  await waitStatus(B.page, 'Hors ligne');
+  await B.page.evaluate(async (id) => {
+    const sync = await import('./js/sync.js');
+    await sync.save({ id, data: { pipi: true, caca: true } });
+  }, id);
+
+  await restWrite(env.parent, 'PATCH', `events?id=eq.${id}`, { data: { pipi: true, caca: false, commentaire: 'modifié par A' } });
+  const [echo] = await rest(env.parent, `events?select=*&id=eq.${id}`);
+
+  const r = await B.page.evaluate(async ([echo]) => {
+    const store = await import('./js/store.js');
+    const before = await store.getEvent(echo.id);
+    const changed = await store.applyRemote([echo]);
+    const after = await store.getEvent(echo.id);
+    const queued = (await store.outboxList()).find((e) => e.id === echo.id);
+    return { echoNewer: echo.updated_at > before.updated_at, changed, caca: after.data.caca, pending: after._pending, queuedCaca: queued?.row?.data?.caca };
+  }, [echo]);
+  assert.ok(r.echoNewer, `l'écho est plus récent que la copie locale : ${JSON.stringify(r)}`);
+  assert.equal(r.changed, 0, 'l\'écho est ignoré tant que la modification attend dans l\'outbox');
+  assert.equal(r.caca, true, 'la copie locale garde la modification de B');
+  assert.equal(r.pending, true);
+  assert.equal(r.queuedCaca, true, 'la modification est toujours dans l\'outbox');
+
+  await B.ctx.setOffline(false);
+  await waitSettled(B.page, (events, id) => events.some((e) => e.id === id && !e._pending && e.data.caca === true), id);
+  const [server] = await rest(env.parent, `events?select=data&id=eq.${id}`);
+  assert.equal(server.data.caca, true, 'la modification de B est arrivée au serveur (dernière écriture gagne)');
+  await waitSettled(A.page, (events, id) => events.some((e) => e.id === id && e.data.caca === true), id);
 });
