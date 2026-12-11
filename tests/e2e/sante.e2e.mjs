@@ -71,8 +71,9 @@ test('bandeau de rappel chez les deux ; la garde donne la vitamine → le rappel
   const rows = await untilServer(`type=eq.medicament&deleted_at=is.null&select=created_by,data`, (r) => r.length === 1);
   assert.equal(rows[0].created_by, env.garde.user.id);
   assert.equal(rows[0].data.reminder_id, VITD);
-  // Accueil du parent : la dernière prise, par qui.
-  await waitText(A.page, '[data-testid=home-med]', /Vitamine D \(e2e\) · dernière prise à \d{2}:\d{2} par Garde test/);
+  // Carte Santé du parent : donnée, à quelle heure, par qui.
+  await waitText(A.page, '[data-testid=hc-med]', /Vitamine D \(e2e\)Donnée ✓\d{2}:\d{2} · Garde test/);
+  assert.equal(await A.page.getAttribute('[data-testid=hc-med]', 'data-ok'), 'true');
 });
 
 test('2e prise du parent le même jour : avertissement, Annuler, puis « Enregistrer quand même »', async () => {
@@ -95,10 +96,10 @@ test('2e prise du parent le même jour : avertissement, Annuler, puis « Enregis
   await give();
   await A.page.click('[data-testid=dose-confirm]');
   await untilServer('type=eq.medicament&deleted_at=is.null&select=id', (r) => r.length === 2);
-  // Deux prises aujourd'hui : en couleur d'alerte, sur l'accueil.
-  await A.page.waitForSelector('[data-testid=home-med] [data-testid=double-dose]', { timeout: TIMEOUT });
-  assert.match(await A.page.textContent('[data-testid=double-dose]'), /2 prises aujourd'hui/);
-  await G.page.waitForSelector('[data-testid=home-med] [data-testid=double-dose]', { timeout: TIMEOUT });
+  // Deux prises aujourd'hui : en couleur d'alerte, sur la carte Santé de l'accueil.
+  await A.page.waitForSelector('[data-testid=hc-med][data-alert=true]', { timeout: TIMEOUT });
+  assert.match(await A.page.textContent('[data-testid=hc-med]'), /2 prises\s*aujourd'hui/);
+  await G.page.waitForSelector('[data-testid=hc-med][data-alert=true]', { timeout: TIMEOUT });
 });
 
 test('« Pas aujourd\'hui » de la garde masque le bandeau chez le parent ; visible dans la journée', async () => {
@@ -108,7 +109,10 @@ test('« Pas aujourd\'hui » de la garde masque le bandeau chez le parent ; visi
   await waitText(G.page, '[data-testid=toast-text]', /Fer \(e2e\) : pas aujourd'hui/);
   await A.page.waitForSelector(BANNER(FER), { state: 'detached', timeout: TIMEOUT });
   await untilServer(`type=eq.rappel_saute&deleted_at=is.null&select=data`, (r) => r.length === 1 && r[0].data.reminder_id === FER);
-  await waitText(A.page, '[data-testid=home-med]', /Fer \(e2e\) : pas aujourd'hui · par Garde test/);
+  // Écran Santé (ouvert par un tap sur la carte) : « pas aujourd'hui », par qui.
+  await A.page.click('[data-testid=health-card]');
+  await waitText(A.page, '[data-testid=sante-med]', /Fer \(e2e\).*pas aujourd'hui par Garde test/);
+  await A.page.click('[data-testid=screen-back]');
   await A.page.click('[data-testid=open-historique]');
   try {
     await waitText(A.page, '[data-testid=tl-item][data-type=rappel_saute]', /Fer \(e2e\) : pas aujourd'hui/);
@@ -129,17 +133,18 @@ test('température : limites de l\'app, fièvre mise en évidence (accueil, jour
   await A.page.fill('[data-testid=temp-valeur]', '38,4');
   await A.page.click('[data-testid=temp-save]');
   await waitText(A.page, '[data-testid=toast-text]', /Température 38,4\s°C enregistrée/);
-  await A.page.waitForSelector('[data-testid=home-temp][data-fever="true"]');
-  const color = (page, sel) => page.$eval(sel, (el) => getComputedStyle(el.querySelector('.health-text')).color);
+  await A.page.waitForSelector('[data-testid=hc-temp][data-fever="true"]');
+  assert.match((await A.page.textContent('[data-testid=hc-temp]')).replace(/\u00a0/g, ' '), /38,4 °Cà \d{2}:\d{2}/);
+  const color = (page, sel) => page.$eval(sel, (el) => getComputedStyle(el.querySelector('.hc-v')).color);
   const alert = await A.page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--alert').trim());
-  assert.equal(await color(A.page, '[data-testid=home-temp]'), hexToRgb(alert), 'en couleur d\'alerte');
-  await G.page.waitForSelector('[data-testid=home-temp][data-fever="true"]', { timeout: TIMEOUT });
+  assert.equal(await color(A.page, '[data-testid=hc-temp]'), hexToRgb(alert), 'en couleur d\'alerte');
+  await G.page.waitForSelector('[data-testid=hc-temp][data-fever="true"]', { timeout: TIMEOUT });
   await A.page.click('[data-testid=open-historique]');
   await A.page.waitForSelector('[data-testid=tl-item][data-type=temperature][data-fever="true"]');
   await A.page.click('[data-testid=screen-back]');
 });
 
-test('RDV futur : sur l\'accueil (7 jours), ni dans la journée ni dans les dernières saisies', async () => {
+test('RDV futur : sur la carte Santé, ni dans la journée ni dans les dernières saisies', async () => {
   await openPlus(A.page);
   await A.page.click('[data-testid=sante-rdv]');
   await A.page.fill('[data-testid=rdv-date]', parisDate(1));
@@ -147,8 +152,8 @@ test('RDV futur : sur l\'accueil (7 jours), ni dans la journée ni dans les dern
   await A.page.fill('[data-testid=rdv-notes]', 'Visite du mois');
   await A.page.click('[data-testid=rdv-save]');
   await waitText(A.page, '[data-testid=toast-text]', /RDV pédiatre noté · demain 10:30/);
-  await waitText(A.page, '[data-testid=next-rdv]', /Prochain RDV : pédiatre demain 10:30/);
-  await waitText(G.page, '[data-testid=next-rdv]', /Prochain RDV : pédiatre demain 10:30/);
+  await waitText(A.page, '[data-testid=hc-rdv]', /Prochain RDVPédiatredemain 10:30/);
+  await waitText(G.page, '[data-testid=hc-rdv]', /Prochain RDVPédiatredemain 10:30/);
   assert.equal(await A.page.locator('[data-testid=recent][data-type=rdv]').count(), 0);
   await A.page.click('[data-testid=open-historique]');
   await A.page.waitForSelector('[data-testid=timeline]');

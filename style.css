@@ -1472,25 +1472,23 @@ button.reply-quote { text-decoration: underline; text-decoration-color: var(--li
 .tile-label { font-size: 15px; font-weight: 700; }
 .tile-sub { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 
-/* Lignes santé dans la carte Aujourd'hui */
-.health { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
-.health-row { border-bottom: 1px solid var(--line); }
-.health-btn {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 44px;
-  padding: 6px 0;
-  border: none;
-  background: none;
-  color: var(--ink);
+/* Carte Santé de l'accueil (bloc D2) : trois cases côte à côte, gris neutre. */
+.health-card {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  padding: 14px 4px;
   text-align: left;
 }
-.health-icon { display: flex; flex: none; color: var(--ink-2); }
-.health-text { flex: 1; min-width: 0; font-size: 14px; line-height: 1.3; }
-.health-row-alert .health-text, .health-row-alert .health-icon { color: var(--alert); }
-.health-row-alert .health-text { font-weight: 700; }
+.hc-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 0 8px; }
+.hc-cell + .hc-cell { border-left: 1px solid var(--line); }
+.hc-k { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.hc-k svg { flex: none; }
+.hc-k-text, .hc-v, .hc-s { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.hc-v { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.hc-s { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.hc-cell[data-ok="true"] .hc-v { color: var(--couche); }
+.hc-cell[data-alert="true"] .hc-v, .hc-cell[data-alert="true"] .hc-k { color: var(--alert); }
 .health-badge {
   flex: none;
   padding: 3px 8px;

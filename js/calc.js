@@ -1253,6 +1253,89 @@ export function formatRdvWhen(ms, nowMs) {
   return `${longDayFmt.format(new Date(ms))} ${clock}`;
 }
 
+const weekdayShortFmt = new Intl.DateTimeFormat('fr-FR', { timeZone: TZ, weekday: 'short' });
+const dayMonthShortFmt = new Intl.DateTimeFormat('fr-FR', { timeZone: TZ, day: 'numeric', month: 'short' });
+
+/** RDV à venir, en court (une case de la carte Santé) : « auj. 10:30 », « demain 10:30 », « lun. 10:30 », « 30 déc. 17:15 ». */
+export function formatRdvShort(ms, nowMs) {
+  if (ms <= nowMs) return formatWhen(ms, nowMs);
+  const diff = dayNumber(ms) - dayNumber(nowMs);
+  const clock = formatClock(ms);
+  if (diff === 0) return `auj. ${clock}`;
+  if (diff === 1) return `demain ${clock}`;
+  if (diff < 7) return `${weekdayShortFmt.format(new Date(ms))} ${clock}`;
+  return `${dayMonthShortFmt.format(new Date(ms))} ${clock}`;
+}
+
+/** Catégorie de RDV en titre : « Pédiatre », « PMI », « Vaccin », « RDV » (autre). */
+export const RDV_TITLE = { pediatre: 'Pédiatre', pmi: 'PMI', vaccin: 'Vaccin', autre: 'RDV' };
+
+/**
+ * Carte Santé de l'accueil (bloc D2) : dernière température des 24 h, médicament du jour,
+ * prochain RDV (sans limite de date). Données brutes ; healthCardText les met en mots.
+ * med.kind :
+ * - 'double' : un médicament pris 2 fois ou plus aujourd'hui (prioritaire : couleur d'alerte) ;
+ * - 'rappel' : un seul rappel actif (state : donne, saute, du, a-venir) ;
+ * - 'rappels' : plusieurs rappels actifs (done / total, premier restant) ;
+ * - 'prise' : pas de rappel, dernière prise des 24 h ; 'aucun' : rien.
+ */
+export function healthCard(events, reminders, nowMs, babyId = null) {
+  const live = events.filter((e) => !e.deleted_at && (!babyId || !e.baby_id || e.baby_id === babyId));
+  const temp = lastTemperature(live, nowMs);
+  const rdv = upcomingRdvs(live, nowMs)[0] || null;
+
+  const active = activeReminders(reminders, babyId);
+  const groups = medicationSummary(live, reminders, nowMs, { sinceMs: nowMs - DAY, babyId });
+  const double = groups.find((g) => g.today >= 2);
+  let med;
+  if (double) {
+    med = { kind: 'double', nom: double.nom, count: double.today };
+  } else if (active.length === 1) {
+    const st = reminderStatus(active[0], live, nowMs);
+    med = { kind: 'rappel', nom: active[0].label, state: st.state, dueMs: st.dueMs, take: st.takes.at(-1) || null, skip: st.skip };
+  } else if (active.length > 1) {
+    const sts = active.map((r) => reminderStatus(r, live, nowMs));
+    const left = sts.filter((s) => s.state === 'du' || s.state === 'a-venir');
+    med = { kind: 'rappels', done: sts.length - left.length, total: sts.length, next: left[0]?.reminder.label || null };
+  } else {
+    const g = groups.find((x) => !x.reminder && x.last);
+    med = g ? { kind: 'prise', nom: g.nom, take: g.last } : { kind: 'aucun' };
+  }
+  return { temp, med, rdv };
+}
+
+/**
+ * Textes des trois cases de la carte Santé : { k (libellé), v (valeur), s (détail), alert, ok }.
+ * nameOf(e) : nom affiché de l'auteur d'une saisie (« Maman »), ou ''.
+ */
+export function healthCardText(card, nowMs, nameOf = () => '') {
+  const by = (e) => { const n = nameOf(e); return n ? ` · ${n}` : ''; };
+  const temp = card.temp
+    ? { k: 'Température', v: formatCelsius(card.temp.data?.celsius), s: formatWhen(toMs(card.temp.started_at), nowMs), alert: isFever(card.temp.data?.celsius) }
+    : { k: 'Température', v: '—', s: 'rien en 24 h' };
+
+  const m = card.med;
+  let med;
+  switch (m.kind) {
+    case 'double': med = { k: m.nom, v: `${m.count} prises`, s: "aujourd'hui", alert: true }; break;
+    case 'rappel':
+      if (m.state === 'donne') med = { k: m.nom, v: 'Donnée ✓', s: `${formatClock(toMs(m.take.started_at))}${by(m.take)}`, ok: true };
+      else if (m.state === 'saute') med = { k: m.nom, v: "Pas aujourd'hui", s: nameOf(m.skip) ? `par ${nameOf(m.skip)}` : '' };
+      else med = { k: m.nom, v: 'À donner', s: `rappel à ${formatClock(m.dueMs)}` };
+      break;
+    case 'rappels':
+      med = { k: 'Rappels', v: `${m.done}/${m.total} faits`, s: m.next ? `${m.next} à donner` : 'tout est fait', ok: !m.next };
+      break;
+    case 'prise': med = { k: 'Médicament', v: m.nom, s: `${formatClock(toMs(m.take.started_at))}${by(m.take)}` }; break;
+    default: med = { k: 'Médicament', v: '—', s: 'rien en 24 h' };
+  }
+
+  const rdv = card.rdv
+    ? { k: 'Prochain RDV', v: RDV_TITLE[card.rdv.data?.categorie] || 'RDV', s: formatRdvShort(toMs(card.rdv.started_at), nowMs) }
+    : { k: 'Prochain RDV', v: '—', s: 'aucun prévu' };
+  return { temp, med, rdv };
+}
+
 /** Dernier soin de ce genre (bain, cordon, ongles), déjà passé, ou null. */
 export function lastSoin(events, soin, nowMs = Infinity) {
   let best = null;

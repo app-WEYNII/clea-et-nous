@@ -10,10 +10,9 @@ import {
   lastEvent, summary24h, elapsedParts, formatElapsed, feedingLevel, describeCouche, describeEvent,
   toMs, ongoing, nextBreast, lastSein, teteeState, formatChrono, formatDuration, formatClock, formatWhen,
   awakeMs, nightBounds, nightWakings, parisDay, plural, isEntry, sleepState, HOUR, DAY,
-  dueReminders, medicationSummary, nextRdv, formatRdvWhen, lastTemperature, isFever, formatCelsius, RDV_LABEL,
-  skipOfDay,
+  dueReminders, isFever, healthCard, healthCardText,
 } from '../calc.js';
-import { openSante, giveMedication, skipReminder, takeLine } from './sante.js';
+import { openSante, giveMedication, skipReminder } from './sante.js';
 import { openCouche, openBiberon, openPlus } from './entries.js';
 import { openTetee, openTeteeScreen, openManualTetee, SEIN, SEIN_NOM } from './tetee.js';
 import { toggleSommeil, endSleep, startWaking, resumeSleep, babyName, KIND_LABEL } from './sommeil.js';
@@ -109,6 +108,7 @@ async function refresh() {
   cards.replaceChildren(
     running ? runningCard(running) : mealCard(events, now),
     h('div', { class: 'card-pair' }, sleepCard(events, now, sleeping), coucheCard(events, now)),
+    santeCard(events, now),
     todayCard(events, now));
   updateBar(Boolean(running), Boolean(sleeping));
   sleepingNow = sleeping ? { sleep: sleeping, events } : null;
@@ -486,7 +486,6 @@ function todayCard(events, now) {
       pill('couche', 'stat-pipis', String(s.pipis), s.pipis >= 2 ? 'pipis' : 'pipi'),
       pill('couche', 'stat-cacas', String(s.cacas), s.cacas >= 2 ? 'cacas' : 'caca'),
       fourth),
-    healthLines(events, now),
     h('ul', { class: 'recent' }, ...(recent.length
       ? recent.map((e) => {
         const by = authorName(ctx, e);
@@ -499,42 +498,29 @@ function todayCard(events, now) {
       : [h('li', { class: 'recent-row recent-empty' }, 'Rien de noté pour l\'instant.')])));
 }
 
+// ---------- carte Santé (bloc D2) ----------
+
 /**
- * Santé, dans la carte Aujourd'hui (gris neutre ; couleur d'alerte pour la fièvre et deux
- * prises le même jour) : prochain RDV (7 jours), température des 24 h, rappels actifs et
- * médicaments pris dans les 24 h. Un tap ouvre l'écran Santé.
+ * Trois cases : dernière température (24 h), médicament du jour (rappel donné / à donner,
+ * deux prises en couleur d'alerte), prochain RDV (sans limite de date). Gris neutre ; la
+ * couleur d'alerte est réservée à la fièvre et aux deux prises. Un tap ouvre l'écran Santé.
  */
-function healthLines(events, now) {
-  const rows = [];
-  const line = (testid, iconName, text, { alert = false, extra = null, attrs = {} } = {}) => rows.push(h('li', {
-    class: `health-row${alert ? ' health-row-alert' : ''}`, 'data-testid': testid, ...attrs,
-  }, h('button', { type: 'button', class: 'health-btn', onclick: () => openSante(ctx) },
-    h('span', { class: 'health-icon' }, icon(iconName, 18)),
-    h('span', { class: 'health-text' }, text),
-    extra)));
-
-  const rdv = nextRdv(events, now);
-  if (rdv) line('next-rdv', 'calendrier', `Prochain RDV : ${RDV_LABEL[rdv.data?.categorie] || 'autre'} ${formatRdvWhen(toMs(rdv.started_at), now)}`);
-
-  const temp = lastTemperature(events, now);
-  if (temp) {
-    const fever = isFever(temp.data?.celsius);
-    line('home-temp', 'thermometre', `Température ${formatCelsius(temp.data?.celsius)} · ${formatWhen(toMs(temp.started_at), now)}`,
-      { alert: fever, attrs: { 'data-fever': String(fever) } });
-  }
-
-  for (const g of medicationSummary(events, ctx.reminders || [], now, { sinceMs: now - DAY, babyId: ctx.babies[0]?.id })) {
-    const skip = g.reminder ? skipOfDay(events, g.reminder.id, now) : null;
-    const text = skip && !g.today
-      ? `${g.nom} : pas aujourd'hui${authorName(ctx, skip) ? ` · par ${authorName(ctx, skip)}` : ''}`
-      : `${g.nom} · ${takeLine(ctx, g, now)}`;
-    line('home-med', 'pilule', text, {
-      alert: g.today >= 2,
-      extra: g.today >= 2 ? h('span', { class: 'health-badge', 'data-testid': 'double-dose' }, `${g.today} prises aujourd'hui`) : null,
-      attrs: { 'data-key': g.key },
-    });
-  }
-  return rows.length ? h('ul', { class: 'health', 'data-testid': 'health' }, ...rows) : null;
+function santeCard(events, now) {
+  const t = healthCardText(healthCard(events, ctx.reminders || [], now, ctx.babies[0]?.id), now, (e) => authorName(ctx, e));
+  const cell = (testid, iconName, c, attrs = {}) => h('span', {
+    class: 'hc-cell', 'data-testid': testid, 'data-alert': c.alert ? 'true' : null, 'data-ok': c.ok ? 'true' : null, ...attrs,
+  },
+  h('span', { class: 'hc-k' }, icon(iconName, 15), h('span', { class: 'hc-k-text' }, c.k)),
+  h('span', { class: 'hc-v' }, c.v),
+  h('span', { class: 'hc-s' }, c.s));
+  return h('button', {
+    type: 'button', class: 'card card-tap health-card', 'data-testid': 'health-card',
+    'aria-label': `Santé : ${[t.temp, t.med, t.rdv].map((c) => `${c.k} ${c.v} ${c.s}`).join(', ')}`,
+    onclick: () => openSante(ctx),
+  },
+  cell('hc-temp', 'thermometre', t.temp, { 'data-fever': String(Boolean(t.temp.alert)) }),
+  cell('hc-med', 'pilule', t.med),
+  cell('hc-rdv', 'calendrier', t.rdv));
 }
 
 // ---------- barre d'actions flottante ----------

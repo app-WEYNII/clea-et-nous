@@ -26,6 +26,7 @@ before(async () => {
 after(async () => {
   if (env?.parent) {
     await cleanTestHousehold(env.parent, env.garde).catch(() => {});
+    await restWrite(env.parent, 'DELETE', `reminders?household_id=eq.${TEST_HOUSEHOLD}`).catch(() => {});
     if (original) await restWrite(env.parent, 'PATCH', `households?id=eq.${TEST_HOUSEHOLD}`, original).catch(() => {});
   }
   await env?.browser?.close();
@@ -64,6 +65,17 @@ async function seed(night) {
   await ev('biberon', now - 100 * MIN, null, { ml: 60, lait: 'maternel' }, env.garde);
   await ev('couche', now - 65 * MIN, null, { pipi: true, caca: true, couleur: 'jaune' });
   await ev('sommeil', now - 120 * MIN, now - 45 * MIN, { kind: night ? 'nuit' : 'sieste', kind_manuel: false });
+  // Carte Santé : une température, la vitamine D donnée, un RDV dans 19 jours.
+  await restWrite(env.parent, 'DELETE', `reminders?household_id=eq.${TEST_HOUSEHOLD}`);
+  const vitd = crypto.randomUUID();
+  await restWrite(env.parent, 'POST', 'reminders', {
+    id: vitd, household_id: TEST_HOUSEHOLD, baby_id: babyId, label: 'Vitamine D', dose: '1 goutte', time_of_day: '00:00', active: true,
+  });
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' });
+  const given = Math.max(now - 180 * MIN, Date.parse(`${day.format(new Date(now))}T00:05:00+01:00`));
+  await ev('medicament', given, null, { nom: 'Vitamine D', dose: '1 goutte', reminder_id: vitd });
+  await ev('temperature', now - 300 * MIN, null, { celsius: 37.2 });
+  await ev('rdv', Date.parse(`${day.format(new Date(now + 19 * 86_400_000))}T17:15:00+01:00`), null, { categorie: 'pediatre', notes: 'Vaccins des 2 mois' });
 }
 
 async function shot(page, file, label, theme) {
@@ -93,6 +105,8 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
       const p = P.page;
       assert.equal(await p.getAttribute('html', 'data-theme'), theme);
       await p.waitForSelector('[data-testid=next-breast]', { timeout: TIMEOUT });
+      await p.waitForSelector('[data-testid=hc-med][data-ok=true]', { timeout: TIMEOUT }); // carte Santé remplie
+      await p.waitForFunction(() => /Pédiatre/.test(document.querySelector('[data-testid=hc-rdv]')?.textContent || ''), null, { timeout: TIMEOUT });
       await shot(p, `${prefix}-01-accueil`, `${name} ${theme} accueil`, theme);
       if (await p.locator('[data-testid=avatar] img').count()) { // photo posée par echanges-photo.e2e
         await p.click('[data-testid=avatar]');
