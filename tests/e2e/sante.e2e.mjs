@@ -198,13 +198,14 @@ test('captures Pixel 7 : bandeau de sommeil ET bandeau de rappel, jour et nuit ;
     if (theme === 'nuit') await checkNoWhite(G.page, 'bandeaux sommeil + rappel (Pixel 7, nuit)');
     // Rien de masqué : le bas des cartes passe au-dessus des bandeaux une fois défilé.
     const r = await G.page.evaluate(() => {
-      window.scrollTo(0, document.body.scrollHeight);
+      const app = document.getElementById('app'); // l'accueil défile dans son cadre (D1)
+      app.scrollTo(0, app.scrollHeight);
       const last = [...document.querySelectorAll('.home-cards > *')].pop().getBoundingClientRect();
       const banners = document.querySelector('[data-testid=banners]').getBoundingClientRect();
       return { lastBottom: last.bottom, bannersTop: banners.top };
     });
     assert.ok(r.lastBottom <= r.bannersTop + 1, `cartes sous les bandeaux (${theme}) : ${JSON.stringify(r)}`);
-    await G.page.evaluate(() => window.scrollTo(0, 0));
+    await G.page.evaluate(() => document.getElementById('app').scrollTo(0, 0));
     await G.page.screenshot({ path: `${SHOTS}pixel-7-${theme}-bandeaux-sommeil-rappel.png`, animations: 'disabled' });
   }
   // Un toast s'affiche au-dessus des deux bandeaux.

@@ -33,8 +33,9 @@ function fromLocalInput(v) {
 
 /**
  * Diagnostic de l'écran (bloc D1, provisoire) : marge réservée en haut par le téléphone
- * (safe-area-inset-top), app installée ou non, version d'iOS. Sert à vérifier sur l'iPhone
- * pourquoi l'heure et la batterie chevauchent l'en-tête.
+ * (safe-area-inset-top), app installée ou non, taille de la zone d'affichage. Sert à vérifier
+ * sur l'iPhone que l'heure et la batterie ne chevauchent plus l'en-tête. Pas de version d'iOS :
+ * Safari 26 annonce une version figée (18.x) dans son user-agent.
  */
 function screenInfo() {
   const probe = h('div', { style: 'position:fixed;top:0;left:0;width:1px;height:env(safe-area-inset-top, 0px);visibility:hidden;pointer-events:none' });
@@ -42,11 +43,9 @@ function screenInfo() {
   const inset = Math.round(probe.getBoundingClientRect().height);
   probe.remove();
   const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-  const ios = /OS (\d+)_(\d+)(?:_(\d+))? like Mac OS X/.exec(navigator.userAgent);
   return [
     `marge du haut ${inset} px`,
     installed ? 'app installée' : 'navigateur',
-    ios ? `iOS ${ios[1]}.${ios[2]}${ios[3] ? `.${ios[3]}` : ''}` : null,
     `${innerWidth} × ${innerHeight}`,
   ].filter(Boolean).join(' · ');
 }

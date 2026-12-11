@@ -578,8 +578,19 @@ button.card { width: 100%; font: inherit; }
 .action-sommeil { background: var(--sommeil-soft); color: var(--sommeil-soft-ink); }
 .action-plus { flex: none; width: 52px; background: var(--neutral); color: var(--neutral-ink); }
 .action-icon { display: flex; }
+/* Accueil : il défile dans son propre cadre, comme les écrans (.screen), et non la page entière.
+   Sous iOS 26 (app installée), le défilement de la page fait remonter le contenu sous l'heure et la
+   batterie, sans marge annoncée (safe-area-inset-top = 0) : un cadre fixe le coupe à son bord haut.
+   Le cadre fixe crée son propre empilement : le fondu ci-dessous est donc DANS #app, entre les
+   cartes et la barre d'actions (z-index 10). */
+body[data-screen="home"] #app {
+  position: fixed;
+  inset: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
 /* Ce qui défile sous la barre flottante se fond dans le fond (rien de lisible sous la barre). */
-body[data-screen="home"]::after {
+body[data-screen="home"] #app::after {
   content: "";
   position: fixed;
   right: 0;
@@ -1664,7 +1675,7 @@ button.reply-quote { text-decoration: underline; text-decoration-color: var(--li
   @page { size: A4; margin: 12mm; }
   html, body { background: #fff !important; color: #000 !important; }
   body > :not([data-screen="impression"]) { display: none !important; }
-  body::before, body::after { display: none !important; } /* fondu sous la barre d'actions de l'accueil */
+  body::before, body::after { display: none !important; } /* bande sous la barre d'état */
   .screen[data-screen="impression"] { position: static; inset: auto; overflow: visible; background: #fff; }
   .screen[data-screen="impression"] .screen-inner { padding: 0; max-width: none; min-height: 0; }
   .screen-head, .no-print { display: none !important; }

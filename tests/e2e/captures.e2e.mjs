@@ -108,6 +108,24 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
       await p.waitForSelector('[data-testid=hc-med][data-ok=true]', { timeout: TIMEOUT }); // carte Santé remplie
       await p.waitForFunction(() => /Pédiatre/.test(document.querySelector('[data-testid=hc-rdv]')?.textContent || ''), null, { timeout: TIMEOUT });
       await shot(p, `${prefix}-01-accueil`, `${name} ${theme} accueil`, theme);
+      // L'accueil défile dans son cadre (#app), jamais la page (iOS 26 : sinon le contenu passe
+      // sous l'heure) ; la barre d'actions reste au-dessus du fondu.
+      const sc = await p.evaluate(() => {
+        const app = document.getElementById('app');
+        const bar = document.querySelector('.actionbar [data-testid=action-couche]').getBoundingClientRect();
+        const hit = document.elementFromPoint(bar.left + bar.width / 2, bar.top + bar.height / 2);
+        return {
+          page: document.scrollingElement.scrollHeight - innerHeight,
+          frame: `${getComputedStyle(app).position} ${getComputedStyle(app).overflowY}`,
+          overflow: app.scrollHeight - app.clientHeight,
+          barOnTop: Boolean(hit?.closest('[data-testid=action-couche]')),
+        };
+      });
+      assert.ok(sc.page <= 0, `la page ne défile pas (${name} ${theme}) : ${JSON.stringify(sc)}`);
+      assert.equal(sc.frame, 'fixed auto', `l'accueil défile dans #app (${name} ${theme})`);
+      // iPhone 13 (844 px) : la journée type dépasse l'écran, c'est bien #app qui défile.
+      if (name === 'iPhone 13') assert.ok(sc.overflow > 0, `#app défile (${theme}) : ${JSON.stringify(sc)}`);
+      assert.ok(sc.barOnTop, 'barre d\'actions au-dessus du fondu');
       if (await p.locator('[data-testid=avatar] img').count()) { // photo posée par echanges-photo.e2e
         await p.click('[data-testid=avatar]');
         await p.waitForSelector('[data-testid=photo-plein-ecran] img');
@@ -263,7 +281,7 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
       await g.click('[data-testid=open-reglages]');
       await shot(g, `${prefix}-20-garde-appareil`, `${name} ${theme} appareil garde`, theme);
       // Diagnostic de l'écran (D1) : Chromium n'a pas d'encoche, la marge du haut vaut 0.
-      assert.match(await g.textContent('[data-testid=diag-ecran]'), /^Écran : marge du haut 0 px · navigateur · (iOS [\d.]+ · )?\d+ × \d+$/);
+      assert.match(await g.textContent('[data-testid=diag-ecran]'), /^Écran : marge du haut 0 px · navigateur · \d+ × \d+$/);
       await G.ctx.close();
 
       // ---------- connexion ----------
