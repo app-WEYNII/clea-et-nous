@@ -12,6 +12,7 @@ import { showToast } from './toast.js';
 import { record, whenPicker, segmented } from './entries.js';
 import { openEventEdit } from './historique.js';
 import { growthRows, openCroissance, openMeasure } from './croissance.js';
+import { openCalendrier } from './calendrier.js';
 import * as sync from '../sync.js';
 import * as store from '../store.js';
 import {
@@ -165,10 +166,11 @@ export async function openMedication(ctx) {
 /** Valeur d'un <input type="date"> pour le jour de Paris de ms. */
 const dateValue = (ms) => { const p = parisParts(ms); return `${p.y}-${pad(p.mo)}-${pad(p.d)}`; };
 
-export function openRdv(ctx) {
+/** Saisie d'un RDV ; date : « 2026-12-22 » pour pré-remplir le jour (depuis le calendrier). */
+export function openRdv(ctx, { date: day = null } = {}) {
   const sheet = openSheet({ title: 'Rendez-vous', subtitle: 'À venir ou passé', testid: 'sheet-rdv' });
   let categorie = 'pediatre';
-  const date = h('input', { type: 'date', class: 'input', value: dateValue(Date.now()), 'aria-label': 'Date', 'data-testid': 'rdv-date' });
+  const date = h('input', { type: 'date', class: 'input', value: day || dateValue(Date.now()), 'aria-label': 'Date', 'data-testid': 'rdv-date' });
   const time = h('input', { type: 'time', class: 'input', value: '', 'aria-label': 'Heure', 'data-testid': 'rdv-heure' });
   const notes = h('textarea', { class: 'input textarea', rows: '3', maxlength: '1000', placeholder: 'Notes (facultatif)', 'aria-label': 'Notes', 'data-testid': 'rdv-notes' });
   const error = h('p', { class: 'form-error', role: 'alert' });
@@ -260,8 +262,12 @@ export function openSante(ctx) {
 
     const rdvRow = (e) => row(e, 'sante-rdv', `${RDV_LABEL[e.data?.categorie] || 'autre'} · ${formatRdvWhen(toMs(e.started_at), now)}`,
       [e.data?.notes, by(ctx, e).trim()].filter(Boolean).join(' · '));
+    // Les 3 prochains (tous sont dans le calendrier), puis ceux des 7 derniers jours.
+    const upcoming = upcomingRdvs(events, now);
     const rdvs = [
-      ...upcomingRdvs(events, now).map(rdvRow),
+      ...upcoming.slice(0, 3).map(rdvRow),
+      ...(upcoming.length > 3 ? [h('li', { class: 'sante-empty', 'data-testid': 'sante-rdv-autres' },
+        `${upcoming.length - 3 === 1 ? 'Un autre RDV' : `${upcoming.length - 3} autres RDV`} à venir dans le calendrier.`)] : []),
       ...events.filter((e) => e.type === 'rdv' && toMs(e.started_at) <= now && toMs(e.started_at) >= now - 7 * DAY)
         .sort((a, b) => toMs(b.started_at) - toMs(a.started_at)).map(rdvRow),
     ];
@@ -275,7 +281,13 @@ export function openSante(ctx) {
     content.replaceChildren(
       block('Médicaments', 'sante-meds', meds, 'Aucune prise ces 7 derniers jours.'),
       block('Températures', 'sante-temps', temps, 'Aucune température ces 7 derniers jours.'),
-      block('Rendez-vous', 'sante-rdvs', rdvs, 'Aucun rendez-vous à venir.'),
+      (() => {
+        const b = block('Rendez-vous', 'sante-rdvs', rdvs, 'Aucun rendez-vous à venir.');
+        b.append(h('button', {
+          type: 'button', class: 'btn btn-neutral btn-wide', 'data-testid': 'sante-calendrier', onclick: () => openCalendrier(ctx),
+        }, icon('calendrier', 18), 'Voir le calendrier'));
+        return b;
+      })(),
       block('Soins', 'sante-soins', soins, ''),
       h('section', { class: 'card card-list', 'data-testid': 'sante-croissance' },
         h('h3', { class: 'card-title' }, 'Croissance'),

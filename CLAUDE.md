@@ -34,7 +34,7 @@ js/
   sync.js            # file d'envoi, sync delta, Realtime, statut de synchro
   calc.js            # fonctions PURES (aucun accès DOM ni réseau)
   photo.js           # photo du bébé : compression, Storage, cache IndexedDB
-  ui/                # un module par écran ; icons.js : icônes SVG au trait ; notices.js : avis du serveur ; wake-prompt.js : « elle est réveillée ? » ; sante.js : santé (bloc A) ; croissance.js : croissance (bloc B) ; export.js, impression.js : export et impression (bloc C)
+  ui/                # un module par écran ; calendrier.js : calendrier (bloc D3) ; icons.js : icônes SVG au trait ; notices.js : avis du serveur ; wake-prompt.js : « elle est réveillée ? » ; sante.js : santé (bloc A) ; croissance.js : croissance (bloc B) ; export.js, impression.js : export et impression (bloc C)
 icons/
 supabase/
   schema.sql         # script complet et rejouable
@@ -233,6 +233,15 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Rappels : Réglages › Rappels (**parents**) ; libellé, dose, une heure par jour ; « Désactiver » plutôt que supprimer. Écrits directement sur le serveur (réglages rares) ; chargés avec le contexte (`ctx.reminders`, gardés hors ligne), Realtime sur `reminders`. Garde : lecture seule.
 - « Pas aujourd'hui » (`rappel_saute`) : visible par tous (« Vitamine D : pas aujourd'hui · par Mamie »), masque le bandeau pour la journée, n'entre dans aucun total. Déjà noté ailleurs (23505) : l'app reprend celui-là et le dit (avis d'information).
 - RDV : date future possible ; n'apparaît dans la journée qu'une fois passé (`eventsOnDay(…, now)`). **RDV futurs et « Pas aujourd'hui » n'entrent dans aucun calcul** : résumé 24 h, récap de la journée, stats 7 jours, « Qui a fait quoi », date de première saisie (`firstEventMs(events, now)`). Tests : `tests/calc-sante.test.js` ; e2e : `tests/e2e/sante.e2e.mjs`.
+
+## Calendrier (bloc D3 : `js/ui/calendrier.js`)
+- Depuis l'écran Santé (« Voir le calendrier », sous les Rendez-vous ; Santé n'y liste plus que les **3 prochains** RDV et « N autres RDV à venir dans le calendrier »). Tous les rôles.
+- Un mois (lundi → dimanche), mois précédent / suivant (boutons, pas de balayage : il gênerait le geste retour), « Revenir à aujourd'hui » ; du mois de naissance (sinon un an avant) à un an après.
+- **Repères de la grille** : RDV (point foncé, numéro en gras ; passés et futurs), fièvre ≥ 38 °C (point d'alerte), pesées / mesures (`--chart-croissance`). **Pas de repère** pour les rappels, médicaments et soins (trop fréquents) : ils sont dans le détail du jour. Repères repris en mots dans le libellé du jour (lecteurs d'écran).
+- **Détail du jour touché** : RDV (heure, catégorie, notes, auteur ; un tap ouvre la modification, droits inchangés) ; aujourd'hui et à venir, les rappels actifs (« donnée à 09:02 par Maman », « pas aujourd'hui », « rappel à 09:00 ») ; jours passés, températures, mesures, soins, médicaments et « Pas aujourd'hui ». Puis **« Ajouter un RDV le 22 décembre »** (ou « Autre RDV ce jour ») : la saisie de RDV s'ouvre avec la date pré-remplie (`openRdv(ctx, { date })`). Un tap sur un jour vide **sélectionne** d'abord (décision du 11 déc. 2026).
+- **« Prochains RDV »** : tous, sans limite ; un tap sélectionne le jour dans la grille.
+- Calculs en dates murales de Paris (changements d'heure) : `monthGrid`, `calendarMarks`, `calendarDay`, `calendarRange`, `daysUntilLabel`… (`tests/calc-calendrier.test.js`) ; e2e : `tests/e2e/calendrier.e2e.mjs`.
+- Aucune migration : lecture de la base locale, et les RDV créés passent par la saisie existante.
 
 ## Croissance (V2, bloc B : `js/ui/croissance.js`)
 - Saisie depuis « + › Pesée / mesure » (tous les rôles) : poids en kg à la virgule, taille et périmètre crânien en cm, date (aujourd'hui par défaut, jamais dans le futur) ; une seule valeur suffit. Toast « Pesée enregistrée · 3,400 kg (+180 g en 7 j) », sans « Modifier l'heure » (la date se règle dans la saisie) ; modification depuis la journée ou l'écran Croissance (date comprise).

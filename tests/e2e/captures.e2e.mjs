@@ -237,6 +237,15 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
       await p.click('[data-testid=plus-sante]');
       await p.waitForSelector('[data-testid=sante-temp]');
       await shot(p, `${prefix}-28-sante`, `${name} ${theme} écran Santé`, theme);
+      // Calendrier (D3) : le mois, puis le jour du RDV (depuis « Prochains RDV »).
+      await p.click('[data-testid=sante-calendrier]');
+      await p.waitForSelector('[data-testid=cal-mois]');
+      await shot(p, `${prefix}-29-calendrier`, `${name} ${theme} calendrier`, theme);
+      await p.click('[data-testid=cal-prochain] button');
+      await p.waitForSelector('[data-testid=cal-jour] [data-testid=cal-rdv]');
+      await shot(p, `${prefix}-29b-calendrier-rdv`, `${name} ${theme} calendrier, jour du RDV`, theme);
+      await p.evaluate(() => document.querySelector('.screen').scrollTo(0, 10_000));
+      await shot(p, `${prefix}-29c-calendrier-bas`, `${name} ${theme} calendrier (bas)`, theme);
       await back(p);
       await waitStatus(p, 'Synchronisé');
       await P.ctx.close();

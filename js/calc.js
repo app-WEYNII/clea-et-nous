@@ -1617,3 +1617,128 @@ export function weekReport(events, { endMs, nightStart = '20:00', nightEnd = '07
     commentaires,
   };
 }
+
+// ---------- calendrier (bloc D3) : mois de Paris, repères, détail d'un jour ----------
+// Tout se calcule en dates « murales » de Paris ({ y, mo, d }), jamais en ajoutant 24 h à un
+// horodatage : les jours de changement d'heure restent à leur place.
+
+const pad2 = (n) => String(n).padStart(2, '0');
+
+/** Clé d'un jour : « 2026-12-14 ». */
+export const dayKey = (day) => `${day.y}-${pad2(day.mo)}-${pad2(day.d)}`;
+
+/** « 2026-12-14 » → { y, mo, d }, ou null. */
+export function parseDayKey(key) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(key || ''));
+  return m ? { y: +m[1], mo: +m[2], d: +m[3] } : null;
+}
+
+/** Mois décalé de n mois : { y, mo }. */
+export function shiftMonth({ y, mo }, n) {
+  const i = y * 12 + (mo - 1) + n;
+  return { y: Math.floor(i / 12), mo: (i % 12) + 1 };
+}
+
+/** Comparaison de deux mois (négatif, 0, positif). */
+export const compareMonth = (a, b) => (a.y - b.y) * 12 + (a.mo - b.mo);
+
+/**
+ * Grille d'un mois, semaines du lundi au dimanche : un tableau de cases, null avant le 1er
+ * (et après le dernier jour, pour finir la semaine).
+ */
+export function monthGrid({ y, mo }) {
+  const lead = (new Date(Date.UTC(y, mo - 1, 1)).getUTCDay() + 6) % 7; // lundi = 0
+  const days = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  const cells = Array.from({ length: lead }, () => null);
+  for (let d = 1; d <= days; d++) cells.push({ y, mo, d });
+  while (cells.length % 7) cells.push(null);
+  return cells;
+}
+
+/** « décembre 2026 ». */
+export function monthLabel({ y, mo }) {
+  return new Intl.DateTimeFormat('fr-FR', { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(new Date(Date.UTC(y, mo - 1, 15)));
+}
+
+/** « lundi 14 décembre ». */
+export function longDayLabel(day) {
+  return new Intl.DateTimeFormat('fr-FR', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' })
+    .format(new Date(Date.UTC(day.y, day.mo - 1, day.d, 12)));
+}
+
+/** Mois que l'on peut parcourir : du mois de naissance (sinon un an avant) à un an après aujourd'hui. */
+export function calendarRange(birthAt, nowMs) {
+  const now = parisDay(nowMs);
+  const born = birthAt ? parisDay(toMs(birthAt)) : null;
+  const min = born && compareMonth(born, now) <= 0 ? { y: born.y, mo: born.mo } : shiftMonth(now, -12);
+  return { min, max: shiftMonth(now, 12) };
+}
+
+/**
+ * Repères du mois, par clé de jour : { rdv: nombre, fievre, pesee }. Les RDV passés et futurs ;
+ * la fièvre (≥ 38 °C) et les pesées / mesures, une fois passées. Les rappels, les médicaments
+ * et les soins n'ont pas de repère (trop fréquents) : ils sont dans le détail du jour.
+ */
+export function calendarMarks(events, month, nowMs) {
+  const first = { y: month.y, mo: month.mo, d: 1 };
+  const next = shiftMonth(month, 1);
+  const start = dayBounds(first).start;
+  const end = dayBounds({ y: next.y, mo: next.mo, d: 1 }).start;
+  const marks = new Map();
+  const mark = (e) => {
+    const key = dayKey(parisDay(toMs(e.started_at)));
+    if (!marks.has(key)) marks.set(key, { rdv: 0, fievre: false, pesee: false });
+    return marks.get(key);
+  };
+  for (const e of events) {
+    if (e.deleted_at) continue;
+    const t = toMs(e.started_at);
+    if (t < start || t >= end) continue;
+    if (e.type === 'rdv') mark(e).rdv++;
+    else if (t > nowMs) continue;
+    else if (e.type === 'temperature' && isFever(e.data?.celsius)) mark(e).fievre = true;
+    else if (e.type === 'croissance') mark(e).pesee = true;
+  }
+  return marks;
+}
+
+const CAL_TYPES = ['temperature', 'croissance', 'soin', 'medicament', 'rappel_saute'];
+
+/**
+ * Détail d'un jour du calendrier :
+ * - rdvs : les RDV de ce jour, par heure ;
+ * - reminders : aujourd'hui et les jours à venir, les rappels actifs (aujourd'hui avec leur état :
+ *   donne, saute, du, a-venir ; à venir : a-venir) ; les jours passés, aucun (l'historique des
+ *   rappels n'est pas gardé : leurs prises et « Pas aujourd'hui » sont dans items) ;
+ * - items : ce qui a eu lieu ce jour-là (températures, mesures, soins, médicaments, « Pas
+ *   aujourd'hui »), par heure. Aujourd'hui, les prises et « Pas aujourd'hui » d'un rappel actif
+ *   sont portées par sa ligne de rappel, pas répétées.
+ */
+export function calendarDay(events, reminders, day, nowMs, babyId = null) {
+  const { start, end } = dayBounds(day);
+  const today = parisDay(nowMs);
+  const cmp = dayKey(day).localeCompare(dayKey(today));
+  const live = events.filter((e) => !e.deleted_at && toMs(e.started_at) >= start && toMs(e.started_at) < end);
+  const byTime = (a, b) => toMs(a.started_at) - toMs(b.started_at);
+  const rdvs = live.filter((e) => e.type === 'rdv').sort(byTime);
+
+  const active = activeReminders(reminders, babyId);
+  let list = [];
+  if (cmp === 0) list = active.map((r) => reminderStatus(r, events.filter((e) => !e.deleted_at), nowMs));
+  else if (cmp > 0) list = active.map((r) => ({ reminder: r, state: 'a-venir', dueMs: reminderDueMs(r, start + 12 * HOUR), takes: [], skip: null }));
+
+  const covered = new Set(list.flatMap((st) => [...st.takes.map((e) => e.id), st.skip?.id].filter(Boolean)));
+  const items = live
+    .filter((e) => CAL_TYPES.includes(e.type) && toMs(e.started_at) <= nowMs && !covered.has(e.id))
+    .sort(byTime);
+  return { rdvs, reminders: list, items };
+}
+
+/** « aujourd'hui », « demain », « dans 3 jours » (jours de Paris) ; passé : daysAgoLabel. */
+export function daysUntilLabel(ms, nowMs) {
+  const diff = dayNumber(ms) - dayNumber(nowMs);
+  if (diff < 0) return daysAgoLabel(ms, nowMs);
+  if (diff === 0) return "aujourd'hui";
+  if (diff === 1) return 'demain';
+  return `dans ${diff}${NBSP}jours`;
+}
