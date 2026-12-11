@@ -107,3 +107,33 @@ test('4. « Annuler » dans A (suppression douce) fait disparaître la saisie da
   assert.ok(row.deleted_at, 'deleted_at est renseigné');
   assert.ok(await notReloaded(B.page));
 });
+
+test('5. un écho du serveur arrivé en retard n\'écrase pas une version plus récente', async () => {
+  // Rejoue, dans B, la 1re version d'une couche après qu'il a reçu la 2e : c'est ce que fait un
+  // écho Realtime retardé (téléphone chargé, réseau lent). Avant le correctif, B revenait en arrière.
+  const r = await B.page.evaluate(async () => {
+    const store = await import('./js/store.js');
+    const sync = await import('./js/sync.js');
+    const settled = async () => {
+      for (let i = 0; i < 150 && (await store.outboxCount()); i++) await new Promise((ok) => setTimeout(ok, 100));
+      return (await store.outboxCount()) === 0;
+    };
+    const ctx = await store.metaGet('context');
+    const babyId = ctx?.babies?.[0]?.id ?? ctx?.babyId
+      ?? (await store.listEvents(ctx.householdId)).find((e) => e.baby_id)?.baby_id;
+    const row = await sync.save({ type: 'couche', baby_id: babyId, started_at: new Date().toISOString(), data: { pipi: true, caca: false } });
+    const ok1 = await settled();
+    const v1 = await store.getEvent(row.id);
+    await sync.save({ id: row.id, data: { pipi: true, caca: true } });
+    const ok2 = await settled();
+    const v2 = await store.getEvent(row.id);
+    const changed = await store.applyRemote([v1]);
+    const after = await store.getEvent(row.id);
+    return { ok1, ok2, newer: v2.updated_at > v1.updated_at || v2.updated_at !== v1.updated_at, changed, caca: after.data.caca, same: after.updated_at === v2.updated_at };
+  });
+  assert.ok(r.ok1 && r.ok2, `envois confirmés : ${JSON.stringify(r)}`);
+  assert.ok(r.newer, 'la 2e version a un autre updated_at');
+  assert.equal(r.changed, 0, 'la ligne périmée est ignorée');
+  assert.equal(r.caca, true, 'B garde la version la plus récente');
+  assert.ok(r.same);
+});

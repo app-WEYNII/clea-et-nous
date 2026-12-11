@@ -1855,3 +1855,28 @@ export function androidCalendarIntent(rdv, babyName = '', fallbackUrl = googleCa
     'end',
   ].filter(Boolean).join(';');
 }
+
+// ---------- synchro : ordre des lignes du serveur ----------
+
+/**
+ * Horodatage serveur (updated_at) en microsecondes. Postgres raccourcit la fraction
+ * (« 35.1776 », « 35.17761 ») : ni Date.parse (milliseconde) ni l'ordre des chaînes ne suffisent.
+ * @returns {number|null} null si absent ou illisible
+ */
+export function serverMicros(ts) {
+  if (!ts) return null;
+  const ms = Date.parse(ts);
+  if (Number.isNaN(ms)) return null;
+  const frac = /\.(\d+)/.exec(ts)?.[1] ?? '';
+  return ms * 1000 + Number(frac.padEnd(6, '0').slice(3, 6));
+}
+
+/**
+ * Une ligne venue du serveur (Realtime, sync delta) est-elle plus ancienne que la copie locale ?
+ * Un écho Realtime en retard ne doit pas écraser une version plus récente déjà reçue.
+ */
+export function isStaleServerRow(row, local) {
+  const a = serverMicros(row?.updated_at);
+  const b = serverMicros(local?.updated_at);
+  return a != null && b != null && a < b;
+}

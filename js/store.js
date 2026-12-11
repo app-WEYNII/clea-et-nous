@@ -12,6 +12,8 @@
 //            repérer ce que le serveur aurait neutralisé.
 //   meta   : { key, value } (contexte du foyer, dernier sync…).
 
+import { isStaleServerRow } from './calc.js';
+
 const DB_NAME = 'clea-et-nous';
 const DB_VERSION = 1;
 
@@ -114,7 +116,8 @@ export function completeOutbox(id, rev, serverRow) {
 /**
  * Lignes venues du serveur (sync delta ou Realtime).
  * Ignore les events ayant une modification locale en attente : elle sera envoyée
- * et son retour du serveur arrivera ensuite.
+ * et son retour du serveur arrivera ensuite. Ignore aussi une ligne plus ancienne que la
+ * copie locale (updated_at) : un écho Realtime arrivé en retard ne revient pas en arrière.
  * @returns {Promise<number>} nombre de lignes réellement modifiées en local
  */
 export function applyRemote(rows) {
@@ -123,6 +126,7 @@ export function applyRemote(rows) {
     for (const row of rows) {
       if (await reqP(outbox.get(row.id))) continue;
       const local = await reqP(events.get(row.id));
+      if (local && isStaleServerRow(row, local)) continue;
       if (local && !local._pending && local.updated_at === row.updated_at
           && local.deleted_at === row.deleted_at) continue;
       events.put(row);
