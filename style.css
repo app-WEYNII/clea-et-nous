@@ -1690,3 +1690,97 @@ button.reply-quote { text-decoration: underline; text-decoration-color: var(--li
   .pr-list li, .pr-table tr { break-inside: avoid; }
   .pr-h2 { break-after: avoid; }
 }
+
+/* ---------- Journal et souvenirs (V3, bloc E) ----------
+   Même langage que le reste : cartes blanches, une ligne de détail, aucune couleur de thème
+   (un souvenir n'est ni un repas, ni un sommeil, ni une couche). Étoile au trait de 2 px.
+   Photos tamisées en mode nuit, comme la photo de Cléa. */
+.tl-star { display: inline-flex; flex: none; width: 10px; justify-content: center; color: var(--ink); }
+.tl-star svg { flex: none; }
+.d-souvenir { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink); } /* anneau : se distingue du RDV sans couleur */
+
+.journal { display: flex; flex-direction: column; gap: 18px; }
+.journal-month { display: flex; flex-direction: column; gap: 10px; }
+.journal-month-title { margin: 0 4px; font-size: 14px; font-weight: 700; color: var(--ink-2); text-transform: none; }
+.journal-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.souvenir-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  width: 100%;
+  min-height: 88px;
+  padding: 12px;
+  border: none;
+  border-radius: 24px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-card);
+  text-align: left;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.souvenir-thumb {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  height: 72px;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--neutral);
+  color: var(--ink-2);
+}
+.souvenir-img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.souvenir-main { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; padding-top: 2px; }
+.souvenir-title { font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
+.souvenir-meta { font-size: 14px; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.souvenir-excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 15px;
+  line-height: 1.4;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.souvenir-by { font-size: 13px; color: var(--ink-2); }
+.souvenir-by:empty { display: none; }
+.journal-empty { align-items: center; gap: 8px; padding: 28px 20px; text-align: center; color: var(--ink); }
+.journal-empty p { margin: 0; }
+.journal-usage { margin: 4px 4px 0; font-size: 13px; color: var(--ink-2); text-align: center; }
+.journal-usage:empty { display: none; }
+
+/* Souvenir ouvert : grande photo (un tap l'ouvre en plein écran), âge et date */
+.souvenir-big {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 180px;
+  max-height: 52vh;
+  padding: 0;
+  overflow: hidden;
+  border: none;
+  border-radius: 20px;
+  background: var(--neutral);
+  color: var(--ink-2);
+}
+.souvenir-big .souvenir-img { width: 100%; height: auto; max-height: 52vh; object-fit: contain; }
+.souvenir-big[data-state="ok"], .souvenir-big[data-state="vignette"] { background: #000; }
+.souvenir-photo-note { font-size: 14px; }
+.souvenir-when { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+
+/* Saisie : premières fois en un tap, photo choisie */
+.souvenir-chips { gap: 6px; }
+.souvenir-photo-field { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.souvenir-photo-field > .btn { flex: 1; }
+.souvenir-photo-actions { display: flex; flex: 1; flex-direction: column; gap: 8px; min-width: 140px; }
+.souvenir-preview { width: 96px; height: 96px; }
+
+:root[data-theme="nuit"] .souvenir-img { filter: brightness(0.7) saturate(0.85); }
+:root[data-theme="nuit"] .souvenir-card { border: 1px solid var(--line); }

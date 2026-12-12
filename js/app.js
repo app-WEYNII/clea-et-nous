@@ -12,6 +12,19 @@ import { startTheme, setHousehold } from './theme.js';
 import { unmountSyncStatus } from './ui/sync-status.js';
 import { h } from './ui/dom.js';
 import { mountNotices, unmountNotices } from './ui/notices.js';
+import { startPhotoSync, stopPhotoSync, onPhotoFailure } from './souvenirs.js';
+import { showNotice } from './ui/toast.js';
+
+// Photo de souvenir refusée par le serveur : on le dit (jamais de retour silencieux).
+onPhotoFailure(({ status }) => showNotice({
+  tone: 'error',
+  message: 'Photo du souvenir non envoyée',
+  detail: status === 'local'
+    ? "La photo n'a plus été trouvée sur ce téléphone : ajoute-la de nouveau."
+    : status === 403 || status === 400
+      ? "Le souvenir a été supprimé, ou tu n'as pas les droits pour y mettre une photo."
+      : 'Le serveur a refusé cette photo.',
+}));
 
 const root = document.getElementById('app');
 let stopContextWatch = null;
@@ -60,6 +73,7 @@ async function startApp(userId) {
   let current = ctx;
   mountNotices(() => current); // refus / neutralisation / « déjà en cours » : on le dit
   await sync.start(supabase, ctx.householdId);
+  startPhotoSync(); // photos des souvenirs en attente (bloc E)
   stopContextWatch?.();
   stopContextWatch = sync.onContextChange(async () => {
     try {
@@ -135,6 +149,7 @@ async function teardown() {
   unmountHome();
   unmountSyncStatus();
   unmountNotices();
+  stopPhotoSync();
   await sync.stop();
   await signOut();
   await store.clearAll();

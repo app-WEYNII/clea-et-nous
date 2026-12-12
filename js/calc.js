@@ -22,6 +22,8 @@ export const SOCIAL_TYPES = new Set(['reponse', 'reaction']);
 export const isSocial = (e) => SOCIAL_TYPES.has(e.type);
 /** Réveil pendant un sommeil (type « reveil ») : rattaché à son sommeil, jamais affiché seul. */
 export const isWaking = (e) => e.type === 'reveil';
+/** Souvenir (V3, bloc E) : un moment à garder, hors de tout total et de la page du pédiatre. */
+export const isMemory = (e) => e?.type === 'souvenir';
 /** Saisie affichée pour elle-même (ni réponse, ni réaction, ni réveil rattaché à un sommeil). */
 export const isEntry = (e) => !isSocial(e) && !isWaking(e);
 /** Saisie qui compte (ni supprimée, ni réponse, ni réaction, ni réveil). */
@@ -693,7 +695,7 @@ export function neutralizedDetail({ keys = [], allowed, by, type }) {
 const TITLES = {
   couche: 'Couche', tetee: 'Tétée', biberon: 'Biberon', tirage: 'Tire-lait', sommeil: 'Sommeil',
   croissance: 'Croissance', temperature: 'Température', medicament: 'Médicament', rdv: 'Rendez-vous',
-  soin: 'Soin', note: 'Note', reveil: 'Réveil', rappel_saute: "Pas aujourd'hui",
+  soin: 'Soin', note: 'Note', reveil: 'Réveil', rappel_saute: "Pas aujourd'hui", souvenir: 'Souvenir',
 };
 const LAIT = { maternel: 'lait maternel', infantile: 'lait infantile' };
 
@@ -725,6 +727,8 @@ export function describeEvent(e, nowMs, events = [], reminders = []) {
       return { title: 'Réveil', detail: e.ended_at ? `rendormie à ${formatClock(toMs(e.ended_at))}` : 'pas encore rendormie' };
     case 'note':
       return { title: 'Note', detail: String(d.texte || '').trim() };
+    case 'souvenir':
+      return { title: 'Souvenir', detail: String(d.titre || '').trim() };
     case 'temperature':
       return { title: 'Température', detail: formatCelsius(d.celsius) };
     case 'croissance':
@@ -771,9 +775,10 @@ const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : nu
 export function firstEventMs(events, nowMs = Infinity) {
   let first = null;
   for (const e of events) {
-    // « Pas aujourd'hui » et mesures de croissance (souvent notées après coup, à la date de
-    // la pesée : à la naissance, chez le pédiatre…) ne font pas démarrer les moyennes.
-    if (!isData(e) || e.type === 'rappel_saute' || e.type === 'croissance') continue;
+    // « Pas aujourd'hui », mesures de croissance (souvent notées après coup, à la date de
+    // la pesée : à la naissance, chez le pédiatre…) et souvenirs (datés après coup, V3) ne
+    // font pas démarrer les moyennes.
+    if (!isData(e) || e.type === 'rappel_saute' || e.type === 'croissance' || isMemory(e)) continue;
     const t = toMs(e.started_at);
     if (t > nowMs) continue;
     if (first == null || t < first) first = t;
@@ -940,8 +945,8 @@ export function whoDidWhat(events, nowMs, fallbackUserId = null) {
 /** Les 6 réactions possibles, dans l'ordre d'affichage (même liste que la contrainte en base). */
 export const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🙏'];
 
-/** On peut répondre sous une note ou sous une saisie commentée. */
-export const canReply = (e) => e?.type === 'note' || Boolean(e?.data?.commentaire);
+/** On peut répondre sous une note, un souvenir ou une saisie commentée. */
+export const canReply = (e) => e?.type === 'note' || e?.type === 'souvenir' || Boolean(e?.data?.commentaire);
 
 const authorOrMe = (e, me) => e.created_by ?? me;
 const byTime = (a, b) => toMs(a.started_at) - toMs(b.started_at) || String(a.id).localeCompare(String(b.id));
@@ -1505,7 +1510,8 @@ export function buildExport({ household, members = [], babies = [], reminders = 
     .filter((e) => !e.deleted_at && e.type !== 'reaction')
     .sort((a, b) => toMs(a.started_at) - toMs(b.started_at) || String(a.id).localeCompare(String(b.id)))
     .map((e) => {
-      const { photo_path: _photo, ...data } = e.data || {}; // photo d'une note (V3) : jamais exportée
+      // Photo d'un souvenir (V3) : jamais exportée, ni son chemin ni sa clé de cache.
+      const { photo_path: _photo, photo_v: _v, ...data } = e.data || {};
       return {
         id: e.id,
         type: e.type,
@@ -1562,7 +1568,8 @@ export function periodEndMs(dateValue, nowMs) {
  * notes et commentaires avec leurs réponses. Réactions et saisies supprimées : jamais.
  */
 export function weekReport(events, { endMs, nightStart = '20:00', nightEnd = '07:00', baby = null }) {
-  const live = events.filter((e) => !e.deleted_at && e.type !== 'reaction' && (!baby?.id || !e.baby_id || e.baby_id === baby.id));
+  // Souvenirs (V3) : pas sur la page du pédiatre (décision du 12 déc. 2026), ni eux ni leurs commentaires.
+  const live = events.filter((e) => !e.deleted_at && e.type !== 'reaction' && !isMemory(e) && (!baby?.id || !e.baby_id || e.baby_id === baby.id));
   const meals = mealStats(live, endMs);
   const sleep = sleepStats(live, endMs, nightStart, nightEnd);
   const diapers = diaperStats(live, endMs);
@@ -1675,8 +1682,8 @@ export function calendarRange(birthAt, nowMs) {
 }
 
 /**
- * Repères du mois, par clé de jour : { rdv: nombre, fievre, pesee }. Les RDV passés et futurs ;
- * la fièvre (≥ 38 °C) et les pesées / mesures, une fois passées. Les rappels, les médicaments
+ * Repères du mois, par clé de jour : { rdv: nombre, fievre, pesee, souvenir }. Les RDV passés et
+ * futurs ; la fièvre (≥ 38 °C), les pesées / mesures et les souvenirs (V3), une fois passés. Les rappels, les médicaments
  * et les soins n'ont pas de repère (trop fréquents) : ils sont dans le détail du jour.
  */
 export function calendarMarks(events, month, nowMs) {
@@ -1687,7 +1694,7 @@ export function calendarMarks(events, month, nowMs) {
   const marks = new Map();
   const mark = (e) => {
     const key = dayKey(parisDay(toMs(e.started_at)));
-    if (!marks.has(key)) marks.set(key, { rdv: 0, fievre: false, pesee: false });
+    if (!marks.has(key)) marks.set(key, { rdv: 0, fievre: false, pesee: false, souvenir: false });
     return marks.get(key);
   };
   for (const e of events) {
@@ -1698,11 +1705,12 @@ export function calendarMarks(events, month, nowMs) {
     else if (t > nowMs) continue;
     else if (e.type === 'temperature' && isFever(e.data?.celsius)) mark(e).fievre = true;
     else if (e.type === 'croissance') mark(e).pesee = true;
+    else if (isMemory(e)) mark(e).souvenir = true;
   }
   return marks;
 }
 
-const CAL_TYPES = ['temperature', 'croissance', 'soin', 'medicament', 'rappel_saute'];
+const CAL_TYPES = ['temperature', 'croissance', 'soin', 'medicament', 'rappel_saute', 'souvenir'];
 
 /**
  * Détail d'un jour du calendrier :
@@ -1711,7 +1719,7 @@ const CAL_TYPES = ['temperature', 'croissance', 'soin', 'medicament', 'rappel_sa
  *   donne, saute, du, a-venir ; à venir : a-venir) ; les jours passés, aucun (l'historique des
  *   rappels n'est pas gardé : leurs prises et « Pas aujourd'hui » sont dans items) ;
  * - items : ce qui a eu lieu ce jour-là (températures, mesures, soins, médicaments, « Pas
- *   aujourd'hui »), par heure. Aujourd'hui, les prises et « Pas aujourd'hui » d'un rappel actif
+ *   aujourd'hui », souvenirs), par heure. Aujourd'hui, les prises et « Pas aujourd'hui » d'un rappel actif
  *   sont portées par sa ligne de rappel, pas répétées.
  */
 export function calendarDay(events, reminders, day, nowMs, babyId = null) {
@@ -1854,6 +1862,93 @@ export function androidCalendarIntent(rdv, babyName = '', fallbackUrl = googleCa
     `S.browser_fallback_url=${enc(fallbackUrl)}`,
     'end',
   ].filter(Boolean).join(';');
+}
+
+// ---------- journal et souvenirs (V3, bloc E) ----------
+// Un souvenir (type « souvenir ») : { titre, texte?, photo_path?, photo_v? }, daté par
+// started_at (maintenant si c'est aujourd'hui, sinon midi). Il n'entre dans aucun total, ne
+// fait pas démarrer les moyennes et ne va pas sur la page du pédiatre (isMemory).
+
+export const SOUVENIR_TITRE_MAX = 100;   // même borne que events_souvenir_check
+export const SOUVENIR_TEXTE_MAX = 2000;
+
+/** Premières fois proposées en un tap (le titre reste libre). */
+export const SOUVENIR_SUGGESTIONS = [
+  'Premier sourire', 'Premier bain', 'Premier rire', 'Première sortie', 'Tient sa tête',
+  'Se retourne', 'Première dent', 'Assise toute seule', 'Premiers pas', 'Premier mot',
+];
+
+/** Message d'erreur d'un souvenir, ou null. Mêmes bornes que le serveur. */
+export function souvenirError({ titre, texte } = {}) {
+  const t = String(titre ?? '').trim();
+  if (!t) return 'Donne un titre à ce souvenir.';
+  if (t.length > SOUVENIR_TITRE_MAX) return `Titre trop long (${SOUVENIR_TITRE_MAX} caractères au plus).`;
+  if (String(texte ?? '').length > SOUVENIR_TEXTE_MAX) return `Texte trop long (${SOUVENIR_TEXTE_MAX} caractères au plus).`;
+  return null;
+}
+
+/** Chemin Storage de la photo d'un souvenir : « <household_id>/<event_id>.jpg » (vérifié en base). */
+export const souvenirPhotoPath = (householdId, eventId) => `${householdId}/${eventId}.jpg`;
+/** Chemin de la vignette : « …/<event_id>_mini.jpg ». */
+export const souvenirMiniPath = (photoPath) => String(photoPath).replace(/\.jpg$/, '_mini.jpg');
+
+/**
+ * Âge écrit en toutes lettres pour le journal, en jours calendaires de Paris :
+ * « Jour de sa naissance », « 5 jours » (moins de 2 semaines), « 3 semaines » (moins de
+ * 2 mois), « 4 mois », « 1 an », « 1 an et 3 mois ». null sans date de naissance ou avant elle.
+ * Les mois se comptent de date à date (né le 31 janvier : 1 mois le 3 mars, pas le 28 février).
+ */
+export function ageLong(birthMs, ms) {
+  if (birthMs == null || !Number.isFinite(birthMs)) return null;
+  const days = dayNumber(ms) - dayNumber(birthMs);
+  if (days < 0) return null;
+  if (days === 0) return 'Jour de sa naissance';
+  if (days < 14) return plural(days, 'jour');
+  const b = parisParts(birthMs);
+  const p = parisParts(ms);
+  const months = (p.y - b.y) * 12 + (p.mo - b.mo) - (p.d < b.d ? 1 : 0);
+  if (months < 2) return plural(Math.floor(days / 7), 'semaine');
+  if (months < 12) return `${months}${NBSP}mois`;
+  const years = plural(Math.floor(months / 12), 'an');
+  return months % 12 ? `${years} et ${months % 12}${NBSP}mois` : years;
+}
+
+const memoryDayFmt = new Intl.DateTimeFormat('fr-FR', { timeZone: TZ, day: 'numeric', month: 'long', year: 'numeric' });
+/** « 12 décembre 2026 ». */
+export const memoryDateLabel = (ms) => memoryDayFmt.format(new Date(ms));
+
+/**
+ * Fil du journal : les souvenirs vivants déjà arrivés (started_at ≤ maintenant), du plus récent
+ * au plus ancien, groupés par mois de Paris : [{ key: '2026-12', label: 'décembre 2026', items }].
+ */
+export function memoryFeed(events, nowMs) {
+  const items = events
+    .filter((e) => isLive(e) && isMemory(e) && toMs(e.started_at) <= nowMs)
+    .sort((a, b) => toMs(b.started_at) - toMs(a.started_at) || String(b.id).localeCompare(String(a.id)));
+  const groups = [];
+  for (const e of items) {
+    const d = parisDay(toMs(e.started_at));
+    const key = `${d.y}-${pad2(d.mo)}`;
+    if (groups.at(-1)?.key !== key) groups.push({ key, label: monthLabel(d), items: [] });
+    groups.at(-1).items.push(e);
+  }
+  return groups;
+}
+
+/** Dimensions d'une image réduite pour tenir dans max × max (jamais agrandie), proportions gardées. */
+export function fitWithin(w, h, max) {
+  if (!(w > 0) || !(h > 0)) return { w: 0, h: 0 };
+  const k = Math.min(1, max / Math.max(w, h));
+  return { w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(h * k)) };
+}
+
+/** Taille lisible : « 850 Ko », « 4,1 Mo », « 1,2 Go » (base 1024, virgule française). */
+export function formatBytes(n) {
+  const v = Math.max(0, Number(n) || 0);
+  const fmt = (x) => String(Math.round(x * 10) / 10).replace('.', ',');
+  if (v < 1024 * 1024) return `${Math.max(v ? 1 : 0, Math.round(v / 1024))}${NBSP}Ko`;
+  if (v < 1024 ** 3) return `${fmt(v / 1024 ** 2)}${NBSP}Mo`;
+  return `${fmt(v / 1024 ** 3)}${NBSP}Go`;
 }
 
 // ---------- synchro : ordre des lignes du serveur ----------

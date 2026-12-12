@@ -1,0 +1,180 @@
+// Clea & Nous — V3, bloc E : journal et souvenirs.
+// Âge en toutes lettres (fins de mois, changement d'heure), fil groupé par mois, limites de
+// saisie, chemins des photos ; et la preuve que les souvenirs n'entrent dans aucun total, ne
+// vont pas sur la page du pédiatre et ne partent pas avec leur photo dans l'export.
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  parisWallToMs, summary24h, daySummary, parisDay, mealStats, whoDidWhat, firstEventMs, describeEvent,
+  canReply, isMemory, isEntry, eventsOnDay, weekReport, buildExport, calendarMarks, calendarDay,
+  ageLong, memoryFeed, memoryDateLabel, souvenirError, souvenirPhotoPath, souvenirMiniPath, fitWithin, formatBytes,
+  SOUVENIR_SUGGESTIONS,
+} from '../js/calc.js';
+
+const iso = (ms) => new Date(ms).toISOString();
+let seq = 0;
+const ev = (type, startMs, data = {}, extra = {}) => ({
+  id: `e${++seq}`, baby_id: 'b1', type, started_at: iso(startMs), ended_at: null, data, deleted_at: null, created_by: 'maman', ...extra,
+});
+const at = (d, h, mi = 0, mo = 12, y = 2026) => parisWallToMs(y, mo, d, h, mi);
+const sp = (x) => (typeof x === 'string' ? x.replace(/\u00a0/g, ' ') : x);
+const NOW = at(12, 15);
+const souvenir = (ms, data = { titre: 'Premier sourire' }, extra) => ev('souvenir', ms, data, extra);
+
+describe('âge en toutes lettres (ageLong)', () => {
+  const born = at(1, 4, 30, 11); // 1er novembre 2026, 04:30
+  const cases = [
+    [at(1, 23, 0, 11), 'Jour de sa naissance'],
+    [at(2, 0, 30, 11), '1 jour'],
+    [at(6, 9, 0, 11), '5 jours'],
+    [at(14, 9, 0, 11), '13 jours'],
+    [at(15, 9, 0, 11), '2 semaines'],
+    [at(22, 9, 0, 11), '3 semaines'],
+    [at(31, 9, 0, 12), '8 semaines'],  // pas encore 2 mois de date à date
+    [at(1, 9, 0, 1, 2027), '2 mois'],
+    [at(1, 9, 0, 11, 2027), '1 an'],
+    [at(15, 9, 0, 2, 2028), '1 an et 3 mois'],
+    [at(1, 9, 0, 11, 2028), '2 ans'],
+  ];
+  for (const [ms, want] of cases) test(want, () => assert.equal(sp(ageLong(born, ms)), want));
+
+  test('sans date de naissance, ou avant elle : rien', () => {
+    assert.equal(ageLong(null, NOW), null);
+    assert.equal(ageLong(born, at(31, 12, 0, 10)), null);
+  });
+
+  test('né un 31 : les mois se comptent de date à date', () => {
+    const b31 = at(31, 10, 0, 1, 2027);
+    assert.equal(sp(ageLong(b31, at(28, 12, 0, 3, 2027))), '8 semaines'); // 28 mars : pas encore 2 mois
+    assert.equal(sp(ageLong(b31, at(31, 12, 0, 3, 2027))), '2 mois');
+  });
+
+  test("changement d'heure : jours calendaires de Paris", () => {
+    const b = at(27, 23, 30, 3, 2027);                         // veille du passage à l'heure d'été
+    assert.equal(sp(ageLong(b, at(28, 0, 30, 3, 2027))), '1 jour'); // 1 h plus tard, mais le lendemain
+    assert.equal(sp(ageLong(b, at(29, 23, 0, 3, 2027))), '2 jours');
+  });
+});
+
+describe('fil du journal (memoryFeed)', () => {
+  const a = souvenir(at(3, 12, 0, 11), { titre: 'Premier bain' });
+  const b = souvenir(at(28, 12, 0, 11), { titre: 'Premier sourire' });
+  const c = souvenir(at(9, 12), { titre: 'Premier rire' });
+  const d = souvenir(at(12, 14), { titre: "Aujourd'hui" });
+  const del = souvenir(at(10, 12), { titre: 'Supprimé' }, { deleted_at: iso(NOW) });
+  const futur = souvenir(at(13, 12), { titre: 'Demain' });
+  const groups = memoryFeed([a, c, del, b, futur, d, ev('note', at(11, 9), { texte: 'x' })], NOW);
+
+  test('groupé par mois, du plus récent au plus ancien', () => {
+    assert.deepEqual(groups.map((g) => g.key), ['2026-12', '2026-11']);
+    assert.deepEqual(groups.map((g) => g.label), ['décembre 2026', 'novembre 2026']);
+    assert.deepEqual(groups[0].items.map((e) => e.data.titre), ["Aujourd'hui", 'Premier rire']);
+    assert.deepEqual(groups[1].items.map((e) => e.data.titre), ['Premier sourire', 'Premier bain']);
+  });
+
+  test('ni supprimés, ni à venir, ni autres types', () => {
+    const titres = groups.flatMap((g) => g.items.map((e) => e.data.titre));
+    assert.ok(!titres.includes('Supprimé') && !titres.includes('Demain'));
+    assert.equal(titres.length, 4);
+  });
+
+  test('mois de Paris : le 1er à 00:30 (Paris) est encore le 30 en UTC', () => {
+    const s = souvenir(at(1, 0, 30));
+    assert.deepEqual(memoryFeed([s], NOW).map((g) => g.key), ['2026-12']);
+  });
+
+  test('date lisible', () => assert.equal(memoryDateLabel(at(9, 12)), '9 décembre 2026'));
+});
+
+describe('saisie et photos', () => {
+  test('titre obligatoire, bornes du serveur', () => {
+    assert.match(souvenirError({ titre: '  ' }), /titre/);
+    assert.equal(souvenirError({ titre: 'Premier sourire' }), null);
+    assert.equal(souvenirError({ titre: 'a'.repeat(100) }), null);
+    assert.match(souvenirError({ titre: 'a'.repeat(101) }), /trop long/);
+    assert.match(souvenirError({ titre: 'x', texte: 'a'.repeat(2001) }), /Texte trop long/);
+    assert.equal(souvenirError({ titre: 'x', texte: 'a'.repeat(2000) }), null);
+  });
+
+  test('suggestions : des titres courts et sans doublon', () => {
+    assert.equal(new Set(SOUVENIR_SUGGESTIONS).size, SOUVENIR_SUGGESTIONS.length);
+    assert.ok(SOUVENIR_SUGGESTIONS.every((t) => !souvenirError({ titre: t })));
+  });
+
+  test('chemins : photo et vignette', () => {
+    const p = souvenirPhotoPath('hh', 'ev');
+    assert.equal(p, 'hh/ev.jpg');
+    assert.equal(souvenirMiniPath(p), 'hh/ev_mini.jpg');
+  });
+
+  test('réduction proportionnelle, jamais agrandie', () => {
+    assert.deepEqual(fitWithin(4032, 3024, 1600), { w: 1600, h: 1200 });
+    assert.deepEqual(fitWithin(3024, 4032, 400), { w: 300, h: 400 });
+    assert.deepEqual(fitWithin(800, 600, 1600), { w: 800, h: 600 });
+    assert.deepEqual(fitWithin(0, 600, 1600), { w: 0, h: 0 });
+  });
+
+  test('tailles lisibles', () => {
+    assert.equal(sp(formatBytes(0)), '0 Ko');
+    assert.equal(sp(formatBytes(300)), '1 Ko');
+    assert.equal(sp(formatBytes(310 * 1024)), '310 Ko');
+    assert.equal(sp(formatBytes(4.15 * 1024 * 1024)), '4,2 Mo');
+    assert.equal(sp(formatBytes(1.2 * 1024 ** 3)), '1,2 Go');
+  });
+});
+
+describe('un souvenir n\'entre dans aucun total', () => {
+  const s = souvenir(at(12, 10), { titre: 'Premier sourire', commentaire: 'Trop beau' });
+  const couche = ev('couche', at(12, 9), { pipi: true, caca: false });
+  const events = [s, couche];
+
+  test('type reconnu, affiché pour lui-même, on peut y répondre', () => {
+    assert.ok(isMemory(s) && isEntry(s) && canReply(s));
+    assert.deepEqual(describeEvent(s, NOW), { title: 'Souvenir', detail: 'Premier sourire' });
+  });
+
+  test('résumé 24 h, journée, stats, « Qui a fait quoi » inchangés', () => {
+    assert.deepEqual(summary24h(events, NOW), summary24h([couche], NOW));
+    assert.deepEqual(daySummary(events, parisDay(NOW), NOW), daySummary([couche], parisDay(NOW), NOW));
+    assert.deepEqual(whoDidWhat(events, NOW), whoDidWhat([couche], NOW));
+    assert.deepEqual(mealStats(events, NOW).rows, mealStats([couche], NOW).rows);
+  });
+
+  test('ne fait pas démarrer les moyennes (souvent noté après coup)', () => {
+    const ancien = souvenir(at(1, 12, 0, 11));
+    assert.equal(firstEventMs([ancien, couche], NOW), at(12, 9));
+    assert.equal(firstEventMs([ancien], NOW), null);
+  });
+
+  test('apparaît dans la journée de son jour', () => {
+    assert.ok(eventsOnDay(events, parisDay(NOW), NOW).some((e) => e.id === s.id));
+  });
+
+  test('pas sur la page du pédiatre, même commenté', () => {
+    const r = weekReport([...events, ev('reponse', at(12, 11), { cible: s.id, texte: 'Magnifique' })], { endMs: NOW });
+    assert.equal(r.commentaires.length, 0);
+    assert.equal(r.notes.length, 0);
+  });
+
+  test('export : le texte oui, la photo jamais', () => {
+    const p = souvenir(at(12, 11), { titre: 'Premier bain', texte: 'Il adore', photo_path: 'hh/x.jpg', photo_v: '2026-12-12' });
+    const out = buildExport({ household: null, events: [p], nowMs: NOW });
+    assert.deepEqual(out.saisies[0].data, { titre: 'Premier bain', texte: 'Il adore' });
+    assert.equal(out.saisies[0].type, 'souvenir');
+  });
+
+  test('calendrier : un repère, et dans le détail du jour', () => {
+    const marks = calendarMarks(events, { y: 2026, mo: 12 }, NOW);
+    assert.equal(marks.get('2026-12-12').souvenir, true);
+    assert.equal(marks.get('2026-12-12').pesee, false);
+    const day = calendarDay(events, [], parisDay(NOW), NOW);
+    assert.deepEqual(day.items.map((e) => e.type), ['souvenir']);
+  });
+
+  test('calendrier : pas de repère pour un souvenir à venir ou supprimé', () => {
+    const futur = souvenir(at(20, 12));
+    const del = souvenir(at(11, 12), {}, { deleted_at: iso(NOW) });
+    const marks = calendarMarks([futur, del], { y: 2026, mo: 12 }, NOW);
+    assert.equal(marks.size, 0);
+  });
+});

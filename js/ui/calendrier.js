@@ -1,6 +1,6 @@
 // Clea & Nous — calendrier (bloc D3) : un mois (mois précédent / suivant), le détail du jour
 // touché, puis tous les prochains RDV. Ouvert depuis l'écran Santé. Tous les rôles.
-// Repères de la grille : RDV, fièvre, pesées / mesures (les rappels, médicaments et soins,
+// Repères de la grille : RDV, fièvre, pesées / mesures, souvenirs (les rappels, médicaments et soins,
 // trop fréquents, ne sont que dans le détail du jour). La couleur n'est jamais seule : chaque
 // repère est repris en mots dans le détail et dans le libellé du jour pour les lecteurs d'écran.
 // Droits inchangés (serveur) : chacun crée des RDV, la garde ne modifie que les siens.
@@ -68,9 +68,10 @@ export function openCalendrier(ctx, { day } = {}) {
     for (const c of monthGrid(month)) {
       if (!c) { grid.append(h('span', { class: 'cal-blank', 'aria-hidden': 'true' })); continue; }
       const key = dayKey(c);
-      const m = marks.get(key) || { rdv: 0, fievre: false, pesee: false };
+      const m = marks.get(key) || { rdv: 0, fievre: false, pesee: false, souvenir: false };
       const said = [
         m.rdv ? (m.rdv > 1 ? `${m.rdv} RDV` : '1 RDV') : null, m.fievre ? 'fièvre' : null, m.pesee ? 'pesée ou mesure' : null,
+        m.souvenir ? 'souvenir' : null,
       ].filter(Boolean);
       grid.append(h('button', {
         type: 'button', class: 'cal-day', 'data-testid': 'cal-day', 'data-day': key,
@@ -84,10 +85,11 @@ export function openCalendrier(ctx, { day } = {}) {
       h('span', { class: 'cal-dots', 'aria-hidden': 'true' },
         m.rdv ? h('span', { class: 'cal-dot d-rdv' }) : null,
         m.fievre ? h('span', { class: 'cal-dot d-fievre' }) : null,
-        m.pesee ? h('span', { class: 'cal-dot d-pesee' }) : null)));
+        m.pesee ? h('span', { class: 'cal-dot d-pesee' }) : null,
+        m.souvenir ? h('span', { class: 'cal-dot d-souvenir' }) : null)));
     }
     const legend = h('div', { class: 'cal-legend', 'aria-hidden': 'true' },
-      ...[['rdv', 'RDV'], ['fievre', 'Fièvre'], ['pesee', 'Pesée / mesure']].map(([k, l]) => h('span', {}, h('span', { class: `cal-dot d-${k}` }), l)));
+      ...[['rdv', 'RDV'], ['fievre', 'Fièvre'], ['pesee', 'Pesée / mesure'], ['souvenir', 'Souvenir']].map(([k, l]) => h('span', {}, h('span', { class: `cal-dot d-${k}` }), l)));
 
     const monthCard = h('section', { class: 'card cal-month-card', 'data-testid': 'cal-mois' },
       h('div', { class: 'cal-head' }, prev,
@@ -113,7 +115,7 @@ h(onclick ? 'button' : 'div', { ...(onclick ? { type: 'button', onclick } : {}),
   h('span', { class: 'cal-txt' }, h('span', { class: 'cal-t' }, title), sub ? h('span', { class: 'cal-s' }, sub) : null)),
 extra);
 
-const ITEM_ICON = { temperature: 'thermometre', croissance: 'balance', soin: 'bain', medicament: 'pilule', rappel_saute: 'pilule' };
+const ITEM_ICON = { temperature: 'thermometre', croissance: 'balance', soin: 'bain', medicament: 'pilule', rappel_saute: 'pilule', souvenir: 'etoile' };
 
 function rdvRow(ctx, e, now) {
   const t = toMs(e.started_at);

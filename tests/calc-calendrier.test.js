@@ -63,10 +63,10 @@ describe('repères', () => {
       ev('rdv', at(2, 9, 0, 1, 2027), { categorie: 'pmi' }), // autre mois
     ], { y: 2026, mo: 12 }, NOW);
     assert.deepEqual(Object.fromEntries(m), {
-      '2026-12-09': { rdv: 1, fievre: false, pesee: false },
-      '2026-12-30': { rdv: 2, fievre: false, pesee: false },
-      '2026-12-05': { rdv: 0, fievre: true, pesee: false },
-      '2026-12-03': { rdv: 0, fievre: false, pesee: true },
+      '2026-12-09': { rdv: 1, fievre: false, pesee: false, souvenir: false },
+      '2026-12-30': { rdv: 2, fievre: false, pesee: false, souvenir: false },
+      '2026-12-05': { rdv: 0, fievre: true, pesee: false, souvenir: false },
+      '2026-12-03': { rdv: 0, fievre: false, pesee: true, souvenir: false },
     });
   });
   test('jour de Paris : un RDV à 00:30 le 1er reste le 1er (pas le 30 du mois d\'avant en UTC)', () => {

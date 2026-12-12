@@ -13,6 +13,7 @@ import { measureFields } from './croissance.js';
 import { showToast } from './toast.js';
 import { segmented, COULEURS, CONSISTANCES } from './entries.js';
 import { socialBlock, onLongPress, openReactionPicker, openThread } from './social.js';
+import { openSouvenirView } from './journal.js';
 import * as store from '../store.js';
 import * as sync from '../sync.js';
 import {
@@ -77,15 +78,18 @@ function item(ctx, e, now, events) {
   const { title, detail } = describeEvent(e, now, events, ctx.reminders || []);
   const fever = e.type === 'temperature' && isFever(e.data?.celsius);
   const isNote = e.type === 'note';
+  const isMemory = e.type === 'souvenir'; // un tap l'ouvre (photo, texte, échanges)
   const comment = e.data?.commentaire;
   const by = authorName(ctx, e);
   const editable = canEdit(ctx, e);
   const time = formatClock(toMs(e.started_at));
   const btn = h('button', {
-    type: 'button', class: 'tl-btn', onclick: () => (isNote ? openNote(ctx, e) : openEdit(ctx, e)),
-    'aria-label': `${title} à ${time}${isNote ? ', lire' : editable ? ', modifier' : ', lecture seule'}`,
+    type: 'button', class: 'tl-btn', onclick: () => (isNote ? openNote(ctx, e) : isMemory ? openSouvenirView(ctx, e) : openEdit(ctx, e)),
+    'aria-label': `${title} à ${time}${isNote || isMemory ? ', lire' : editable ? ', modifier' : ', lecture seule'}`,
   },
-  h('span', { class: `dot dot-${fever ? 'alerte' : THEME_OF[e.type] || 'neutre'}`, 'aria-hidden': 'true' }),
+  isMemory
+    ? h('span', { class: 'tl-star', 'aria-hidden': 'true' }, icon('etoile', 14, 2))
+    : h('span', { class: `dot dot-${fever ? 'alerte' : THEME_OF[e.type] || 'neutre'}`, 'aria-hidden': 'true' }),
   h('span', { class: `tl-main${fever ? ' tl-fever' : ''}` },
     h('span', { class: 'tl-title' }, detail && !isNote ? `${title} · ${detail}` : title),
     isNote && detail ? h('span', { class: 'tl-note', 'data-testid': 'tl-note' }, detail) : null,
@@ -94,7 +98,7 @@ function item(ctx, e, now, events) {
       : null,
     comment ? h('span', { class: 'tl-comment', 'data-testid': 'tl-comment' }, comment) : null),
   h('span', { class: 'tl-time' }, time),
-  editable || isNote ? null : h('span', { class: 'tl-lock' }, icon('cadenas', 16)));
+  editable || isNote || isMemory ? null : h('span', { class: 'tl-lock' }, icon('cadenas', 16)));
   onLongPress(btn, () => openReactionPicker(ctx, e));
   return h('li', {
     class: 'tl-item', 'data-testid': 'tl-item', 'data-id': e.id, 'data-type': e.type, 'data-editable': String(editable),
@@ -282,7 +286,8 @@ function withComment(data, text) {
 }
 
 /** Ouvre une saisie pour la modifier (écran Santé, journée). */
-export const openEventEdit = (ctx, e) => (e.type === 'note' ? openNote(ctx, e) : openEdit(ctx, e));
+export const openEventEdit = (ctx, e) => (e.type === 'note' ? openNote(ctx, e)
+  : e.type === 'souvenir' ? openSouvenirView(ctx, e) : openEdit(ctx, e));
 
 const pad2 = (n) => String(n).padStart(2, '0');
 

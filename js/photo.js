@@ -16,7 +16,7 @@ const cacheKey = (babyId) => `photo:${babyId}`;
 export const photoPath = (householdId, babyId) => `${householdId}/${babyId}.jpg`;
 
 /** Lit l'image choisie. <img> applique l'orientation EXIF (iOS 13.4+, Chrome 81+), le canvas aussi. */
-function loadImage(file) {
+export function loadImage(file) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
@@ -26,7 +26,7 @@ function loadImage(file) {
   });
 }
 
-const toJpeg = (canvas, q) => new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', q));
+export const toJpeg = (canvas, q) => new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', q));
 
 /**
  * Recadre au carré (centré), réduit à 512 px au plus et compresse en JPEG ~80 %.

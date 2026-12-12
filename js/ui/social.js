@@ -205,16 +205,20 @@ export async function openWhoReacted(ctx, target) {
 /**
  * Une saisie ou une note avec ses échanges : texte complet, auteur et heure, réactions, fil,
  * champ de réponse. Se met à jour en direct (Realtime) sans effacer la réponse en cours.
- * @param {{ focusReply?: boolean, replyTo?: object|null, extra?: Node[], actions?: Node|null }} opts
- *   replyTo : réponse citée par la prochaine réponse (« Répondre » sous un message du fil)
+ * @param {{ focusReply?: boolean, replyTo?: object|null, extra?: Node[], actions?: Node|null,
+ *           title?: string, subtitle?: string, lead?: Node[] }} opts
+ *   replyTo : réponse citée par la prochaine réponse (« Répondre » sous un message du fil) ;
+ *   title / subtitle / lead : en-tête et contenu propres (souvenir : photo, âge, texte)
  */
-export async function openThread(ctx, target, { focusReply = false, replyTo = null, extra = [], actions = null } = {}) {
+export async function openThread(ctx, target, {
+  focusReply = false, replyTo = null, extra = [], actions = null, title: ownTitle = null, subtitle = null, lead = null,
+} = {}) {
   const now = Date.now();
   const { title, detail } = describeEvent(target, now);
   const by = nameOf(ctx, authorOf(ctx, target));
   const sheet = openSheet({
-    title: `${title} de ${formatClock(toMs(target.started_at))}`,
-    subtitle: `par ${by} · ${when(target.started_at, now)}`,
+    title: ownTitle || `${title} de ${formatClock(toMs(target.started_at))}`,
+    subtitle: subtitle || `par ${by} · ${when(target.started_at, now)}`,
     testid: 'sheet-fil',
     onClose: () => stop(),
   });
@@ -268,9 +272,9 @@ export async function openThread(ctx, target, { focusReply = false, replyTo = nu
   const isNote = target.type === 'note';
   const comment = target.data?.commentaire;
   sheet.body.append(...[
-    isNote
+    ...(lead || [isNote
       ? h('p', { class: 'note-full', 'data-testid': 'note-complete' }, target.data?.texte || '')
-      : (detail ? h('p', { class: 'sheet-note' }, detail) : null),
+      : (detail ? h('p', { class: 'sheet-note' }, detail) : null)]),
     comment ? h('p', { class: 'tl-comment', 'data-testid': 'fil-commentaire' }, comment) : null,
     ...extra,
     actions,

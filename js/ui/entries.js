@@ -14,6 +14,7 @@ import { lastEvent, summary24h, atClockTime, formatClock, MINUTE } from '../calc
 import { openHistorique } from './historique.js';
 import { healthActions, openSante } from './sante.js';
 import { openMeasure } from './croissance.js';
+import { openSouvenir, openJournal } from './journal.js';
 
 /**
  * Enregistre une saisie (maintenant ou à l'heure choisie), puis le toast « Annuler ·
@@ -262,6 +263,8 @@ export function openPlus(ctx, { openManualTetee } = {}) {
       : null,
     entry('plus-croissance', 'neutre', 'balance', 'Pesée / mesure', 'Poids, taille, périmètre crânien', () => openMeasure(ctx)),
     entry('plus-note', 'neutre', 'note', 'Note', 'Un mot pour la famille', () => openNote(ctx)),
+    entry('plus-souvenir', 'neutre', 'etoile', 'Souvenir', 'Une première fois, un moment à garder', () => openSouvenir(ctx)),
+    entry('plus-journal', 'neutre', 'livre', 'Journal', `Tous les souvenirs de ${ctx.babies[0]?.first_name || 'bébé'}`, () => { sheet.close(); openJournal(ctx); }),
     entry('plus-sante', 'neutre', 'coeur', 'Santé', 'Médicaments, températures, RDV, soins, croissance', () => { sheet.close(); openSante(ctx); }),
     entry('plus-historique', 'neutre', 'horloge', 'Journée', 'Tout ce qui a été noté', () => openHistorique(ctx))));
 }

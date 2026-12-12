@@ -151,6 +151,11 @@ export async function outboxList() {
   return all.sort((a, b) => a.queued_at - b.queued_at);
 }
 
+/** L'entrée d'outbox d'un event, s'il attend encore d'être envoyé (sinon undefined). */
+export function outboxGet(id) {
+  return withTx(['outbox'], 'readonly', ({ outbox }) => reqP(outbox.get(id)));
+}
+
 export function outboxCount() {
   return withTx(['outbox'], 'readonly', ({ outbox }) => reqP(outbox.count()));
 }
@@ -164,6 +169,10 @@ export async function metaGet(key) {
 
 export function metaSet(key, value) {
   return withTx(['meta'], 'readwrite', ({ meta }) => { meta.put({ key, value }); });
+}
+
+export function metaDelete(key) {
+  return withTx(['meta'], 'readwrite', ({ meta }) => { meta.delete(key); });
 }
 
 // ---------- déconnexion ----------
