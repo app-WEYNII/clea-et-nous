@@ -146,3 +146,44 @@ Export JSON + impression de la semaine pour le pédiatre (CSS print + `window.pr
 
 ## V3
 Journal et « premières fois » avec photos compressées (Storage), sélecteur multi-bébés, éventuellement push.
+
+V2 close et taguée `v2.0` le 12 déc. 2026 (test garde sur Android validé ; saisies de test du vrai foyer supprimées en douceur).
+
+### Bloc E : journal et souvenirs (codé le 12 déc. 2026 ; migration en attente du « go »)
+Arbitrages de Luc (12 déc. 2026), les 5 propositions retenues :
+- un type `souvenir` (`{titre, texte?, photo_path?, photo_v?}`), distinct de `note` ;
+- la garde ajoute des souvenirs avec photo, ne modifie que les siens ; commente, répond, réagit sur tous ;
+- « + › Souvenir » et « + › Journal », plus un repère (anneau) dans le calendrier ;
+- **une seule photo** par souvenir ;
+- le fichier **reste au stockage** quand le souvenir est supprimé (aucune policy delete ; Supabase refuse de toute façon un DELETE SQL sur `storage.objects`).
+Ce qui est fait :
+- migration `supabase/migrations/_proposition/20261212_bloc_e_souvenirs.sql` (type, CHECK de forme, bucket privé `souvenirs` JPEG 500 Ko, policies) ; essai à blanc `supabase/essais/bloc_e_essai_a_blanc.sql` : 33 tests, 32 conformes au premier passage, le n° 29 corrigé (attendu « 0 supprimée » ; obtenu « refusé 42501 » par le trigger Supabase `protect_objects_delete`, plus strict encore) ;
+- `verif_rls.sql` : tests 88 à 120 (échouent tant que la migration n'est pas appliquée) ;
+- photo compressée sur le téléphone (1600 px / 300 Ko, vignette 400 px / 40 Ko), file d'envoi dans IndexedDB : la ligne part d'abord, la photo ensuite, reprise automatique (`js/souvenirs.js`) ;
+- écrans : saisie (premières fois en un tap), Journal (par mois, âge), souvenir ouvert (photo plein écran, échanges) ; étoile dans la journée ;
+- les souvenirs n'entrent dans aucun total, ni dans la page du pédiatre ; l'export JSON les garde, sans photo.
+Reste après le « go » : appliquer, sortir le fichier de `_proposition`, le reporter dans `schema.sql`, `verif_rls` (120/120), `npm run e2e` (dont `journal.e2e.mjs`), test sur les vrais téléphones (choix de la photo dans la galerie et à l'appareil, iPhone et Android).
+
+### Bloc F : notifications push — REPORTÉ (décision du 12 déc. 2026)
+Rien n'est codé. La policy restrictive `push_subscriptions_aucun_acces` reste en place (la supprimer le jour où l'on reprend ce bloc, avant toute nouvelle policy).
+Plan, pour reprendre plus tard :
+- **Cas** (chacun activable par appareil) :
+  - rappel de médicament non donné : heure du rappel + 30 min, tant que ni « Donnée » ni « Pas aujourd'hui » ;
+  - tétée en cours depuis plus de 60 min (chrono oublié) ;
+  - sieste en cours depuis plus de 3 h, nuit depuis plus de 13 h (sommeil oublié) ;
+  - RDV du lendemain : la veille à 19:00 ;
+  - fièvre (≥ 38 °C) notée par quelqu'un d'autre : aux parents ;
+  - échanges (réponse à mon message, réaction) : désactivés par défaut.
+- **Heures calmes** par appareil, par défaut la plage nuit du foyer (sauf fièvre). Jamais de notification à l'auteur de la saisie.
+- **Architecture** :
+  - Web Push standard, clés VAPID : publique dans `config.js`, privée en secret de l'Edge Function ;
+  - `push_subscriptions` (endpoint, clés, réglages par appareil, `user_id`) : chacun gère les siennes (RLS) ;
+  - `pg_cron` chaque minute → `pg_net` → Edge Function `notifier` ; secret d'appel dans le Vault ; `service_role` uniquement côté serveur, jamais dans l'app ;
+  - table `push_log` (cas, saisie, abonnement, jour) avec index unique : jamais deux fois la même notification ;
+  - la fonction reprend les calculs utiles de `calc.js` (copie figée, testée avec les mêmes cas) ;
+  - abonnement expiré (404 / 410) : supprimé côté serveur.
+- **Téléphones** :
+  - iPhone : seulement l'app installée, iOS 16.4 et plus, permission demandée après un geste ; pas de boutons d'action ;
+  - Android : `Urgency: high` pour la fièvre et les rappels ; boutons d'action possibles (« Donnée »).
+- **Coûts (plan gratuit)** : ~44 600 appels de la fonction par mois (1 par minute), quota d'environ 500 000 à vérifier ; un projet gratuit est mis en pause après 7 jours sans activité (risque à évaluer).
+- **Tests** : `calc` des déclencheurs (`node --test`), essai à blanc de la migration, e2e de l'abonnement (Chromium), vrai test sur iPhone et Android.

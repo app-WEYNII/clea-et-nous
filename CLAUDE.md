@@ -34,7 +34,8 @@ js/
   sync.js            # file d'envoi, sync delta, Realtime, statut de synchro
   calc.js            # fonctions PURES (aucun accès DOM ni réseau)
   photo.js           # photo du bébé : compression, Storage, cache IndexedDB
-  ui/                # un module par écran ; calendrier.js : calendrier (bloc D3) ; agenda.js : « Ajouter à mon agenda » (bloc D4) ; icons.js : icônes SVG au trait ; notices.js : avis du serveur ; wake-prompt.js : « elle est réveillée ? » ; sante.js : santé (bloc A) ; croissance.js : croissance (bloc B) ; export.js, impression.js : export et impression (bloc C)
+  souvenirs.js       # photos des souvenirs (bloc E) : compression, file d'envoi, cache IndexedDB
+  ui/                # un module par écran ; calendrier.js : calendrier (bloc D3) ; agenda.js : « Ajouter à mon agenda » (bloc D4) ; icons.js : icônes SVG au trait ; notices.js : avis du serveur ; wake-prompt.js : « elle est réveillée ? » ; sante.js : santé (bloc A) ; croissance.js : croissance (bloc B) ; export.js, impression.js : export et impression (bloc C) ; journal.js : journal et souvenirs (bloc E)
 icons/
 supabase/
   schema.sql         # script complet et rejouable
@@ -120,6 +121,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 | `note` | instant | `{texte, premiere_fois, photo_path?}` (note libre depuis « + », affichée dans la journée ; un tap l'ouvre en entier) |
 | `reponse` | instant | `{cible, texte, reponse_a?}` : réponse sous une note ou une saisie commentée (1 à 500 caractères en base). Fil **à plat** sous la saisie : une réponse à une réponse garde la même `cible` et cite l'autre par `reponse_a` (même fil, vérifié par le trigger), affichée « ↳ en réponse à Mamie » (un tap ramène au message cité) |
 | `reaction` | instant | `{cible, emoji}` : ❤️ 😂 😮 😢 👍 🙏 ; une par personne, par saisie et par émoji (index unique partiel) ; un nouveau tap la retire (suppression douce, la même ligne est réactivée ensuite) |
+| `souvenir` | date du souvenir (maintenant si c'est aujourd'hui, sinon midi) | `{titre, texte?, photo_path?, photo_v?}` (V3, bloc E) : titre 1 à 100 caractères, texte ≤ 2000 ; `photo_path` = exactement `<household_id>/<id>.jpg` (bucket `souvenirs`), `photo_v` = version de la photo (clé de cache). N'entre dans aucun total |
 | `rappel_saute` | jour concerné | `{reminder_id}` : « Pas aujourd'hui » sur un rappel (V2, bloc A), visible par tous ; masque le bandeau de ce rappel pour la journée. Un seul par rappel et par jour de Paris (index unique partiel) ; type et `reminder_id` ne changent jamais. N'entre dans aucun total |
 
 **Réponses et réactions** sont des échanges, pas des données sur le bébé : `calc.js` (`isSocial`), les totaux, la journée, l'accueil, les stats et « Qui a fait quoi » les **ignorent** (tests : `tests/calc-social.test.js`). `data.cible` vise une saisie du même foyer qui n'est ni une réponse ni une réaction (vérifié par le trigger) ; type, cible et `reponse_a` ne changent jamais. Affichage : compteurs et fil chronologique (auteur · heure) sous l'élément de la journée ; appui long (ou bouton) pour réagir ; un tap sur un compteur montre qui a réagi (`js/ui/social.js`).
@@ -268,6 +270,15 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - **« 7 jours pour le pédiatre »** (`weekReport`, `periodEndMs`) : 7 jours calendaires de Paris jusqu'à aujourd'hui, ou jusqu'au jour choisi (« 7 jours, jusqu'au »). Jour par jour (repas, ml, temps dormi nuit / siestes, réveils, pipis, cacas : les calculs des stats rappelés avec la fin de période), puis températures (fièvre en gras), médicaments, croissance, RDV (et ceux des 14 jours suivants), soins, notes et commentaires avec leurs réponses. Aperçu à l'écran (thème du téléphone), impression par `window.print()` : CSS `@media print`, A4, noir sur blanc, seul le rapport. Tests : `tests/calc-export.test.js` ; e2e : `tests/e2e/export-impression.e2e.mjs` (PDF A4 dans `test-results/semaine-pediatre.pdf`).
 - Import (restauration) : **hors périmètre**.
 
+## Journal et souvenirs (V3, bloc E : `js/ui/journal.js`, `js/souvenirs.js`)
+- **Migration `20261212_bloc_e_souvenirs` : encore dans `_proposition/`, en attente du « go »** (essai à blanc fait). Tant qu'elle n'est pas appliquée, le serveur refuse le type `souvenir` (23514) et `verif_rls.sql` échoue sur les tests 88 à 120.
+- « + › Souvenir » (tous les rôles) : premières fois proposées en un tap (`SOUVENIR_SUGGESTIONS`), titre, date (jamais dans le futur), texte, **une photo** facultative. Toast « Souvenir enregistré · Premier sourire », sans « Modifier l'heure ».
+- « + › Journal » : tous les souvenirs, du plus récent au plus ancien, groupés par mois, l'âge de Cléa à chacun (`ageLong` : « 3 semaines », « 2 mois », « 1 an et 3 mois ») ; usage du stockage en bas. Un tap ouvre le souvenir : photo (un tap la met en plein écran), texte, réactions et réponses (`openThread` avec `lead`). Étoile dans la journée, anneau dans le calendrier.
+- Photo : compressée sur le téléphone (1600 px / 300 Ko ; vignette `_mini` 400 px / 40 Ko), **la ligne part d'abord, la photo ensuite** (les policies du bucket exigent un souvenir existant) : file `souvenirs:envoi` dans IndexedDB, reprise au retour du réseau, refus du serveur (4xx) signalé par un avis. Le téléphone qui l'a prise l'affiche tout de suite (copie locale).
+- Bucket **privé** `souvenirs` (JPEG, 500 Ko) : lecture si membre ; dépôt et remplacement par l'auteur du souvenir ou un parent, souvenir vivant seulement (`private.souvenir_photo_event`) ; **aucune suppression** : le fichier reste quand le souvenir est supprimé (décision du 12 déc. 2026).
+- Droits sur la saisie : règle générale du trigger (la garde ne modifie que ses souvenirs ; commente, répond, réagit sur tous).
+- Les souvenirs n'entrent dans **aucun** total, ni dans la date de première saisie, ni dans la page du pédiatre ; l'export JSON les garde sans `photo_path` ni `photo_v`. Tests : `tests/calc-journal.test.js` ; e2e : `tests/e2e/journal.e2e.mjs`.
+
 ## Mode garde (rôle `garde`)
 - Barre d'actions : **Biberon / Couche / Dodo / +** (ni tétée ni tire-lait) ; le biberon est l'action forte.
 - Carte Repas sans badge de sein : le dernier repas, tous types confondus.
@@ -276,6 +287,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Peut écrire des notes libres, commenter, répondre et réagir sur toutes les saisies (lecture seule pour le reste de celles des autres).
 - Santé : saisit température, médicament, RDV, soins et mesures de croissance (modifie les siens), « Donnée » et « Pas aujourd'hui » depuis le bandeau ; rappels en lecture seule.
 - Voit la photo de Cléa, mais ne peut pas la changer.
+- Ajoute des souvenirs avec photo ; ne modifie que les siens.
 - Ni export ni impression ; le bouton rond Réglages n'ouvre que « Cet appareil » (affichage, déconnexion).
 
 ## PWA
@@ -296,7 +308,7 @@ Notifications push, import / restauration d'un export, photos dans les notes (V3
 ## Feuille de route
 - **V1** (à utiliser dès la maternité) : connexion, foyer, couches, tétée, biberon, tire-lait, sommeil, accueil, timeline modifiable, hors-ligne, mode nuit, mode garde, raccourcis Android, réglages minimum.
 - **V2** (en 4 blocs, voir `PROMPTS.md`) : **0) sommeil** (bandeau, réveils sans clore le sommeil, temps dormi — fait), santé (température, médicaments avec rappels en bandeau, RDV, soins), croissance avec courbe SVG, vue 7 jours, export JSON, impression/PDF de la semaine (CSS print + `window.print()`).
-- **V3** : journal et « premières fois » avec photos compressées (Storage), sélecteur multi-bébés, éventuellement push.
+- **V3** : **E) journal et « premières fois »** avec photo (codé, migration en attente du « go ») ; F) push **reportées** (plan dans `PROMPTS.md`) ; sélecteur multi-bébés.
 
 ## Méthode de travail
 - Une phase à la fois (voir `PROMPTS.md`) ; ne pas anticiper la suivante.
