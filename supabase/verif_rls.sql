@@ -1,7 +1,7 @@
 -- =====================================================================
 -- Clea & Nous — vérification des règles d'accès (RLS, droits, index uniques)
 -- Rejouable. Crée un foyer de TEST et 3 faux comptes (@example.invalid),
--- simule chaque rôle, puis supprime tout ce qu'il a créé. 87 tests (bloc B compris).
+-- simule chaque rôle, puis supprime tout ce qu'il a créé. 120 tests (bloc E compris).
 -- Résultat : une ligne par test (attendu / obtenu / ok).
 -- =====================================================================
 
@@ -37,6 +37,9 @@ declare
   m_p   uuid := gen_random_uuid();  -- pesée du parent (bloc B)
   m_g   uuid := gen_random_uuid();  -- mesure de la garde (bloc B)
   c_b   uuid := gen_random_uuid();  -- couche du parent (bloc B)
+  sv_p  uuid := gen_random_uuid();  -- souvenir du parent (bloc E)
+  sv_g  uuid := gen_random_uuid();  -- souvenir de la garde (bloc E)
+  sv_c  uuid := gen_random_uuid();  -- couche du parent : un chemin qui n'est pas un souvenir (bloc E)
   nb int;
   res text;
   r_test text[] := '{}'; r_att text[] := '{}'; r_obt text[] := '{}';
@@ -1109,6 +1112,394 @@ begin
   end;
   reset role;
   r_test := r_test || 'Parent : changer une couche en croissance (sans mesure)'::text; r_att := r_att || 'refusé (23514)'::text; r_obt := r_obt || res;
+
+  -- ======================= SOUVENIRS (V3, bloc E) =======================
+  -- La garde ajoute des souvenirs (photo comprise) et ne modifie que les siens ; tout le monde
+  -- commente, répond et réagit. Photos : bucket privé « souvenirs », chemin exact du souvenir,
+  -- dépôt par son auteur ou un parent, lecture par le foyer, aucune suppression.
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  insert into public.events (id, household_id, baby_id, type, started_at, data, created_by)
+    values (sv_c, hh, b, 'couche', now(), '{"pipi":true,"caca":false}', P);
+
+  -- 88. Parent : souvenir avec titre, texte et photo
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      insert into public.events (id, household_id, baby_id, type, started_at, data) values (sv_p, hh, b, 'souvenir', now(), jsonb_build_object('titre', 'Premier sourire', 'texte', 'Au réveil', 'photo_path', hh || '/' || sv_p || '.jpg'));
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+  r_test := r_test || 'Parent : souvenir avec titre, texte et photo'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+  -- 89. Garde : souvenir avec un titre seul
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      insert into public.events (id, household_id, baby_id, type, started_at, data) values (sv_g, hh, b, 'souvenir', now(), '{"titre":"Premier bain chez Papi"}');
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+  r_test := r_test || 'Garde : souvenir avec un titre seul'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+  -- 90. Souvenir sans titre
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'souvenir', now(), '{"texte":"x"}');
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+  r_test := r_test || 'Souvenir sans titre'::text; r_att := r_att || 'refusé (23514)'::text; r_obt := r_obt || res;
+
+  -- 91. Souvenir au titre vide
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'souvenir', now(), '{"titre":"   "}');
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+  r_test := r_test || 'Souvenir au titre vide'::text; r_att := r_att || 'refusé (23514)'::text; r_obt := r_obt || res;
+
+  -- 92. Souvenir au titre de 101 caractères
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'souvenir', now(), jsonb_build_object('titre', repeat('a', 101)));
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+  r_test := r_test || 'Souvenir au titre de 101 caractères'::text; r_att := r_att || 'refusé (23514)'::text; r_obt := r_obt || res;
+
+  -- 93. Souvenir au titre numérique
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'souvenir', now(), '{"titre":5}');
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+  r_test := r_test || 'Souvenir au titre numérique'::text; r_att := r_att || 'refusé (23514)'::text; r_obt := r_obt || res;
+
+  -- 94. Souvenir au texte de 2001 caractères
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'souvenir', now(), jsonb_build_object('titre', 'x', 'texte', repeat('a', 2001)));
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+  r_test := r_test || 'Souvenir au texte de 2001 caractères'::text; r_att := r_att || 'refusé (23514)'::text; r_obt := r_obt || res;
+
+  -- 95. Souvenir dont la photo est à un autre chemin
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'souvenir', now(), jsonb_build_object('titre', 'x', 'photo_path', hh || '/autre.jpg'));
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+  r_test := r_test || 'Souvenir dont la photo est à un autre chemin'::text; r_att := r_att || 'refusé (23514)'::text; r_obt := r_obt || res;
+
+  -- 96. Hors foyer : souvenir dans le foyer
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', O, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'souvenir', now(), '{"titre":"x"}');
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+  r_test := r_test || 'Hors foyer : souvenir dans le foyer'::text; r_att := r_att || 'refusé (42501)'::text; r_obt := r_obt || res;
+
+  -- 97. Garde : changer le titre du souvenir du parent
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      update public.events set data = data || '{"titre":"Changé"}' where id = sv_p;
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+    if res = 'accepté' then select case when data->>'titre' = 'Premier sourire' then 'titre inchangé' else 'MODIFIÉ' end into res from public.events where id = sv_p; end if;
+  r_test := r_test || 'Garde : changer le titre du souvenir du parent'::text; r_att := r_att || 'titre inchangé'::text; r_obt := r_obt || res;
+
+  -- 98. Garde : commenter le souvenir du parent
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      update public.events set data = data || '{"commentaire":"Trop beau"}' where id = sv_p;
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+    if res = 'accepté' then select case when data->>'commentaire' = 'Trop beau' and data->>'titre' = 'Premier sourire' then 'commenté' else 'NON commenté' end into res from public.events where id = sv_p; end if;
+  r_test := r_test || 'Garde : commenter le souvenir du parent'::text; r_att := r_att || 'commenté'::text; r_obt := r_obt || res;
+
+  -- 99. Garde : répondre au souvenir du parent
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'reponse', now(), jsonb_build_object('cible', sv_p, 'texte', 'Magnifique'));
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+  r_test := r_test || 'Garde : répondre au souvenir du parent'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+  -- 100. Garde : réagir au souvenir du parent
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'reaction', now(), jsonb_build_object('cible', sv_p, 'emoji', '❤️'));
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+  r_test := r_test || 'Garde : réagir au souvenir du parent'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+  -- 101. Garde : supprimer le souvenir du parent
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      update public.events set deleted_at = now() where id = sv_p;
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+    if res = 'accepté' then select case when deleted_at is null then 'toujours présent' else 'SUPPRIMÉ' end into res from public.events where id = sv_p; end if;
+  r_test := r_test || 'Garde : supprimer le souvenir du parent'::text; r_att := r_att || 'toujours présent'::text; r_obt := r_obt || res;
+
+  -- 102. Parent : corriger le souvenir de la garde
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      update public.events set data = data || '{"texte":"Ajouté par Papa"}' where id = sv_g;
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+    if res = 'accepté' then select case when data->>'texte' = 'Ajouté par Papa' then 'modifié' else 'NON modifié' end into res from public.events where id = sv_g; end if;
+  r_test := r_test || 'Parent : corriger le souvenir de la garde'::text; r_att := r_att || 'modifié'::text; r_obt := r_obt || res;
+
+  -- 103. Garde : ajouter une photo à son souvenir (photo_path)
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      update public.events set data = data || jsonb_build_object('photo_path', hh || '/' || sv_g || '.jpg') where id = sv_g;
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+    if res = 'accepté' then select case when data->>'photo_path' = hh || '/' || sv_g || '.jpg' then 'photo notée' else 'NON notée' end into res from public.events where id = sv_g; end if;
+  r_test := r_test || 'Garde : ajouter une photo à son souvenir (photo_path)'::text; r_att := r_att || 'photo notée'::text; r_obt := r_obt || res;
+
+  -- 104. Non-régression : note de la garde
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'note', now(), '{"texte":"ok","premiere_fois":false}');
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+  r_test := r_test || 'Non-régression : note de la garde'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+  -- 105. Non-régression : pesée du parent
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      insert into public.events (household_id, baby_id, type, started_at, data) values (hh, b, 'croissance', now(), '{"poids_g":3450}');
+      res := 'accepté';
+    exception when others then res := 'refusé (' || sqlstate || ')';
+    end;
+    reset role;
+  r_test := r_test || 'Non-régression : pesée du parent'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+  -- Photos : tout ce sous-bloc est annulé à la fin (exception P0001) : aucun fichier ne reste.
+  begin
+    -- 106. Garde : déposer la photo de son souvenir
+      begin
+        perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+        set local role authenticated;
+        insert into storage.objects (bucket_id, name) values ('souvenirs', hh || '/' || sv_g || '.jpg');
+        res := 'accepté';
+      exception when others then res := 'refusé (' || sqlstate || ')';
+      end;
+      reset role;
+    r_test := r_test || 'Garde : déposer la photo de son souvenir'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+    -- 107. Garde : déposer la vignette de son souvenir
+      begin
+        perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+        set local role authenticated;
+        insert into storage.objects (bucket_id, name) values ('souvenirs', hh || '/' || sv_g || '_mini.jpg');
+        res := 'accepté';
+      exception when others then res := 'refusé (' || sqlstate || ')';
+      end;
+      reset role;
+    r_test := r_test || 'Garde : déposer la vignette de son souvenir'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+    -- 108. Garde : déposer la photo du souvenir du parent
+      begin
+        perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+        set local role authenticated;
+        insert into storage.objects (bucket_id, name) values ('souvenirs', hh || '/' || sv_p || '.jpg');
+        res := 'accepté';
+      exception when others then res := 'refusé (' || sqlstate || ')';
+      end;
+      reset role;
+    r_test := r_test || 'Garde : déposer la photo du souvenir du parent'::text; r_att := r_att || 'refusé (42501)'::text; r_obt := r_obt || res;
+
+    -- 109. Parent : déposer la photo de son souvenir
+      begin
+        perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+        set local role authenticated;
+        insert into storage.objects (bucket_id, name) values ('souvenirs', hh || '/' || sv_p || '.jpg');
+        res := 'accepté';
+      exception when others then res := 'refusé (' || sqlstate || ')';
+      end;
+      reset role;
+    r_test := r_test || 'Parent : déposer la photo de son souvenir'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+    -- 110. Garde : remplacer la photo de son souvenir
+      begin
+        perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+        set local role authenticated;
+        update storage.objects set metadata = '{"v":2}' where bucket_id = 'souvenirs' and name = hh || '/' || sv_g || '.jpg';
+        get diagnostics nb = row_count;
+        res := '' || nb || ' remplacée(s)';
+      exception when others then res := 'refusé (' || sqlstate || ')';
+      end;
+      reset role;
+    r_test := r_test || 'Garde : remplacer la photo de son souvenir'::text; r_att := r_att || '1 remplacée(s)'::text; r_obt := r_obt || res;
+
+    -- 111. Garde : remplacer la photo du parent
+      begin
+        perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+        set local role authenticated;
+        update storage.objects set metadata = '{"v":2}' where bucket_id = 'souvenirs' and name = hh || '/' || sv_p || '.jpg';
+        get diagnostics nb = row_count;
+        res := '' || nb || ' remplacée(s)';
+      exception when others then res := 'refusé (' || sqlstate || ')';
+      end;
+      reset role;
+    r_test := r_test || 'Garde : remplacer la photo du parent'::text; r_att := r_att || '0 remplacée(s)'::text; r_obt := r_obt || res;
+
+    -- 112. Parent : remplacer la photo de la garde
+      begin
+        perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+        set local role authenticated;
+        update storage.objects set metadata = '{"v":3}' where bucket_id = 'souvenirs' and name = hh || '/' || sv_g || '.jpg';
+        get diagnostics nb = row_count;
+        res := '' || nb || ' remplacée(s)';
+      exception when others then res := 'refusé (' || sqlstate || ')';
+      end;
+      reset role;
+    r_test := r_test || 'Parent : remplacer la photo de la garde'::text; r_att := r_att || '1 remplacée(s)'::text; r_obt := r_obt || res;
+
+    -- 113. Garde : lire les photos de souvenirs du foyer
+      begin
+        perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+        set local role authenticated;
+        select count(*) into nb from storage.objects where bucket_id = 'souvenirs';
+        res := 'lit ' || nb || '';
+      exception when others then res := 'refusé (' || sqlstate || ')';
+      end;
+      reset role;
+    r_test := r_test || 'Garde : lire les photos de souvenirs du foyer'::text; r_att := r_att || 'lit 3'::text; r_obt := r_obt || res;
+
+    -- 114. Hors foyer : lire les photos de souvenirs
+      begin
+        perform set_config('request.jwt.claims', json_build_object('sub', O, 'role', 'authenticated')::text, true);
+        set local role authenticated;
+        select count(*) into nb from storage.objects where bucket_id = 'souvenirs';
+        res := 'lit ' || nb || '';
+      exception when others then res := 'refusé (' || sqlstate || ')';
+      end;
+      reset role;
+    r_test := r_test || 'Hors foyer : lire les photos de souvenirs'::text; r_att := r_att || 'lit 0'::text; r_obt := r_obt || res;
+
+    -- 115. Parent : photo au chemin d'une couche
+      begin
+        perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+        set local role authenticated;
+        insert into storage.objects (bucket_id, name) values ('souvenirs', hh || '/' || sv_c || '.jpg');
+        res := 'accepté';
+      exception when others then res := 'refusé (' || sqlstate || ')';
+      end;
+      reset role;
+    r_test := r_test || 'Parent : photo au chemin d''une couche'::text; r_att := r_att || 'refusé (42501)'::text; r_obt := r_obt || res;
+
+    -- 116. Parent : photo à un chemin inventé
+      begin
+        perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+        set local role authenticated;
+        insert into storage.objects (bucket_id, name) values ('souvenirs', hh || '/autre.jpg');
+        res := 'accepté';
+      exception when others then res := 'refusé (' || sqlstate || ')';
+      end;
+      reset role;
+    r_test := r_test || 'Parent : photo à un chemin inventé'::text; r_att := r_att || 'refusé (42501)'::text; r_obt := r_obt || res;
+
+    -- 117. Parent : photo sous le dossier d'un autre foyer
+      begin
+        perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+        set local role authenticated;
+        insert into storage.objects (bucket_id, name) values ('souvenirs', gen_random_uuid() || '/' || sv_p || '_mini.jpg');
+        res := 'accepté';
+      exception when others then res := 'refusé (' || sqlstate || ')';
+      end;
+      reset role;
+    r_test := r_test || 'Parent : photo sous le dossier d''un autre foyer'::text; r_att := r_att || 'refusé (42501)'::text; r_obt := r_obt || res;
+
+    -- 118. Garde : supprimer la photo de son souvenir (SQL direct)
+      begin
+        perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+        set local role authenticated;
+        delete from storage.objects where bucket_id = 'souvenirs' and name = hh || '/' || sv_g || '.jpg';
+        get diagnostics nb = row_count;
+        res := '' || nb || ' supprimée(s)';
+      exception when others then res := 'refusé (' || sqlstate || ')';
+      end;
+      reset role;
+    r_test := r_test || 'Garde : supprimer la photo de son souvenir (SQL direct)'::text; r_att := r_att || 'refusé (42501)'::text; r_obt := r_obt || res;
+
+    -- 119. Parent : photo d’un souvenir supprimé
+      begin
+        perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+        set local role authenticated;
+        update public.events set deleted_at = now() where id = sv_p; insert into storage.objects (bucket_id, name) values ('souvenirs', hh || '/' || sv_p || '_mini.jpg');
+        res := 'accepté';
+      exception when others then res := 'refusé (' || sqlstate || ')';
+      end;
+      reset role;
+    r_test := r_test || 'Parent : photo d’un souvenir supprimé'::text; r_att := r_att || 'refusé (42501)'::text; r_obt := r_obt || res;
+
+    -- 120. Non-régression : la garde ne dépose pas la photo du bébé
+      begin
+        perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+        set local role authenticated;
+        insert into storage.objects (bucket_id, name) values ('avatars', hh || '/' || b || '.jpg');
+        res := 'accepté';
+      exception when others then res := 'refusé (' || sqlstate || ')';
+      end;
+      reset role;
+    r_test := r_test || 'Non-régression : la garde ne dépose pas la photo du bébé'::text; r_att := r_att || 'refusé (42501)'::text; r_obt := r_obt || res;
+
+    raise exception 'annulation du bloc photos de souvenirs' using errcode = 'P0001';
+  exception when sqlstate 'P0001' then null;
+  end;
+  reset role;
 
   -- ---------- Résultats puis nettoyage (en postgres) ----------
   reset role;
