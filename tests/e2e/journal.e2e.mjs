@@ -30,7 +30,7 @@ async function untilServer(q, ok) {
   assert.fail(`état serveur inattendu pour ${q} : ${JSON.stringify(rows)}`);
 }
 const waitText = (page, sel, re) => page.waitForFunction(
-  ([s, src]) => [...document.querySelectorAll(s)].some((el) => new RegExp(src).test((el.textContent || '').replace(/ /g, ' '))),
+  ([s, src]) => [...document.querySelectorAll(s)].some((el) => new RegExp(src).test((el.textContent || '').replace(/\u00a0/g, ' '))),
   [sel, re.source], { timeout: TIMEOUT });
 const parisDate = (n) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date(Date.now() + n * 86_400_000));
 const openPlus = async (page) => { await page.click('[data-testid=action-plus]'); await page.waitForSelector('[data-testid=sheet-plus]'); };
@@ -161,9 +161,10 @@ test('souvenir daté d\'avant : à sa place dans le fil ; le parent le modifie ;
   await addSouvenir(A.page, { titre: 'Premier bain', date: parisDate(-15) });
   const [row] = await untilServer('data->>titre=eq.Premier bain&select=id,started_at', (r) => r.length === 1);
   await openJournal(A.page);
+  await A.page.waitForSelector(`[data-testid=souvenir][data-id="${row.id}"]`, { timeout: TIMEOUT }); // fil affiché
   const titres = await A.page.locator('[data-testid=souvenir-titre-affiche]').allTextContents();
-  assert.equal(titres.at(-1), 'Premier bain'); // le plus ancien, en bas
-  await waitText(A.page, `[data-testid=souvenir][data-id="${row.id}"] [data-testid=souvenir-quand]`, /^1 semaine · /);
+  assert.equal(titres.at(-1), 'Premier bain'); // le plus ancien, en bas (7 jours : moins de 14, on compte en jours)
+  await waitText(A.page, `[data-testid=souvenir][data-id="${row.id}"] [data-testid=souvenir-quand]`, /^7 jours · /);
 
   // Le parent modifie (texte) ; la date reste.
   await A.page.locator(`[data-testid=souvenir][data-id="${row.id}"]`).click();
