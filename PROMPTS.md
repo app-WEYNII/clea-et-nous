@@ -149,7 +149,7 @@ Journal et « premières fois » avec photos compressées (Storage), sélecteur 
 
 V2 close et taguée `v2.0` le 12 déc. 2026 (test garde sur Android validé ; saisies de test du vrai foyer supprimées en douceur).
 
-### Bloc E : journal et souvenirs (codé le 12 déc. 2026 ; migration en attente du « go »)
+### Bloc E : journal et souvenirs (codé et migration appliquée le 12 déc. 2026)
 Arbitrages de Luc (12 déc. 2026), les 5 propositions retenues :
 - un type `souvenir` (`{titre, texte?, photo_path?, photo_v?}`), distinct de `note` ;
 - la garde ajoute des souvenirs avec photo, ne modifie que les siens ; commente, répond, réagit sur tous ;
@@ -162,7 +162,7 @@ Ce qui est fait :
 - photo compressée sur le téléphone (1600 px / 300 Ko, vignette 400 px / 40 Ko), file d'envoi dans IndexedDB : la ligne part d'abord, la photo ensuite, reprise automatique (`js/souvenirs.js`) ;
 - écrans : saisie (premières fois en un tap), Journal (par mois, âge), souvenir ouvert (photo plein écran, échanges) ; étoile dans la journée ;
 - les souvenirs n'entrent dans aucun total, ni dans la page du pédiatre ; l'export JSON les garde, sans photo.
-Reste après le « go » : appliquer, sortir le fichier de `_proposition`, le reporter dans `schema.sql`, `verif_rls` (120/120), `npm run e2e` (dont `journal.e2e.mjs`), test sur les vrais téléphones (choix de la photo dans la galerie et à l'appareil, iPhone et Android).
+Migration appliquée le 12 déc. 2026, reprise dans `schema.sql` ; `verif_rls` 137/137 (avec la cascade, appliquée le même jour). Reste : test sur les vrais téléphones (choix de la photo dans la galerie et à l'appareil, iPhone et Android).
 
 ### Bloc F : notifications push — REPORTÉ (décision du 12 déc. 2026)
 Rien n'est codé. La policy restrictive `push_subscriptions_aucun_acces` reste en place (la supprimer le jour où l'on reprend ce bloc, avant toute nouvelle policy).

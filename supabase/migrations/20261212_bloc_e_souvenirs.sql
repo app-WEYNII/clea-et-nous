@@ -1,7 +1,6 @@
 -- =====================================================================
--- Clea & Nous — V3, bloc E : journal et souvenirs. PROPOSITION, NON APPLIQUÉE.
--- À appliquer seulement après l'essai à blanc (supabase/essais/bloc_e_essai_a_blanc.sql)
--- et le « go » de Luc.
+-- Clea & Nous — V3, bloc E : journal et souvenirs. APPLIQUÉE le 12 déc. 2026 (go de Luc),
+-- après l'essai à blanc (supabase/essais/bloc_e_essai_a_blanc.sql). Reprise dans schema.sql.
 --
 -- Strictement additive :
 --   1. le type « souvenir » rejoint events_type_check (contrainte supprimée puis recréée

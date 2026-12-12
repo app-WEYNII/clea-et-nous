@@ -145,7 +145,8 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
   - réponses et réactions : **seul leur auteur** les modifie ou les retire, parents compris (le trigger refuse avec 42501) ;
   - **aucune policy delete**.
 - Storage, bucket **privé** `avatars` (JPEG, 100 Ko max) : lecture si membre, dépôt et remplacement (upsert = select + insert + update) si parent, aucune suppression. `private.avatar_household(name)` ne reconnaît que le chemin exact `<household_id>/<baby_id>.jpg` d'un bébé existant.
-- Vérifications par rôle : `supabase/verif_rls.sql` (87 tests, photo, échanges, sommeil, santé et croissance compris).
+- **Suppression en cascade** (`events_cascade`, AFTER UPDATE, appliquée le 12 déc. 2026) : supprimer une saisie retire ses réveils, réponses et réactions, quel qu'en soit l'auteur ; « Annuler » (deleted_at remis à null) remet **exactement** ce que cette suppression a retiré (même `deleted_at` **et** même `closed_at`, heure serveur qu'aucun client ne choisit : ce qui avait été retiré à part reste retiré). Le trigger `events_before_write` laisse passer ces mises à jour seulement depuis un trigger (`pg_trigger_depth() > 1`), sur un réveil, une réponse ou une réaction, et si seule `deleted_at` change. Rien côté app : les lignes retirées arrivent par la sync (updated_at posé).
+- Vérifications par rôle : `supabase/verif_rls.sql` (137 tests : photo, échanges, sommeil, santé, croissance, souvenirs et cascade compris). Il dépasse la taille d'un appel MCP confortable : il tourne aussi depuis le notebook Supabase « verif_rls (Clea & Nous) » (version compacte, résumé et écarts).
 - Realtime : ajouter `events`, `babies`, `households` et `reminders` à la publication `supabase_realtime`.
 - `push_subscriptions` : aucun droit, et une policy **restrictive** `push_subscriptions_aucun_acces` (refus explicite, appliquée le 10 déc. 2026). **⚠️ La SUPPRIMER le jour où les push sont implémentées** : une policy restrictive s'ajoute (AND) à toutes les autres et bloquerait toute nouvelle policy sur cette table.
 
@@ -271,7 +272,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Import (restauration) : **hors périmètre**.
 
 ## Journal et souvenirs (V3, bloc E : `js/ui/journal.js`, `js/souvenirs.js`)
-- **Migration `20261212_bloc_e_souvenirs` : encore dans `_proposition/`, en attente du « go »** (essai à blanc fait). Tant qu'elle n'est pas appliquée, le serveur refuse le type `souvenir` (23514) et `verif_rls.sql` échoue sur les tests 88 à 120.
+- Migration `20261212_bloc_e_souvenirs` appliquée le 12 déc. 2026 (essai à blanc puis go ; `verif_rls` 88 à 120).
 - « + › Souvenir » (tous les rôles) : premières fois proposées en un tap (`SOUVENIR_SUGGESTIONS`), titre, date (jamais dans le futur), texte, **une photo** facultative. Toast « Souvenir enregistré · Premier sourire », sans « Modifier l'heure ».
 - « + › Journal » : tous les souvenirs, du plus récent au plus ancien, groupés par mois, l'âge de Cléa à chacun (`ageLong` : « 3 semaines », « 2 mois », « 1 an et 3 mois ») ; usage du stockage en bas. Un tap ouvre le souvenir : photo (un tap la met en plein écran), texte, réactions et réponses (`openThread` avec `lead`). Étoile dans la journée, anneau dans le calendrier.
 - Photo : compressée sur le téléphone (1600 px / 300 Ko ; vignette `_mini` 400 px / 40 Ko), **la ligne part d'abord, la photo ensuite** (les policies du bucket exigent un souvenir existant) : file `souvenirs:envoi` dans IndexedDB, reprise au retour du réseau, refus du serveur (4xx) signalé par un avis. Le téléphone qui l'a prise l'affiche tout de suite (copie locale).
@@ -308,7 +309,7 @@ Notifications push, import / restauration d'un export, photos dans les notes (V3
 ## Feuille de route
 - **V1** (à utiliser dès la maternité) : connexion, foyer, couches, tétée, biberon, tire-lait, sommeil, accueil, timeline modifiable, hors-ligne, mode nuit, mode garde, raccourcis Android, réglages minimum.
 - **V2** (en 4 blocs, voir `PROMPTS.md`) : **0) sommeil** (bandeau, réveils sans clore le sommeil, temps dormi — fait), santé (température, médicaments avec rappels en bandeau, RDV, soins), croissance avec courbe SVG, vue 7 jours, export JSON, impression/PDF de la semaine (CSS print + `window.print()`).
-- **V3** : **E) journal et « premières fois »** avec photo (codé, migration en attente du « go ») ; F) push **reportées** (plan dans `PROMPTS.md`) ; sélecteur multi-bébés.
+- **V3** : **E) journal et « premières fois »** avec photo (fait, migration appliquée le 12 déc. 2026) ; F) push **reportées** (plan dans `PROMPTS.md`) ; sélecteur multi-bébés.
 
 ## Méthode de travail
 - Une phase à la fois (voir `PROMPTS.md`) ; ne pas anticiper la suivante.

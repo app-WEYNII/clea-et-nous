@@ -1,7 +1,6 @@
 -- =====================================================================
--- Clea & Nous — correctif hors phase : suppression en cascade. PROPOSITION, NON APPLIQUÉE.
--- À appliquer seulement après l'essai à blanc (supabase/essais/cascade_essai_a_blanc.sql)
--- et le « go » de Luc.
+-- Clea & Nous — correctif hors phase : suppression en cascade. APPLIQUÉE le 12 déc. 2026 (go de Luc),
+-- après l'essai à blanc (supabase/essais/cascade_essai_a_blanc.sql). Reprise dans schema.sql.
 --
 -- Supprimer une saisie (suppression douce) retire aussi ce qui s'y rattache :
 --   - un sommeil : ses réveils (et, par ricochet, leurs réactions) ;

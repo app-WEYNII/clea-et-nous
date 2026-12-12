@@ -116,7 +116,7 @@ alter table public.events drop constraint if exists events_type_check;
 alter table public.events add constraint events_type_check
   check (type in ('couche', 'tetee', 'biberon', 'tirage', 'sommeil', 'croissance',
                   'temperature', 'medicament', 'rdv', 'soin', 'note', 'reponse', 'reaction',
-                  'reveil', 'rappel_saute'));
+                  'reveil', 'rappel_saute', 'souvenir'));
 
 -- Réveil pendant un sommeil (sans le clore) : data.cible = id du sommeil (même foyer,
 -- même bébé, vérifié par le trigger).
@@ -195,6 +195,28 @@ alter table public.events add constraint events_croissance_check check (
     and 'number' in (jsonb_typeof(data->'poids_g'), jsonb_typeof(data->'taille_cm'), jsonb_typeof(data->'perimetre_cm')),
   false));
 
+-- Journal (V3, bloc E). Forme d'un souvenir : { titre, texte?, photo_path?, photo_v? }
+--    titre : texte de 1 à 100 caractères (espaces retirés) ;
+--    texte : absent, JSON null ou texte de 2000 caractères au plus ;
+--    photo_path : absent, JSON null ou exactement « <household_id>/<id>.jpg » (la vignette,
+--    « <id>_mini.jpg », s'en déduit) ; photo_v : clé de cache libre (non vérifiée).
+--    CASE sur jsonb_typeof avant toute lecture ; coalesce(…, false) : un CHECK à NULL serait ACCEPTÉ.
+alter table public.events drop constraint if exists events_souvenir_check;
+alter table public.events add constraint events_souvenir_check check (
+  type <> 'souvenir' or coalesce(
+    (case jsonb_typeof(data->'titre')
+       when 'string' then length(btrim(data->>'titre')) between 1 and 100
+       else false end)
+    and (case jsonb_typeof(data->'texte')
+       when 'string' then length(data->>'texte') <= 2000
+       when 'null' then true
+       else data->'texte' is null end)
+    and (case jsonb_typeof(data->'photo_path')
+       when 'string' then data->>'photo_path' = household_id::text || '/' || id::text || '.jpg'
+       when 'null' then true
+       else data->'photo_path' is null end),
+  false));
+
 -- ---------------------------------------------------------------------
 -- 3. Index
 -- ---------------------------------------------------------------------
@@ -235,6 +257,19 @@ declare
   pilotage boolean;
 begin
   new.updated_at := now();
+
+  -- CASCADE : une suppression (ou sa restauration) propagée par private.events_cascade.
+  -- Seulement depuis ce trigger (pg_trigger_depth() > 1 : jamais pour une requête d'un
+  -- téléphone), seulement sur un réveil, une réponse ou une réaction, et seulement si
+  -- deleted_at est la seule colonne qui change. Elle passe outre « seul son auteur » et les
+  -- droits de la garde : supprimer une saisie retire tout ce qui s'y rattache.
+  if tg_op = 'UPDATE' and pg_trigger_depth() > 1
+     and old.type in ('reveil', 'reponse', 'reaction')
+     and (to_jsonb(new) - array['deleted_at', 'updated_at', 'closed_at'])
+         = (to_jsonb(old) - array['deleted_at', 'updated_at', 'closed_at']) then
+    new.closed_at := case when new.deleted_at is distinct from old.deleted_at then now() else old.closed_at end;
+    return new;
+  end if;
   if tg_op = 'UPDATE' then
     new.created_by   := old.created_by;
     new.created_at   := old.created_at;
@@ -357,6 +392,60 @@ $function$;
 create or replace trigger events_before_write
   before insert or update on public.events
   for each row execute function private.events_before_write();
+
+-- Suppression en cascade (correctif hors phase, 12 déc. 2026) : supprimer une saisie retire
+-- ses réveils, réponses et réactions ; « Annuler » remet exactement ce qu'elle a retiré
+-- (même deleted_at et même closed_at serveur). Voir le bloc « CASCADE » ci-dessus.
+create or replace function private.events_cascade()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+begin
+  if old.deleted_at is null then
+    -- Suppression : tout ce qui vise la saisie et vit encore prend le même deleted_at.
+    update public.events c
+       set deleted_at = new.deleted_at
+     where c.household_id = new.household_id
+       and c.type in ('reveil', 'reponse', 'reaction')
+       and c.data->>'cible' = new.id::text
+       and c.deleted_at is null;
+  else
+    -- Restauration (« Annuler ») ou nouvelle heure de suppression : seulement ce que CETTE
+    -- suppression a retiré : même deleted_at et même closed_at (heure serveur de la
+    -- transaction, qu'aucun téléphone ne choisit). Ce qui avait été retiré avant, à part,
+    -- reste retiré. À la restauration, une réaction ou un réveil ouvert recréé entre-temps
+    -- garde sa place (les index uniques sont respectés, rien n'échoue).
+    update public.events c
+       set deleted_at = new.deleted_at
+     where c.household_id = new.household_id
+       and c.type in ('reveil', 'reponse', 'reaction')
+       and c.data->>'cible' = new.id::text
+       and c.deleted_at = old.deleted_at
+       and c.closed_at = old.closed_at
+       and (new.deleted_at is not null or not (
+             (c.type = 'reaction' and exists (
+                select 1 from public.events d
+                 where d.type = 'reaction' and d.deleted_at is null
+                   and d.created_by = c.created_by
+                   and d.data->>'cible' = c.data->>'cible'
+                   and d.data->>'emoji' = c.data->>'emoji'))
+          or (c.type = 'reveil' and c.ended_at is null and exists (
+                select 1 from public.events d
+                 where d.type = 'reveil' and d.ended_at is null and d.deleted_at is null
+                   and d.data->>'cible' = c.data->>'cible'))));
+  end if;
+  return null;
+end;
+$function$;
+revoke all on function private.events_cascade() from public, anon, authenticated;
+
+create or replace trigger events_cascade
+  after update on public.events
+  for each row
+  when (old.deleted_at is distinct from new.deleted_at and new.type not in ('reponse', 'reaction'))
+  execute function private.events_cascade();
 
 -- ---------------------------------------------------------------------
 -- 5. Fonctions d'autorisation (security definer : lisent household_members
@@ -566,3 +655,67 @@ create policy avatars_update on storage.objects
   for update to authenticated
   using (bucket_id = 'avatars' and private.is_parent(private.avatar_household(name)))
   with check (bucket_id = 'avatars' and private.is_parent(private.avatar_household(name)));
+
+-- ---------------------------------------------------------------------
+-- 10. Storage : photos des souvenirs (V3, bloc E ; bucket PRIVÉ « souvenirs »)
+--     <household_id>/<event_id>.jpg (≤ 1600 px, ~300 Ko) et …_mini.jpg (vignette ≤ 400 px,
+--     ~40 Ko), compressées sur le téléphone ; plafond 500 Ko. Lecture : membres du foyer.
+--     Dépôt / remplacement : auteur du souvenir ou parent, souvenir vivant. Aucune suppression :
+--     le fichier reste quand le souvenir est supprimé (décision du 12 déc. 2026).
+-- ---------------------------------------------------------------------
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('souvenirs', 'souvenirs', false, 512000, array['image/jpeg'])
+on conflict (id) do update
+  set public = false, file_size_limit = 512000, allowed_mime_types = array['image/jpeg'];
+
+-- Le souvenir visé par un chemin de fichier, s'il existe : son foyer et son auteur.
+--    Seuls les chemins exacts « <household_id>/<event_id>.jpg » et « …_mini.jpg » d'un
+--    event de type souvenir du même foyer sont reconnus ; sinon aucune ligne.
+create or replace function private.souvenir_photo_event(object_name text)
+returns table (household_id uuid, created_by uuid, deleted_at timestamptz)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select e.household_id, e.created_by, e.deleted_at
+    from public.events e
+   where object_name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(_mini)?\.jpg$'
+     and e.id = substring(object_name from 38 for 36)::uuid
+     and e.household_id = substring(object_name from 1 for 36)::uuid
+     and e.type = 'souvenir'
+$$;
+revoke all on function private.souvenir_photo_event(text) from public, anon;
+grant execute on function private.souvenir_photo_event(text) to authenticated;
+
+-- Lecture : tout membre du foyer du souvenir (supprimé compris : le fichier reste).
+-- Dépôt / remplacement (upsert = select + insert + update) : souvenir vivant, et son auteur
+-- ou un parent du foyer (la garde ne met une photo que sur ses propres souvenirs).
+drop policy if exists souvenirs_select on storage.objects;
+create policy souvenirs_select on storage.objects
+  for select to authenticated
+  using (bucket_id = 'souvenirs' and exists (
+    select 1 from private.souvenir_photo_event(name) s where private.is_member(s.household_id)));
+
+drop policy if exists souvenirs_insert on storage.objects;
+create policy souvenirs_insert on storage.objects
+  for insert to authenticated
+  with check (bucket_id = 'souvenirs' and exists (
+    select 1 from private.souvenir_photo_event(name) s
+     where s.deleted_at is null
+       and private.is_member(s.household_id)
+       and (s.created_by = (select auth.uid()) or private.is_parent(s.household_id))));
+
+drop policy if exists souvenirs_update on storage.objects;
+create policy souvenirs_update on storage.objects
+  for update to authenticated
+  using (bucket_id = 'souvenirs' and exists (
+    select 1 from private.souvenir_photo_event(name) s
+     where s.deleted_at is null
+       and private.is_member(s.household_id)
+       and (s.created_by = (select auth.uid()) or private.is_parent(s.household_id))))
+  with check (bucket_id = 'souvenirs' and exists (
+    select 1 from private.souvenir_photo_event(name) s
+     where s.deleted_at is null
+       and private.is_member(s.household_id)
+       and (s.created_by = (select auth.uid()) or private.is_parent(s.household_id))));
