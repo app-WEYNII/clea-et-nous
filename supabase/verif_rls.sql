@@ -1,7 +1,7 @@
 -- =====================================================================
 -- Clea & Nous — vérification des règles d'accès (RLS, droits, index uniques)
 -- Rejouable. Crée un foyer de TEST et 3 faux comptes (@example.invalid),
--- simule chaque rôle, puis supprime tout ce qu'il a créé. 120 tests (bloc E compris).
+-- simule chaque rôle, puis supprime tout ce qu'il a créé. 137 tests (bloc E et cascade compris).
 -- Résultat : une ligne par test (attendu / obtenu / ok).
 -- =====================================================================
 
@@ -40,6 +40,21 @@ declare
   sv_p  uuid := gen_random_uuid();  -- souvenir du parent (bloc E)
   sv_g  uuid := gen_random_uuid();  -- souvenir de la garde (bloc E)
   sv_c  uuid := gen_random_uuid();  -- couche du parent : un chemin qui n'est pas un souvenir (bloc E)
+  -- Cascade (correctif hors phase)
+  cb uuid := gen_random_uuid();       -- bébé à part (aucun sommeil en cours ailleurs)
+  cs_s uuid := gen_random_uuid();     -- sommeil du parent (terminé)
+  cs_r uuid := gen_random_uuid();     -- réveil de la garde sur cs_s
+  cs_rx uuid := gen_random_uuid();    -- réaction du parent sur ce réveil
+  cs_n uuid := gen_random_uuid();     -- note de la garde
+  cs_rep uuid := gen_random_uuid();   -- réponse du parent sur cs_n
+  cs_rea uuid := gen_random_uuid();   -- réaction du parent sur cs_n
+  cs_old uuid := gen_random_uuid();   -- réaction du parent sur cs_n, retirée avant, à part
+  cs_n2 uuid := gen_random_uuid();    -- note du parent
+  cs_repg uuid := gen_random_uuid();  -- réponse de la garde sur cs_n2
+  cs_reag uuid := gen_random_uuid();  -- réaction ❤️ de la garde sur cs_n2
+  cs_reag2 uuid := gen_random_uuid(); -- nouvelle ❤️ de la garde, posée pendant la suppression
+  cs_s2 uuid := gen_random_uuid();    -- sommeil en cours du parent
+  cs_r2 uuid := gen_random_uuid();    -- réveil ouvert du parent sur cs_s2
   nb int;
   res text;
   r_test text[] := '{}'; r_att text[] := '{}'; r_obt text[] := '{}';
@@ -1500,6 +1515,247 @@ begin
   exception when sqlstate 'P0001' then null;
   end;
   reset role;
+
+  -- ======================= CASCADE (suppression douce) =======================
+  -- Supprimer une saisie retire ses réveils, réponses et réactions (quel qu'en soit l'auteur) ;
+  -- « Annuler » remet exactement ce que la suppression a retiré. Le tout est vérifié dans une
+  -- seule transaction (now() constant) : la réaction « retirée avant » porte une heure explicite.
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  insert into public.babies (id, household_id, first_name) values (cb, hh, 'Bébé cascade');
+  insert into public.events (id, household_id, baby_id, type, started_at, ended_at, deleted_at, closed_at, data, created_by) values
+    (cs_s,   hh, cb, 'sommeil',  now() - interval '3 hours', now() - interval '1 hour', null, null, '{"kind":"sieste","kind_manuel":false}', P),
+    (cs_n,   hh, cb, 'note',     now(), null, null, null, '{"texte":"Elle a souri","premiere_fois":false}', G),
+    (cs_n2,  hh, cb, 'note',     now(), null, null, null, '{"texte":"Bain ce soir","premiere_fois":false}', P),
+    (cs_s2,  hh, cb, 'sommeil',  now() - interval '30 minutes', null, null, null, '{"kind":"sieste","kind_manuel":false}', P);
+  insert into public.events (id, household_id, baby_id, type, started_at, ended_at, deleted_at, closed_at, data, created_by) values
+    (cs_r,    hh, cb, 'reveil',   now() - interval '2 hours', now() - interval '110 minutes', null, null, jsonb_build_object('cible', cs_s), G),
+    (cs_rep,  hh, cb, 'reponse',  now(), null, null, null, jsonb_build_object('cible', cs_n, 'texte', 'Trop mignon'), P),
+    (cs_rea,  hh, cb, 'reaction', now(), null, null, null, jsonb_build_object('cible', cs_n, 'emoji', '❤️'), P),
+    (cs_old,  hh, cb, 'reaction', now(), null, '2026-01-01 00:00:00+00'::timestamptz, '2026-01-01 00:00:00+00'::timestamptz, jsonb_build_object('cible', cs_n, 'emoji', '😂'), P),
+    (cs_repg, hh, cb, 'reponse',  now(), null, null, null, jsonb_build_object('cible', cs_n2, 'texte', 'On pourra venir ?'), G),
+    (cs_reag, hh, cb, 'reaction', now(), null, null, null, jsonb_build_object('cible', cs_n2, 'emoji', '❤️'), G),
+    (cs_r2,   hh, cb, 'reveil',   now() - interval '5 minutes', null, null, null, jsonb_build_object('cible', cs_s2), P);
+  insert into public.events (id, household_id, baby_id, type, started_at, data, created_by) values
+    (cs_rx, hh, cb, 'reaction', now(), jsonb_build_object('cible', cs_r, 'emoji', '👍'), P);
+
+  -- 121. Parent : supprimer son sommeil retire le réveil de la garde et sa réaction
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set deleted_at = '2026-12-12 10:00:00+00'::timestamptz where id = cs_s;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  if res = 'accepté' then select case when (select deleted_at from public.events where id = cs_r) = '2026-12-12 10:00:00+00'::timestamptz and (select deleted_at from public.events where id = cs_rx) = '2026-12-12 10:00:00+00'::timestamptz then 'réveil et réaction retirés' else 'NON retirés' end into res; end if;
+  r_test := r_test || 'Parent : supprimer son sommeil retire le réveil de la garde et sa réaction'::text; r_att := r_att || 'réveil et réaction retirés'::text; r_obt := r_obt || res;
+
+  -- 122. Parent : Annuler remet le sommeil, le réveil et la réaction
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set deleted_at = null where id = cs_s;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  if res = 'accepté' then select case when (select deleted_at is null from public.events where id = cs_s) and (select deleted_at is null from public.events where id = cs_r) and (select deleted_at is null from public.events where id = cs_rx) then 'tout est revenu' else 'PAS revenu' end into res; end if;
+  r_test := r_test || 'Parent : Annuler remet le sommeil, le réveil et la réaction'::text; r_att := r_att || 'tout est revenu'::text; r_obt := r_obt || res;
+
+  -- 123. Garde : supprimer sa note retire la réponse et la réaction du parent
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set deleted_at = '2026-12-12 11:00:00+00'::timestamptz where id = cs_n;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  if res = 'accepté' then select case when not (select deleted_at is null from public.events where id = cs_rep) and not (select deleted_at is null from public.events where id = cs_rea) then 'réponse et réaction retirées' else 'NON retirées' end into res; end if;
+  r_test := r_test || 'Garde : supprimer sa note retire la réponse et la réaction du parent'::text; r_att := r_att || 'réponse et réaction retirées'::text; r_obt := r_obt || res;
+
+  -- 124. Cascade : updated_at posé sur les lignes retirées (sync delta)
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    perform 1;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  if res = 'accepté' then select case when (select updated_at from public.events where id = cs_rep) = now() and (select closed_at from public.events where id = cs_rea) = now() then 'updated_at = now()' else 'updated_at ANCIEN' end into res; end if;
+  r_test := r_test || 'Cascade : updated_at posé sur les lignes retirées (sync delta)'::text; r_att := r_att || 'updated_at = now()'::text; r_obt := r_obt || res;
+
+  -- 125. Cascade : une réaction retirée avant, à part, n’est pas touchée
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    perform 1;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  if res = 'accepté' then select case when (select deleted_at from public.events where id = cs_old) = '2026-01-01 00:00:00+00'::timestamptz then 'inchangée' else 'MODIFIÉE' end into res; end if;
+  r_test := r_test || 'Cascade : une réaction retirée avant, à part, n’est pas touchée'::text; r_att := r_att || 'inchangée'::text; r_obt := r_obt || res;
+
+  -- 126. Garde : Annuler remet la réponse et la réaction, pas celle retirée avant
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set deleted_at = null where id = cs_n;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  if res = 'accepté' then select case when (select deleted_at is null from public.events where id = cs_rep) and (select deleted_at is null from public.events where id = cs_rea) and not (select deleted_at is null from public.events where id = cs_old) then 'remises, l’ancienne non' else 'INATTENDU' end into res; end if;
+  r_test := r_test || 'Garde : Annuler remet la réponse et la réaction, pas celle retirée avant'::text; r_att := r_att || 'remises, l’ancienne non'::text; r_obt := r_obt || res;
+
+  -- 127. Garde : imiter l’heure d’une réaction retirée ne la fait pas revivre
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set deleted_at = '2026-01-01 00:00:00+00'::timestamptz where id = cs_n; update public.events set deleted_at = null where id = cs_n;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  if res = 'accepté' then select case when not (select deleted_at is null from public.events where id = cs_old) and (select deleted_at is null from public.events where id = cs_rep) then 'reste retirée' else 'RESSUSCITÉE' end into res; end if;
+  r_test := r_test || 'Garde : imiter l’heure d’une réaction retirée ne la fait pas revivre'::text; r_att := r_att || 'reste retirée'::text; r_obt := r_obt || res;
+
+  -- 128. Garde : supprimer la note du parent (neutralisé) : rien en cascade
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set deleted_at = '2026-12-12 10:00:00+00'::timestamptz where id = cs_n2;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  if res = 'accepté' then select case when (select deleted_at is null from public.events where id = cs_n2) and (select deleted_at is null from public.events where id = cs_repg) then 'note et réponse intactes' else 'TOUCHÉES' end into res; end if;
+  r_test := r_test || 'Garde : supprimer la note du parent (neutralisé) : rien en cascade'::text; r_att := r_att || 'note et réponse intactes'::text; r_obt := r_obt || res;
+
+  -- 129. Garde : retirer directement la réponse du parent
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set deleted_at = now() where id = cs_rep;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  r_test := r_test || 'Garde : retirer directement la réponse du parent'::text; r_att := r_att || 'refusé (42501)'::text; r_obt := r_obt || res;
+
+  -- 130. Garde : modifier le texte de la réponse du parent
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set data = data || '{"texte":"x"}' where id = cs_rep;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  r_test := r_test || 'Garde : modifier le texte de la réponse du parent'::text; r_att := r_att || 'refusé (42501)'::text; r_obt := r_obt || res;
+
+  -- 131. Parent : supprimer sa note retire la réponse et la réaction de la garde
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set deleted_at = '2026-12-12 10:00:00+00'::timestamptz where id = cs_n2;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  if res = 'accepté' then select case when not (select deleted_at is null from public.events where id = cs_repg) and not (select deleted_at is null from public.events where id = cs_reag) then 'retirées' else 'NON retirées' end into res; end if;
+  r_test := r_test || 'Parent : supprimer sa note retire la réponse et la réaction de la garde'::text; r_att := r_att || 'retirées'::text; r_obt := r_obt || res;
+
+  -- 132. Garde : réagir ❤️ de nouveau pendant que la note est supprimée
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    insert into public.events (id, household_id, baby_id, type, started_at, data) values (cs_reag2, hh, cb, 'reaction', now(), jsonb_build_object('cible', cs_n2, 'emoji', '❤️'));
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  r_test := r_test || 'Garde : réagir ❤️ de nouveau pendant que la note est supprimée'::text; r_att := r_att || 'accepté'::text; r_obt := r_obt || res;
+
+  -- 133. Parent : Annuler sa note, la nouvelle ❤️ de la garde garde sa place
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', P, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set deleted_at = null where id = cs_n2;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  if res = 'accepté' then select case when (select deleted_at is null from public.events where id = cs_n2) and (select deleted_at is null from public.events where id = cs_repg) and (select deleted_at is null from public.events where id = cs_reag2) and not (select deleted_at is null from public.events where id = cs_reag) then 'accepté, une seule ❤️' else 'INATTENDU' end into res; end if;
+  r_test := r_test || 'Parent : Annuler sa note, la nouvelle ❤️ de la garde garde sa place'::text; r_att := r_att || 'accepté, une seule ❤️'::text; r_obt := r_obt || res;
+
+  -- 134. Garde : supprimer sa propre réponse (seule, sans cascade)
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set deleted_at = now() where id = cs_repg;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  if res = 'accepté' then select case when not (select deleted_at is null from public.events where id = cs_repg) then 'retirée' else 'NON retirée' end into res; end if;
+  r_test := r_test || 'Garde : supprimer sa propre réponse (seule, sans cascade)'::text; r_att := r_att || 'retirée'::text; r_obt := r_obt || res;
+
+  -- 135. Non-régression : la garde termine le sommeil en cours du parent
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set ended_at = now() where id = cs_s2;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  if res = 'accepté' then select case when (select ended_at from public.events where id = cs_s2) is not null then 'terminé' else 'NON terminé' end into res; end if;
+  r_test := r_test || 'Non-régression : la garde termine le sommeil en cours du parent'::text; r_att := r_att || 'terminé'::text; r_obt := r_obt || res;
+
+  -- 136. Non-régression : la garde ne supprime pas le sommeil du parent
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set deleted_at = now() where id = cs_s2;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  if res = 'accepté' then select case when (select deleted_at is null from public.events where id = cs_s2) and (select deleted_at is null from public.events where id = cs_r2) then 'toujours présent' else 'SUPPRIMÉ' end into res; end if;
+  r_test := r_test || 'Non-régression : la garde ne supprime pas le sommeil du parent'::text; r_att := r_att || 'toujours présent'::text; r_obt := r_obt || res;
+
+  -- 137. Non-régression : la garde retire le réveil ouvert qu’elle pilote
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', G, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    update public.events set deleted_at = now() where id = cs_r2;
+    res := 'accepté';
+  exception when others then res := 'refusé (' || sqlstate || ')';
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', '{}', true);
+  if res = 'accepté' then select case when not (select deleted_at is null from public.events where id = cs_r2) then 'retiré' else 'NON retiré' end into res; end if;
+  r_test := r_test || 'Non-régression : la garde retire le réveil ouvert qu’elle pilote'::text; r_att := r_att || 'retiré'::text; r_obt := r_obt || res;
 
   -- ---------- Résultats puis nettoyage (en postgres) ----------
   reset role;
