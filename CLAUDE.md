@@ -292,7 +292,8 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Ni export ni impression ; le bouton rond Réglages n'ouvre que « Cet appareil » (affichage, déconnexion).
 
 ## PWA
-- `manifest.json` : `name` et `short_name` « Clea & Nous », `lang` « fr », `display` « standalone », `start_url` et `scope` relatifs, couleurs du mode nuit, icônes 192 / 512 + maskable, `apple-touch-icon` 180 dans le HTML.
+- `manifest.json` : `name` et `short_name` « Clea & Nous », `lang` « fr », `display` « standalone », `start_url` et `scope` relatifs, couleurs du mode nuit (`#000` : l'écran de lancement ne doit pas éblouir la nuit), icônes 192 / 512 + maskable, `apple-touch-icon` 180 et favicon 32 dans le HTML.
+- Icônes (bébé endormi, 13 déc. 2026) : PNG opaques. La maskable est **dérivée** de `icon-1024` (image réduite à 72 % sur son propre fond flouté) : les pictos du bord tiennent dans la zone sûre (disque de 80 %). iOS garde l'icône prise à l'installation : pour la changer, supprimer la PWA de l'écran d'accueil puis la réinstaller (outbox vide d'abord).
 - `shortcuts` (Android) : Biberon, Couche, Dodo, Tétée → `./?action=…`. Au démarrage, l'app lit le paramètre et ouvre directement la saisie.
 - `sw.js` : réseau d'abord avec repli sur le cache (comme mes autres PWA). Précache de l'app shell **et** de `vendor/supabase.js`. Les URL `./?action=*` sont servies depuis le cache hors ligne. **Ne jamais mettre en cache les requêtes vers Supabase.**
 - Dans le HTML, écrire `Clea &amp; Nous`.
