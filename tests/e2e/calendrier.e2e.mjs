@@ -59,6 +59,10 @@ async function showDay(page, key) {
     if (await page.locator(`[data-testid=cal-day][data-day="${key}"]`).count()) return;
     const shown = await page.getAttribute('[data-testid=cal-day]', 'data-day');
     await page.click(key < shown ? '[data-testid=cal-prev]' : '[data-testid=cal-next]');
+    // Le rendu est asynchrone : attendre le nouveau mois avant de relire la grille (sinon un
+    // 2e clic part sur l'ancienne et saute un mois, ce qui arrive dès que le RDV « dans 19 jours »
+    // tombe le mois suivant).
+    await page.waitForFunction((d) => document.querySelector('[data-testid=cal-day]')?.dataset.day !== d, shown, { timeout: TIMEOUT });
   }
   await page.waitForSelector(`[data-testid=cal-day][data-day="${key}"]`);
 }
