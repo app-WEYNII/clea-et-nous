@@ -103,9 +103,9 @@ test('impression (parent) : 7 jours, sections, autre semaine ; rendu print et PD
     head: getComputedStyle(document.querySelector('[data-screen=impression] .screen-head')).display,
     color: getComputedStyle(document.querySelector('.pr-h1')).color,
     bg: getComputedStyle(document.querySelector('.print-report')).backgroundColor,
-    fade: getComputedStyle(document.body, '::after').display,
+    strip: getComputedStyle(document.getElementById('statusbar-tint')).display, // bande sous la barre d'état
   }));
-  assert.deepEqual(print, { app: 'none', controls: 'none', head: 'none', color: 'rgb(0, 0, 0)', bg: 'rgb(255, 255, 255)', fade: 'none' });
+  assert.deepEqual(print, { app: 'none', controls: 'none', head: 'none', color: 'rgb(0, 0, 0)', bg: 'rgb(255, 255, 255)', strip: 'none' });
   await A.page.pdf({ path: `${SHOTS}semaine-pediatre.pdf`, format: 'A4', printBackground: true });
   await A.page.emulateMedia({ media: 'screen' });
 

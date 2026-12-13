@@ -151,6 +151,80 @@ test('mode nuit manuel, mémorisé et appliqué avant le premier affichage', asy
   await P.page.click('[data-testid=screen-back]');
 });
 
+// Bug iPhone (iOS 26, app installée) : après le menu « + » ou une saisie, la barre d'état restait
+// grisée. Safari 26 ignore theme-color et prend le fond de l'élément fixe collé en haut de l'écran
+// (le voile de la feuille), sans toujours le relire une fois le voile retiré. Playwright ne peint pas
+// la barre d'état d'iOS : on vérifie le mécanisme du correctif. Une bande fixe opaque de la couleur
+// du fond est toujours en haut, le cadre de l'accueil a un fond déclaré, aucun voile ne reste, et la
+// bande est remplacée par une neuve (que Safari relit) à chaque fermeture.
+test('barre d\'état : rien ne reste grisé après le menu « + » ou une saisie (jour, nuit, iPhone, Android)', async () => {
+  const markStrip = (page) => page.evaluate(() => { document.getElementById('statusbar-tint').__ancienne = true; });
+  const topState = (page) => page.evaluate(() => {
+    const strip = document.getElementById('statusbar-tint');
+    const cs = getComputedStyle(strip);
+    const r = strip.getBoundingClientRect();
+    return {
+      strip: cs.backgroundColor, body: getComputedStyle(document.body).backgroundColor,
+      app: getComputedStyle(document.getElementById('app')).backgroundColor,
+      fixed: cs.position, top: r.top, height: r.height, width: r.width, viewport: innerWidth,
+      fresh: !strip.__ancienne, unique: document.querySelectorAll('#statusbar-tint').length,
+      backdrops: document.querySelectorAll('.sheet-backdrop, .viewer').length,
+    };
+  });
+  const expectClean = async (page, label, color) => {
+    // La bande neuve est posée à l'image suivante (requestAnimationFrame).
+    await page.waitForFunction(() => !document.getElementById('statusbar-tint').__ancienne, null, { timeout: TIMEOUT });
+    const s = await topState(page);
+    assert.equal(s.backdrops, 0, `${label} : un voile est resté`);
+    assert.equal(s.unique, 1, `${label} : une seule bande`);
+    assert.equal(s.fixed, 'fixed', label);
+    assert.equal(s.top, 0, label);
+    assert.ok(s.height >= 1, `${label} : bande de hauteur nulle`);
+    assert.equal(s.width, s.viewport, label);
+    assert.equal(s.strip, color, `${label} : bande`);
+    assert.equal(s.body, color, `${label} : fond`);
+    assert.equal(s.app, color, `${label} : cadre de l'accueil sans fond déclaré`);
+  };
+
+  const iphone = await openApp(env, env.parent, 'P-iPhone', { device: devices['iPhone 13'] });
+  try {
+    for (const [name, page] of [['Pixel 7', P.page], ['iPhone 13', iphone.page]]) {
+      for (const [theme, color] of [['jour', 'rgb(246, 241, 234)'], ['nuit', 'rgb(0, 0, 0)']]) {
+        const label = `${name} ${theme}`;
+        await page.evaluate((t) => localStorage.setItem('clea-et-nous-theme', t), theme);
+        await page.reload();
+        await page.waitForSelector('[data-testid=home]');
+        assert.equal(await page.getAttribute('html', 'data-theme'), theme);
+        await expectClean(page, `${label}, au repos`, color);
+
+        // Menu « + » : ouvert (le voile couvre la bande), puis fermé.
+        await markStrip(page);
+        await page.click('[data-testid=action-plus]');
+        await page.waitForSelector('.sheet-backdrop');
+        await page.click('.sheet-close');
+        await expectClean(page, `${label}, après le menu +`, color);
+
+        // Fermeture par le voile.
+        await markStrip(page);
+        await page.click('[data-testid=action-plus]');
+        await page.click('.sheet-backdrop', { position: { x: 20, y: 20 } });
+        await expectClean(page, `${label}, après un tap sur le voile`, color);
+
+        // Saisie (Couche → Pipi : la feuille se ferme d'elle-même).
+        await markStrip(page);
+        await recordPipi(page);
+        await expectClean(page, `${label}, après une saisie`, color);
+        await page.click('[data-testid=toast-undo]');
+      }
+    }
+  } finally {
+    for (const page of [P.page, iphone.page]) await page.evaluate(() => localStorage.setItem('clea-et-nous-theme', 'jour')).catch(() => {});
+    await iphone.ctx.close();
+    await P.page.reload();
+    await P.page.waitForSelector('[data-testid=home]');
+  }
+});
+
 test('mode nuit automatique selon la plage nuit du foyer', async () => {
   const paris = (d) => new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' }).format(d);
   const now = Date.now();

@@ -3,6 +3,7 @@
 
 import { h } from './dom.js';
 import { icon } from './icons.js';
+import { refreshStatusBar } from '../theme.js';
 
 let current = null;
 
@@ -43,6 +44,7 @@ export function openSheet({ title, subtitle, testid, onClose }) {
     document.removeEventListener('keydown', onKey);
     panel.remove();
     backdrop.remove();
+    refreshStatusBar(); // iOS 26 : sinon la barre d'état garde la teinte du voile
     previousFocus?.focus?.({ preventScroll: true });
     onClose?.();
   }

@@ -12,6 +12,7 @@ const BAR_COLORS = { jour: '#F6F1EA', nuit: '#000000' };
 
 let household = null;
 let timer = null;
+let lastTheme = null;
 
 export const getThemeMode = () => localStorage.getItem(MODE_KEY) || 'auto';
 
@@ -43,5 +44,19 @@ export function applyTheme() {
   const theme = night ? 'nuit' : 'jour';
   document.documentElement.dataset.theme = theme;
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', BAR_COLORS[theme]);
+  if (theme !== lastTheme) { lastTheme = theme; refreshStatusBar(); }
   return theme;
+}
+
+/**
+ * Fait relire à Safari (iOS 26) la couleur de la barre d'état. Il ne suit plus theme-color : il
+ * prend le fond de l'élément fixe collé en haut de l'écran, et ne le relit pas toujours quand ce
+ * fond ou l'élément du dessus change (voile d'une feuille retiré, thème changé). Une bande neuve
+ * (clone, même id) le force. À appeler après la fermeture de tout voile plein écran.
+ */
+export function refreshStatusBar() {
+  requestAnimationFrame(() => {
+    const strip = document.getElementById('statusbar-tint');
+    strip?.replaceWith(strip.cloneNode(false));
+  });
 }

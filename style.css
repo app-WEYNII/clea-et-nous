@@ -210,18 +210,23 @@
 /* ---------- Base ---------- */
 *, *::before, *::after { box-sizing: border-box; }
 
-/* Zone de la barre d'état (heure, réseau, batterie) : une bande de la couleur du fond, fixe,
-   pour que rien de ce qui défile ne passe sous l'heure. Au-dessus des écrans (15), sous les
-   feuilles (20). Sans encoche ni barre d'état superposée, sa hauteur est nulle. */
-body::before {
-  content: "";
+/* Zone de la barre d'état (heure, réseau, batterie) : une bande réelle (#statusbar-tint, dans
+   index.html), fixe, de la couleur du fond, pour que rien de ce qui défile ne passe sous l'heure.
+   Au-dessus des écrans (15), sous les feuilles (20).
+   iOS 26 ignore <meta name="theme-color"> : Safari colore la barre d'état avec le fond de l'élément
+   fixe collé en haut de l'écran. Ouvrir une feuille la tamise (son voile est en haut), puis Safari
+   ne relit pas toujours la couleur une fois le voile retiré : la barre restait grisée. La bande fait
+   donc au moins 1 px (une bande de hauteur nulle n'est pas prise en compte), son fond est toujours
+   déclaré, et elle est remplacée par un clone à chaque fermeture de voile et changement de thème
+   (refreshStatusBar, js/theme.js) : un nouvel élément, que Safari relit. */
+#statusbar-tint {
   position: fixed;
   top: 0;
   right: 0;
   left: 0;
   z-index: 16;
-  height: var(--safe-top);
-  background: var(--bg);
+  height: max(var(--safe-top), 1px);
+  background-color: var(--bg);
   pointer-events: none;
 }
 
@@ -586,6 +591,7 @@ button.card { width: 100%; font: inherit; }
 body[data-screen="home"] #app {
   position: fixed;
   inset: 0;
+  background-color: var(--bg); /* toujours déclaré : Safari (iOS 26) en tire la barre d'état */
   overflow-y: auto;
   overscroll-behavior-y: contain;
 }
@@ -1675,7 +1681,7 @@ button.reply-quote { text-decoration: underline; text-decoration-color: var(--li
   @page { size: A4; margin: 12mm; }
   html, body { background: #fff !important; color: #000 !important; }
   body > :not([data-screen="impression"]) { display: none !important; }
-  body::before, body::after { display: none !important; } /* bande sous la barre d'état */
+  #statusbar-tint { display: none !important; } /* bande sous la barre d'état */
   .screen[data-screen="impression"] { position: static; inset: auto; overflow: visible; background: #fff; }
   .screen[data-screen="impression"] .screen-inner { padding: 0; max-width: none; min-height: 0; }
   .screen-head, .no-print { display: none !important; }

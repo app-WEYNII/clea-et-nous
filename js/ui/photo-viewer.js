@@ -2,6 +2,7 @@
 // Fermeture par un tap, un balayage vers le bas ou Échap. Tamisée en mode nuit, comme partout.
 
 import { h } from './dom.js';
+import { refreshStatusBar } from '../theme.js';
 
 let current = null;
 
@@ -49,6 +50,7 @@ export function openPhotoViewer(url, name) {
     current = null;
     document.removeEventListener('keydown', onKey);
     el.remove();
+    refreshStatusBar(); // iOS 26 : sinon la barre d'état reste noire
     previousFocus?.focus?.({ preventScroll: true });
   }
   const handle = { close };
