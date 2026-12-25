@@ -134,7 +134,7 @@ export function stepper(label, value, { step = 5, min = 0, max = 120, unit = 'mi
 // ---------- couche ----------
 
 export const COULEURS = [['jaune', 'Jaune'], ['vert', 'Vert'], ['marron', 'Marron'], ['noir', 'Noir'], ['autre', 'Autre']];
-export const CONSISTANCES = [['liquide', 'Liquide'], ['grumeleuse', 'Grumeleuse'], ['molle', 'Molle'], ['dure', 'Dure']];
+export const CONSISTANCES = [['liquide', 'Liquide'], ['grumeleuse', 'Grumeleuse'], ['molle', 'Molle'], ['dure', 'Dure'], ['glaireuse', 'Glaireuse']];
 
 export function openCouche(ctx) {
   const sheet = openSheet({

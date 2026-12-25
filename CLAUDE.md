@@ -107,7 +107,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 
 | type | started_at / ended_at | data |
 |---|---|---|
-| `couche` | instant | `{pipi, caca, couleur?, consistance?}`. couleur : jaune, vert, marron, noir, autre. consistance : liquide, grumeleuse, molle, dure |
+| `couche` | instant | `{pipi, caca, couleur?, consistance?}`. couleur : jaune, vert, marron, noir, autre. consistance : liquide, grumeleuse, molle, dure, glaireuse (listes dans `entries.js`, aucun CHECK en base) |
 | `tetee` | début / fin (null = en cours) | `{segments: [{sein: "G"\|"D", start, end\|null}]}` |
 | `biberon` | instant | `{ml, lait: "maternel"\|"infantile"}` |
 | `tirage` | instant | `{ml, sein: "G"\|"D"\|"2"}` |
@@ -200,7 +200,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 
 ## Écran d'accueil (maquettes Accueil-jour / Accueil-nuit)
 - En-tête : photo de Cléa dans la pastille (l'initiale tant qu'il n'y en a pas), prénom, « 4 jours · tout est à jour » (« hors ligne », « 3 en attente » selon la synchro ; « N jours » depuis `birth_at`, masqué si vide). Pastille de synchro à part (point vert « Synchronisé », orange « Hors ligne » / « 3 en attente »). Boutons ronds Journée, Stats, Calendrier et Réglages.
-- Carte Repas : « Dernier repas · il y a · 2 h 10 », badge **PROCHAIN D / Droit**, barre de progression vers `feeding_alert_hours` (« rappel à 3 h »), puis « Tétée 18 min · par Maman ». Le temps passe en ambre puis en rouge au-delà du seuil.
+- Carte Repas : « Dernier repas · il y a · 2 h 10 », badge **PROCHAIN D / Droit**, barre de progression vers `feeding_alert_hours` (« rappel à 3 h »), puis « Tétée 18 min · par Maman ». Le temps passe en ambre puis en rouge au-delà du seuil. **Tout part de la FIN du repas** (`lastMeal`, `mealEndMs`) : `ended_at` d'une tétée, `started_at` d'un biberon ; le dernier repas est celui dont la fin est la plus récente (un biberon noté pendant une tétée ne prend pas sa place). « Prochain sein » reste l'opposé du dernier segment de la dernière tétée.
 - Tétée en cours (quel que soit le membre qui l'a lancée) : la carte Repas devient un chrono qui ouvre l'écran « Tétée en cours » : chrono total, cartes G et D avec leur temps (un tap sur l'autre sein change de côté), Pause et Terminer. L'écran se referme tout seul à la fin de la tétée. Le chrono se calcule à partir des horodatages, jamais d'un compteur.
 - Cartes Sommeil (« Éveillée » / « Dort depuis », pastille « Sieste » / « Nuit », réveils de la nuit) et Couche (temps depuis la dernière, contenu).
 - **Un tap sur une carte (Repas, Sommeil, Couche) ouvre sa page de détail sur 7 jours** (voir « Statistiques ») ; quand elle dort, la page Sommeil commence par sieste / nuit et le réveil. La carte d'une tétée en cours ouvre le chrono.
@@ -226,7 +226,9 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 ## Statistiques (7 jours calendaires, Europe/Paris)
 - Calculs dans `calc.js` (`mealStats`, `sleepStats`, `diaperStats`, `whoDidWhat`, `dailyAverage`), testés dans `tests/calc-stats.test.js`.
 - Moyennes par jour : **jours complets seulement** (aujourd'hui exclu), à partir du premier jour où quelque chose a été noté ; à défaut, la valeur du jour.
-- Repas : repas par jour, intervalle moyen, durée moyenne des tétées, gauche / droite, ml de biberon par jour. Sommeil : temps dormi par jour (nuit / siestes, réveils déduits) et durée totale (réveils compris), plus longue période dormie d'une traite, réveils par nuit (rangés au jour du réveil, réveils notés compris), siestes. Couches : pipis et cacas par jour.
+- Repas : repas par jour, intervalle moyen (**de début à début**, dit dans les libellés des stats et de la page du pédiatre, alors que l'accueil compte depuis la fin), durée moyenne des tétées, gauche / droite, ml de biberon par jour. Sommeil : temps dormi par jour (nuit / siestes, réveils déduits) et durée totale (réveils compris), plus longue période dormie d'une traite, réveils par nuit (rangés au jour du réveil, réveils notés compris), siestes. Couches : pipis et cacas par jour.
+- **« Repas par jour » est une courbe** (`mealCurve`, `dayCurve`), dans l'onglet Stats et la page Repas : axe à partir de 0, valeur écrite au-dessus de chaque point, aujourd'hui en point creux et pointillé avec « en cours », aucun point avant la première saisie (jamais de faux zéro), moyenne des jours complets écrite au bout de sa ligne ; un tap (7 zones) : « mardi 22 décembre · 9 repas (7 tétées, 2 biberons) ».
+- **Balance gauche / droite** (`breastBalance`, `balanceBar`), sous les tuiles de « La semaine » et dans la page Repas : calculée sur le temps, repère à 50 %, temps et nombre de tétées par sein (une tétée des deux côtés compte pour chacun), verdict « Équilibré » de 45 à 55 % (pourcentages arrondis, ceux affichés), sinon « Le gauche prédomine (62 %) ». Rien sans tétée. Tests : `tests/calc-repas.test.js`.
 - Onglet « Stats » (tous les rôles) : la semaine + « Qui a fait quoi » (couches, biberons, couchers par personne).
 - Graphiques SVG faits main (`js/ui/charts.js`) : teintes `--chart-*` validées (chroma, daltonisme, contraste) en jour et en nuit ; légende dès 2 séries ; valeur du jour touché au-dessus du graphique ; moyenne en pointillé ; tableau équivalent pour les lecteurs d'écran.
 

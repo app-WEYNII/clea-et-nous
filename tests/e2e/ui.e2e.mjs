@@ -70,11 +70,23 @@ test('caca : enregistré d\'abord, couleur et consistance ensuite', async () => 
   await P.page.screenshot({ path: `${SHOTS}pixel-7-jour-details.png` });
   await P.page.click('[data-testid=couleur-jaune]');
   await P.page.click('[data-testid=consistance-molle]');
+  await P.page.click('[data-testid=consistance-glaireuse]');
   await P.page.click('[data-testid=details-ok]');
 
   await waitStatus(P.page, 'Synchronisé');
   const [row] = await rest(env.parent, `events?select=data&id=eq.${id}`);
-  assert.deepEqual(row.data, { pipi: false, caca: true, couleur: 'jaune', consistance: 'molle' });
+  assert.deepEqual(row.data, { pipi: false, caca: true, couleur: 'jaune', consistance: 'glaireuse' });
+
+  // Même liste à la modification, dans la Journée.
+  await P.page.click('[data-testid=open-historique]');
+  const item = `[data-testid=tl-item][data-id="${id}"]`;
+  await P.page.waitForSelector(item, { timeout: TIMEOUT });
+  assert.match(await P.page.textContent(item), /caca, jaune, glaireuse/);
+  await P.page.click(`${item} button`);
+  assert.equal(await P.page.getAttribute('[data-testid=edit-consistance-glaireuse]', 'aria-pressed'), 'true');
+  await P.page.click('.sheet-close');
+  await P.page.click('[data-testid=screen-back]');
+  await P.page.waitForSelector('.screen', { state: 'detached' });
 });
 
 test('« Modifier l\'heure » : −15 min puis heure précise', async () => {

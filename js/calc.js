@@ -47,6 +47,34 @@ export function lastEvent(events, types) {
   return best;
 }
 
+/**
+ * Fin d'un repas : fin de la tétée (ended_at), heure du biberon (un instant). null si ce n'est
+ * pas un repas ou si la tétée est encore en cours.
+ */
+export function mealEndMs(e) {
+  if (e?.type === 'biberon') return toMs(e.started_at);
+  if (e?.type === 'tetee' && e.ended_at) return toMs(e.ended_at);
+  return null;
+}
+
+/**
+ * Dernier repas : celui dont la FIN est la plus récente. Un biberon noté pendant une tétée
+ * commence après elle mais finit avant : c'est la tétée qui compte. À fins égales, le repas
+ * commencé en dernier. Le « il y a » de l'accueil, sa barre et l'alerte partent de endMs.
+ * @returns {{ event: object, endMs: number }|null}
+ */
+export function lastMeal(events) {
+  let best = null;
+  for (const event of events) {
+    if (!isData(event)) continue;
+    const endMs = mealEndMs(event);
+    if (endMs == null) continue;
+    if (!best || endMs > best.endMs
+      || (endMs === best.endMs && toMs(event.started_at) > toMs(best.event.started_at))) best = { event, endMs };
+  }
+  return best;
+}
+
 // ---------- résumé des 24 h glissantes (accueil) ----------
 
 /**
@@ -118,7 +146,7 @@ export function relativeLabel(ms) {
 }
 
 /**
- * Niveau d'alerte du temps depuis le dernier repas.
+ * Niveau d'alerte du temps depuis (la fin du) dernier repas.
  * calme → ambre 30 min avant le seuil → rouge à partir du seuil (feeding_alert_hours).
  * @returns {'calm'|'warn'|'alert'}
  */
@@ -801,7 +829,11 @@ export function dailyAverage(rows, key, firstMs) {
 
 const inWindow = (e, from, to) => { const t = toMs(e.started_at); return t >= from && t <= to; };
 
-/** Repas sur 7 jours : par jour, intervalle moyen, durée moyenne des tétées, gauche / droite. */
+/**
+ * Repas sur 7 jours : par jour, intervalle moyen (de DÉBUT à DÉBUT, contrairement au « dernier
+ * repas » de l'accueil, compté depuis la fin), durée moyenne des tétées, temps et nombre de
+ * tétées par sein (une tétée des deux côtés compte pour chacun). Tétées terminées seulement.
+ */
 export function mealStats(events, nowMs) {
   const days = lastDays(nowMs);
   const from = dayBounds(days[0]).start;
@@ -815,12 +847,15 @@ export function mealStats(events, nowMs) {
     .sort((a, b) => a - b);
   const gaps = meals.slice(1).map((t, i) => t - meals[i]);
   const seins = { G: 0, D: 0 };
+  const teteesParSein = { G: 0, D: 0 };
   const durations = [];
   for (const e of events) {
     if (!isLive(e) || e.type !== 'tetee' || !e.ended_at || !inWindow(e, from, nowMs)) continue;
     const st = teteeState(e, nowMs);
     seins.G += st.G;
     seins.D += st.D;
+    if (st.G > 0) teteesParSein.G++;
+    if (st.D > 0) teteesParSein.D++;
     durations.push(st.totalMs);
   }
   return {
@@ -829,7 +864,45 @@ export function mealStats(events, nowMs) {
     teteeMoyenneMs: mean(durations),
     tetees: durations.length,
     seins,
+    teteesParSein,
     firstMs: firstEventMs(events, nowMs),
+  };
+}
+
+/**
+ * Balance gauche / droite, sur le temps. Le verdict suit les pourcentages arrondis, ceux qui
+ * sont affichés : « Équilibré » de 45 à 55 %. null sans aucun temps de tétée.
+ * @param {{ G: number, D: number }} seins temps par sein (ms)
+ * @returns {{ pctG: number, pctD: number, verdict: string }|null}
+ */
+export function breastBalance({ G = 0, D = 0 } = {}) {
+  if (!(G + D > 0)) return null;
+  const pctG = Math.round((G / (G + D)) * 100);
+  const pctD = 100 - pctG;
+  const top = Math.max(pctG, pctD);
+  const verdict = top <= 55 ? 'Équilibré' : `Le ${pctG > pctD ? 'gauche' : 'droit'} prédomine (${top}${NBSP}%)`;
+  return { pctG, pctD, verdict };
+}
+
+/** « 9 repas (7 tétées, 2 biberons) » ; ce qui est à zéro n'est pas cité. */
+export function describeMeals({ repas = 0, tetees = 0, biberons = 0 } = {}) {
+  const parts = [tetees ? plural(tetees, 'tétée') : null, biberons ? plural(biberons, 'biberon') : null].filter(Boolean);
+  return `${plural(repas, 'repas', 'repas')}${parts.length ? ` (${parts.join(', ')})` : ''}`;
+}
+
+/**
+ * Courbe « Repas par jour ». Un jour d'avant la première saisie n'a pas de valeur (null, et
+ * non zéro) ; le dernier jour est « en cours ». La moyenne porte sur les jours complets : null
+ * s'il n'y en a pas encore (la valeur partielle du jour n'est pas une moyenne).
+ * @param {{ rows: object[], firstMs: number|null }} stats résultat de mealStats
+ */
+export function mealCurve({ rows, firstMs }) {
+  const known = (r) => firstMs != null && dayBounds(r.day).end > firstMs;
+  return {
+    points: rows.map((r, i) => ({
+      day: r.day, value: known(r) ? r.repas : null, detail: describeMeals(r), ongoing: i === rows.length - 1,
+    })),
+    average: rows.slice(0, -1).some(known) ? dailyAverage(rows, 'repas', firstMs) : null,
   };
 }
 

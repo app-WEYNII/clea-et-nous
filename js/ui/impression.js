@@ -82,7 +82,7 @@ export function openImpression(ctx) {
       `${plural(s.repas, 'repas', 'repas')} sur 7 jours`,
       s.biberonMl ? `${s.biberonMl} ml de biberon` : null,
       s.teteeMoyenneMs != null ? `tétée moyenne ${formatDuration(s.teteeMoyenneMs)}` : null,
-      s.intervalMoyenMs != null ? `${formatDuration(s.intervalMoyenMs)} entre deux repas en moyenne` : null,
+      s.intervalMoyenMs != null ? `${formatDuration(s.intervalMoyenMs)} entre deux repas en moyenne, de début à début` : null,
       s.plusLongue ? `plus longue période dormie : ${formatDuration(s.plusLongue.ms)}` : null,
     ].filter(Boolean).join(' · ');
 

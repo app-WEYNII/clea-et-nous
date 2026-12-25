@@ -7,7 +7,7 @@ import { icon } from './icons.js';
 import * as store from '../store.js';
 import * as sync from '../sync.js';
 import {
-  lastEvent, summary24h, elapsedParts, formatElapsed, feedingLevel, describeCouche, describeEvent,
+  lastEvent, lastMeal, summary24h, elapsedParts, formatElapsed, feedingLevel, describeCouche, describeEvent,
   toMs, ongoing, nextBreast, lastSein, teteeState, formatChrono, formatDuration, formatClock, formatWhen,
   awakeMs, nightBounds, nightWakings, parisDay, plural, isEntry, sleepState, HOUR, DAY,
   dueReminders, isFever, healthCard, healthCardText,
@@ -199,9 +199,10 @@ const detailLink = (kind) => ({ type: 'button', onclick: () => openStatDetail(ct
 
 // ---------- carte Repas ----------
 
+/** Le temps écoulé, la barre et l'alerte partent de la FIN du dernier repas (calc.js › lastMeal). */
 function mealCard(events, now) {
-  const meal = lastEvent(events, ['tetee', 'biberon']);
-  if (!meal) {
+  const last = lastMeal(events);
+  if (!last) {
     return h('button', { ...detailLink('repas'), class: 'card card-meal card-tap', 'data-testid': 'hero', 'data-level': 'calm' },
       cardLabel('repas', 'goutte', 'Dernier repas'),
       h('span', { class: 'meal-empty' }, 'Aucun repas noté'),
@@ -210,7 +211,8 @@ function mealCard(events, now) {
         : 'Touche Biberon pour noter le premier.'));
   }
 
-  const elapsed = now - toMs(meal.started_at);
+  const meal = last.event;
+  const elapsed = now - last.endMs;
   const alertH = Number(ctx.household.feeding_alert_hours);
   const level = feedingLevel(elapsed, alertH);
   const by = authorName(ctx, meal);

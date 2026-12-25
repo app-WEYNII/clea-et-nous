@@ -133,7 +133,7 @@ export function openReglages(ctx, { onSignOut }) {
     section('Nuit et repas',
       h('div', { class: 'field-row' }, field('Début de la nuit', nightStart), field('Fin de la nuit', nightEnd)),
       h('p', { class: 'field-hint' }, "L'affichage tamisé s'active sur cette plage (en Auto), et les sommeils commencés dedans comptent comme des nuits."),
-      field('Rappel repas après (heures)', alert, 'Le temps depuis le dernier repas passe en ambre 30 min avant, puis en rouge.')),
+      field('Rappel repas après (heures)', alert, 'Le temps depuis la fin du dernier repas passe en ambre 30 min avant, puis en rouge.')),
     section('Toi',
       field('Prénom affiché sur tes saisies', display)),
     status,

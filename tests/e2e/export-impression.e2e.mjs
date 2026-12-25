@@ -38,6 +38,7 @@ before(async () => {
   await post(env.garde, 'note', ago(2.5), { texte: 'Premier sourire (e2e)', premiere_fois: true }, { id: ids.note });
   await post(env.parent, 'reponse', ago(2), { cible: ids.note, texte: 'Trop bien (e2e)' });
   await post(env.parent, 'reaction', ago(2), { cible: ids.note, emoji: '❤️' });
+  await post(env.parent, 'biberon', ago(4.5), { ml: 60, lait: 'infantile' }); // un 2e repas : intervalle moyen
   await post(env.parent, 'biberon', ago(1.5), { ml: 90, lait: 'infantile' });
   await post(env.parent, 'biberon', ago(1.2), { ml: 777, lait: 'infantile' }, { deleted_at: new Date().toISOString() });
   await post(env.garde, 'temperature', ago(1), { celsius: 38.4 });
@@ -68,10 +69,10 @@ test('export JSON (parent) : sans supprimées, réactions ni photo ; notes, comm
   assert.equal(download.suggestedFilename(), `clea-et-nous-${parisDate(0)}.json`);
   const text = fs.readFileSync(await download.path(), 'utf8');
   const data = JSON.parse(text);
-  await waitText(A.page, '[data-testid=reg-export-statut]', /clea-et-nous-.*\.json : 6 saisies, téléchargé\./);
+  await waitText(A.page, '[data-testid=reg-export-statut]', /clea-et-nous-.*\.json : 7 saisies, téléchargé\./);
 
   assert.equal(data.application, 'Clea & Nous');
-  assert.deepEqual(data.saisies.map((s) => s.type).sort(), ['biberon', 'couche', 'croissance', 'note', 'reponse', 'temperature']);
+  assert.deepEqual(data.saisies.map((s) => s.type).sort(), ['biberon', 'biberon', 'couche', 'croissance', 'note', 'reponse', 'temperature']);
   assert.ok(!data.saisies.some((s) => s.type === 'reaction'), 'aucune réaction');
   assert.ok(!data.saisies.some((s) => s.data?.ml === 777), 'aucune saisie supprimée');
   assert.equal(data.saisies.find((s) => s.id === ids.couche).data.commentaire, 'un peu rouge (e2e)');
@@ -88,6 +89,7 @@ test('impression (parent) : 7 jours, sections, autre semaine ; rendu print et PD
   await waitText(A.page, '[data-testid=impr-periode]', /^Du .* au .*\d{4}$/);
   assert.equal(await A.page.locator('[data-testid=impr-jours] tbody tr').count(), 7);
   await waitText(A.page, '[data-testid=impr-temperatures]', /38,4 °C · .* · Garde test/);
+  await waitText(A.page, '[data-testid=impr-semaine]', /entre deux repas en moyenne, de début à début/);
   assert.equal(await A.page.locator('[data-testid=impr-temperatures] strong').count(), 1, 'fièvre mise en évidence');
   await waitText(A.page, '[data-testid=impr-notes]', /Premier sourire \(e2e\)/);
   await waitText(A.page, '[data-testid=impr-notes]', /↳ Parent test, \d{2}:\d{2} : Trop bien \(e2e\)/);

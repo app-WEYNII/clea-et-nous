@@ -5,7 +5,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  setup, openApp, cleanTestHousehold, rest, restWrite, devices, checkLayout, checkNoWhite, checkNoDisclaimer,
+  setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitRealtime, checkLayout, checkNoWhite, checkNoDisclaimer,
   TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
 
@@ -59,15 +59,18 @@ test('carte Repas → détail : repas par jour, gauche / droite, biberon, mentio
   await P.page.click('[data-testid=hero]');
   await P.page.waitForSelector('[data-testid=screen-stats-repas] [data-testid=chart-repas] svg', { timeout: TIMEOUT });
   assert.equal(await P.page.textContent('.screen-title'), 'Repas');
-  assert.match(await text(P.page, '[data-testid=chart-seins]'), /Gauche 53 %.*Droit 47 %/);
+  // Balance : verdict, pourcentage, temps et nombre de tétées par sein ; repère au milieu.
+  assert.match(await text(P.page, '[data-testid=chart-seins]'),
+    /Équilibré.*Gauche 53 % 16 min · 2 tétées.*Droit 47 % 14 min · 2 tétées/);
+  assert.match(await text(P.page, '[data-testid=stat-intervalle]'), /entre deux repas, de début à début/);
   assert.match(await text(P.page, '[data-testid=stat-tetee]'), /tétées/);
   await P.page.waitForSelector('[data-testid=chart-ml]');
   assert.equal(await P.page.locator('[data-testid=chart-repas] .chart-col').count(), 7);
 
   // Valeur au tap : aujourd'hui par défaut, puis le jour touché.
-  assert.match(await text(P.page, '[data-testid=chart-repas-valeur]'), /^Aujourd'hui · \d+ repas/i);
+  assert.match(await text(P.page, '[data-testid=chart-repas-valeur]'), /^Aujourd'hui, en cours · \d+ repas/i);
   await P.page.click('[data-testid=chart-repas] .chart-col[data-i="0"] .chart-hit');
-  assert.doesNotMatch(await text(P.page, '[data-testid=chart-repas-valeur]'), /aujourd'hui/i);
+  assert.match(await text(P.page, '[data-testid=chart-repas-valeur]'), / · avant la première saisie$/);
   assert.equal(await P.page.locator('[data-testid=chart-repas] table.sr-only tr').count(), 8, 'tableau équivalent');
 
   await checkNoDisclaimer(P.page, 'stats');
@@ -101,6 +104,9 @@ test('onglet Stats : la semaine et « Qui a fait quoi »', async () => {
   const rows = await P.page.$$eval('[data-testid=qui-ligne]', (trs) => trs.map((tr) =>
     [...tr.children].map((c) => c.textContent.trim())));
   assert.deepEqual(rows, [['Parent test', '2', '0', '1'], ['Garde test', '1', '1', '0']]);
+  // Balance et courbe des repas : les mêmes composants que dans la page Repas.
+  assert.match(await text(P.page, '[data-testid=week-chart-seins-verdict]'), /^Équilibré$/);
+  assert.equal(await P.page.locator('[data-testid=week-chart-repas] .chart-col').count(), 7);
   await checkNoDisclaimer(P.page, 'stats');
   await P.page.screenshot({ path: `${SHOTS}iphone-13-jour-stats.png`, animations: 'disabled' });
   await checkLayout(P.page, 'stats');
@@ -125,4 +131,140 @@ test('garde : accès aux stats ; mode nuit sans blanc (Pixel 7)', async () => {
     await back(G.page);
   }
   await G.ctx.close();
+});
+
+// ---------- dernier repas compté depuis sa fin ----------
+
+test('« Dernier repas » : depuis la fin de la tétée, biberon pendant la tétée, fin corrigée', async () => {
+  await cleanTestHousehold(env.parent);
+  const now = Date.now();
+  const id = crypto.randomUUID();
+  const [start, end] = [now - 50 * MIN, now - 20 * MIN];
+  const row = { household_id: TEST_HOUSEHOLD, baby_id: babyId };
+  await restWrite(env.parent, 'POST', 'events', [
+    { ...row, id, type: 'tetee', started_at: iso(start), ended_at: iso(end), data: { segments: [{ sein: 'G', start: iso(start), end: iso(end) }] } },
+    { ...row, id: crypto.randomUUID(), type: 'biberon', started_at: iso(now - 40 * MIN), ended_at: null, data: { ml: 30, lait: 'maternel' } },
+  ]);
+  const { page, ctx } = await openApp(env, env.parent, 'fin', { device: devices['iPhone 13'] });
+  const hero = (re) => page.waitForFunction(([src]) => new RegExp(src).test(document.querySelector('[data-testid=hero]')?.textContent || ''),
+    [re.source], { timeout: TIMEOUT });
+  // Ni 50 min (le début), ni 40 min (le biberon, donné pendant la tétée).
+  await hero(/il y a\s*2[01]\s*min.*Tétée 30\smin/);
+  assert.match(await text(page, '[data-testid=next-breast]'), /Droit/);
+  const width = await page.$eval('[data-testid=hero] .progress-fill', (el) => parseFloat(el.style.width));
+  assert.ok(width > 10 && width < 13, `barre depuis la fin : ${width} %`);
+
+  // Fin corrigée dans la modification (10 min plus tôt) : la carte suit.
+  await page.click('[data-testid=open-historique]');
+  const jour = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date(ms));
+  if (jour(start) !== jour(now)) await page.click('[data-testid=jour-precedent]'); // juste après minuit
+  await page.click(`[data-testid=tl-item][data-id="${id}"] button`);
+  await page.fill('[data-testid=edit-fin]', new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' })
+    .format(new Date(end - 10 * MIN)));
+  await page.click('[data-testid=edit-save]');
+  await page.click('[data-testid=screen-back]');
+  await hero(/il y a\s*3[012]\s*min/);
+  await ctx.close();
+});
+
+// ---------- une semaine complète : courbe et balance, sur les 4 rendus ----------
+
+test('courbe et balance d\'une semaine : iPhone 13 et Pixel 7, jour et nuit', async () => {
+  await cleanTestHousehold(env.parent);
+  const now = Date.now();
+  const day = (n) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date(now - n * 24 * HOUR));
+  const row = (type, start, end, data) => ({
+    id: crypto.randomUUID(), household_id: TEST_HOUSEHOLD, baby_id: babyId, type, started_at: iso(start), ended_at: end && iso(end), data,
+  });
+  const tetee12 = (t) => row('tetee', t, t + 20 * MIN, { segments: [ // gauche 12 min, droit 8 min : 60 / 40
+    { sein: 'G', start: iso(t), end: iso(t + 12 * MIN) }, { sein: 'D', start: iso(t + 12 * MIN), end: iso(t + 20 * MIN) }] });
+  const biberon = (t) => row('biberon', t, null, { ml: 60, lait: 'maternel' });
+  const rows = [];
+  // Il y a 4, 3, 2 et 1 jours ; rien avant (il y a 6 et 5 jours) : pas de point.
+  for (const [n, tetees, biberons] of [[4, 5, 2], [3, 7, 2], [2, 8, 0], [1, 7, 3]]) {
+    const morning = Date.parse(`${day(n)}T06:00:00+01:00`);
+    for (let i = 0; i < tetees + biberons; i++) rows.push((i < tetees ? tetee12 : biberon)(morning + i * 90 * MIN));
+  }
+  rows.push(biberon(now - 2 * MIN), biberon(now - MIN));
+  await restWrite(env.parent, 'POST', 'events', rows);
+
+  for (const name of ['iPhone 13', 'Pixel 7']) {
+    for (const theme of ['jour', 'nuit']) {
+      const label = `${name} ${theme}`;
+      const { page, ctx } = await openApp(env, env.parent, label, { device: devices[name], theme });
+      await waitRealtime(page); // la relecture à l'abonnement redessine l'écran : on attend qu'elle soit passée
+      const scrollTo = (sel) => page.evaluate((q) => document.querySelector(q).scrollIntoView({ block: 'center' }), sel);
+      await page.click('[data-testid=open-stats]');
+      await page.waitForSelector('[data-testid=week-chart-repas] svg', { timeout: TIMEOUT });
+      const chart = '[data-testid=week-chart-repas]';
+      assert.deepEqual(await page.$$eval(`${chart} .chart-value`, (els) => els.map((e) => e.textContent)), ['7', '9', '8', '10', '2']);
+      assert.equal(await page.textContent('[data-testid=week-chart-repas-moyenne]'), '8,5');
+      assert.equal(await page.locator(`${chart} .chart-dot`).count(), 5, 'pas de point avant la première saisie');
+      assert.equal(await page.locator(`${chart} .chart-col[data-i="6"] .chart-dot-ongoing`).count(), 1, 'aujourd\'hui : point creux');
+      assert.equal(await page.locator(`${chart} .chart-dot-ongoing`).count(), 1);
+      assert.equal(await page.locator(`${chart} .chart-line`).count(), 4);
+      assert.equal(await page.locator(`${chart} .chart-line-ongoing`).count(), 1, 'dernier segment en pointillé');
+      assert.match(await text(page, `${chart} .chart-col[data-i="6"]`), /en cours/);
+      // 7 zones de tap de 44 px au moins ; le détail du jour touché.
+      const zones = await page.$$eval(`${chart} .chart-hit`, (els) => els.map((e) => e.getBoundingClientRect().width));
+      assert.equal(zones.length, 7);
+      assert.ok(Math.min(...zones) >= 44, `zones de tap (${label}) : ${zones.map(Math.round)}`);
+      await page.click(`${chart} .chart-col[data-i="3"] .chart-hit`);
+      const long = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(now - 3 * 24 * HOUR));
+      assert.equal(await text(page, '[data-testid=week-chart-repas-valeur]'), `${long} · 9 repas (7 tétées, 2 biberons)`);
+      // Aucun chiffre ne sort du graphique ni n'en recouvre un autre.
+      const clash = await page.$$eval(`${chart} svg text`, (els) => {
+        const svg = els[0].ownerSVGElement.getBoundingClientRect();
+        const boxes = els.map((e) => ({ t: e.textContent, r: e.getBoundingClientRect() }));
+        const out = boxes.filter(({ r }) => r.left < svg.left - 1 || r.right > svg.right + 1 || r.top < svg.top - 1 || r.bottom > svg.bottom + 1).map((b) => b.t);
+        boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => {
+          const w = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
+          const hgt = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+          if (w > 1 && hgt > 4) out.push(`${a.t} / ${b.t}`);
+        }));
+        return out;
+      });
+      assert.deepEqual(clash, [], `textes du graphique (${label})`);
+
+      // Balance : sous les tuiles de la semaine, avant la courbe ; repère au milieu de la barre.
+      assert.match(await text(page, '[data-testid=week-chart-seins]'),
+        /Le gauche prédomine \(60 %\).*Gauche 60 % 5 h 24 · 27 tétées.*Droit 40 % 3 h 36 · 27 tétées/);
+      const geo = await page.evaluate(() => {
+        const box = (sel) => document.querySelector(`[data-testid=screen-stats] ${sel}`).getBoundingClientRect();
+        const [bar, mid, part] = [box('.split'), box('.balance-mid'), box('.split-part')];
+        return { mid: (mid.left + mid.width / 2 - bar.left) / bar.width, part: part.width / bar.width, y: box('[data-testid=week-chart-seins]').top < box('[data-testid=week-chart-repas]').top };
+      });
+      assert.ok(Math.abs(geo.mid - 0.5) < 0.005 && Math.abs(geo.part - 0.6) < 0.01 && geo.y, JSON.stringify(geo));
+
+      await checkLayout(page, `stats semaine ${label}`);
+      if (theme === 'nuit') await checkNoWhite(page, `stats semaine ${label}`);
+      const file = `${SHOTS}${name.replace(/\s/g, '-').toLowerCase()}-${theme}`;
+      await scrollTo('[data-testid=week-chart-seins]');
+      await page.screenshot({ path: `${file}-semaine-stats.png`, animations: 'disabled' });
+      await back(page);
+      await page.click('[data-testid=hero]');
+      await page.waitForSelector('[data-testid=chart-seins]', { timeout: TIMEOUT });
+      await scrollTo('[data-testid=chart-repas]');
+      await page.screenshot({ path: `${file}-semaine-repas.png`, animations: 'disabled' });
+      await checkLayout(page, `repas semaine ${label}`);
+      if (theme === 'nuit') await checkNoWhite(page, `repas semaine ${label}`);
+      await ctx.close();
+    }
+  }
+});
+
+test('biberons seuls : pas de balance', async () => {
+  await cleanTestHousehold(env.parent);
+  await restWrite(env.parent, 'POST', 'events', {
+    id: crypto.randomUUID(), household_id: TEST_HOUSEHOLD, baby_id: babyId, type: 'biberon',
+    started_at: iso(Date.now() - MIN), ended_at: null, data: { ml: 60, lait: 'maternel' },
+  });
+  const { page, ctx } = await openApp(env, env.parent, 'biberons', { device: devices['iPhone 13'] });
+  await page.click('[data-testid=open-stats]');
+  await page.waitForSelector('[data-testid=week-chart-repas] svg', { timeout: TIMEOUT });
+  assert.equal(await page.locator('[data-testid=week-chart-seins]').count(), 0);
+  // Première saisie aujourd'hui : un seul point, ni segment ni moyenne.
+  assert.equal(await page.locator('[data-testid=week-chart-repas] .chart-dot').count(), 1);
+  assert.equal(await page.locator('[data-testid=week-chart-repas] :is(.chart-line, .chart-avg)').count(), 0);
+  await ctx.close();
 });

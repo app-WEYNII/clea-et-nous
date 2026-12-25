@@ -8,7 +8,7 @@
 import { h, memberName } from './dom.js';
 import { icon } from './icons.js';
 import { openScreen } from './screen.js';
-import { barChart, splitBar, statTile, shortDay } from './charts.js';
+import { barChart, dayCurve, balanceBar, statTile, shortDay } from './charts.js';
 import { segmented } from './entries.js';
 import { endSleep, startWaking, resumeSleep, setSleepKind, babyName } from './sommeil.js';
 import { authorName } from './dom.js';
@@ -16,7 +16,7 @@ import * as store from '../store.js';
 import * as sync from '../sync.js';
 import {
   mealStats, sleepStats, diaperStats, whoDidWhat, dailyAverage, ongoing, formatDuration, formatClock,
-  toMs, plural, parisDay, sleepState, sleepWakings,
+  toMs, plural, parisDay, sleepState, sleepWakings, breastBalance, mealCurve,
 } from '../calc.js';
 
 const TITLES = { repas: 'Repas', sommeil: 'Sommeil', couches: 'Couches' };
@@ -24,7 +24,7 @@ const TITLES = { repas: 'Repas', sommeil: 'Sommeil', couches: 'Couches' };
 /** « 7,5 » : une décimale au plus, à la française. */
 const dec = (v) => (v == null ? '–' : new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(v));
 const dur = (ms) => (ms == null ? '–' : formatDuration(ms));
-const countOf = (word, pluralWord) => (v) => `${dec(v)} ${v >= 2 ? (pluralWord || `${word}s`) : word}`;
+const countOf = (word) => (v) => `${dec(v)} ${v >= 2 ? `${word}s` : word}`;
 
 /** Écran rafraîchi à chaque changement des données (sync, Realtime). */
 function liveScreen(id, title, render) {
@@ -56,6 +56,24 @@ export function openStatDetail(ctx, kind) {
   });
 }
 
+/** « Repas par jour » en courbe : page Repas et onglet Stats. */
+const mealCurveCard = (m, testid) => h('section', { class: 'card card-chart' }, dayCurve({
+  ...mealCurve(m), format: dec, title: 'Repas par jour', testid, unit: 'repas',
+}));
+
+/** Balance gauche / droite sur 7 jours : page Repas et onglet Stats. Rien sans tétée. */
+function balanceCard(m, testid) {
+  const b = breastBalance(m.seins);
+  if (!b) return null;
+  const part = (label, side, pct, color) => ({
+    label, pct, color, detail: `${formatDuration(m.seins[side])} · ${plural(m.teteesParSein[side], 'tétée')}`,
+  });
+  return h('section', { class: 'card card-chart' }, balanceBar({
+    title: 'Tétées : gauche / droite', testid, verdict: b.verdict,
+    parts: [part('Gauche', 'G', b.pctG, 'repas'), part('Droit', 'D', b.pctD, 'repas-2')],
+  }));
+}
+
 function mealPage(events, now) {
   const m = mealStats(events, now);
   const avg = dailyAverage(m.rows, 'repas', m.firstMs);
@@ -65,19 +83,11 @@ function mealPage(events, now) {
     sevenDays(),
     h('div', { class: 'stat-grid' },
       statTile({ label: 'Par jour', value: dec(avg), detail: 'repas en moyenne', theme: 'repas', testid: 'stat-repas-jour' }),
-      statTile({ label: 'Intervalle', value: dur(m.intervalMoyenMs), detail: 'entre deux repas', theme: 'repas', testid: 'stat-intervalle' }),
+      statTile({ label: 'Intervalle', value: dur(m.intervalMoyenMs), detail: 'entre deux repas, de début à début', theme: 'repas', testid: 'stat-intervalle' }),
       statTile({ label: 'Tétée', value: dur(m.teteeMoyenneMs), detail: m.tetees ? `en moyenne (${plural(m.tetees, 'tétée')})` : 'aucune tétée', theme: 'repas', testid: 'stat-tetee' }),
       statTile({ label: 'Biberon', value: avgMl ? `${dec(avgMl)} ml` : '–', detail: 'par jour en moyenne', theme: 'repas', testid: 'stat-ml' })),
-    h('section', { class: 'card card-chart' }, barChart({
-      rows: m.rows, series: [{ key: 'repas', label: 'Repas', color: 'repas' }],
-      format: countOf('repas', 'repas'), average: avg, title: 'Repas par jour', testid: 'chart-repas',
-    })),
-    m.seins.G + m.seins.D > 0
-      ? h('section', { class: 'card card-chart' }, splitBar({
-        title: 'Tétées : gauche / droite', testid: 'chart-seins', format: formatDuration,
-        parts: [{ label: 'Gauche', value: m.seins.G, color: 'repas' }, { label: 'Droit', value: m.seins.D, color: 'repas-2' }],
-      }))
-      : null,
+    mealCurveCard(m, 'chart-repas'),
+    balanceCard(m, 'chart-seins'),
     hasBiberon
       ? h('section', { class: 'card card-chart' }, barChart({
         rows: m.rows, series: [{ key: 'biberonMl', label: 'Biberon', color: 'repas' }],
@@ -225,10 +235,8 @@ export function openStats(ctx) {
           label: 'Réveils', value: dec(sl.reveilsMoyen), detail: sl.reveilsMoyen == null ? 'aucune nuit terminée' : 'par nuit', theme: 'sommeil',
           testid: 'week-reveils', onclick: () => openStatDetail(ctx, 'sommeil'),
         })),
-      h('section', { class: 'card card-chart' }, barChart({
-        rows: m.rows, series: [{ key: 'repas', label: 'Repas', color: 'repas' }],
-        format: countOf('repas', 'repas'), average: dailyAverage(m.rows, 'repas', m.firstMs), title: 'Repas par jour', testid: 'week-chart-repas',
-      })),
+      balanceCard(m, 'week-chart-seins'),
+      mealCurveCard(m, 'week-chart-repas'),
       h('section', { class: 'card card-chart' }, barChart({
         rows: sl.rows,
         series: [{ key: 'nuitMs', label: 'Nuit', color: 'nuit' }, { key: 'siesteMs', label: 'Siestes', color: 'sieste' }],

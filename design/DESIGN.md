@@ -44,7 +44,7 @@ Les maquettes de référence sont dans `design/maquettes/*.dc.html`. Ce sont des
 ## Écrans
 1. **Accueil**
    - En-tête : pastille avec l'initiale, prénom, puis « N jours · tout est à jour ». La deuxième partie suit l'état de la synchro : « tout est à jour », « hors ligne » ou « 3 en attente ». « N jours » se calcule depuis `birth_at` ; si la date est vide, on ne l'affiche pas.
-   - Carte Repas : « Dernier repas · il y a · 2 h 10 », badge **PROCHAIN D / Droit**, barre de progression vers `feeding_alert_hours` avec « rappel à 3 h », ligne de détail « Tétée 18 min · par Maman ».
+   - Carte Repas : « Dernier repas · il y a · 2 h 10 » (depuis la fin du repas), badge **PROCHAIN D / Droit**, barre de progression vers `feeding_alert_hours` avec « rappel à 3 h », ligne de détail « Tétée 18 min · par Maman ».
    - Deux cartes Sommeil (« Éveillée » ou « Dort depuis ») et Couche.
    - Carte Santé (bloc D2) : trois cases côte à côte, Température / médicament du jour / Prochain RDV (libellé 12/600 avec icône 15 px, valeur 18/700, détail 13), séparées par un filet ; un tap ouvre l'écran Santé. Couleurs : voir « Santé » ci-dessus.
    - Carte « Aujourd'hui » (« Cette nuit » pendant la plage nuit) : 4 pastilles de compteurs sur 24 h glissantes, les 2 dernières saisies (heure · auteur) et un lien « Tout voir ». Pas de lignes santé (elles sont dans la carte Santé).

@@ -3,6 +3,7 @@
 // jetons --chart-* de style.css). Barres fines, bout arrondi, 2 px d'écart entre segments.
 // Pas de chiffre sur chaque barre : un tap sur un jour affiche sa valeur au-dessus du
 // graphique (aujourd'hui par défaut) ; la moyenne est une ligne pointillée étiquetée.
+// La courbe par jour (dayCurve), elle, écrit la valeur au-dessus de chaque point.
 // Chaque graphique a son tableau équivalent pour les lecteurs d'écran.
 
 import { h } from './dom.js';
@@ -124,21 +125,118 @@ export function barChart({ rows, series, format, average = null, title, testid }
 }
 
 /**
- * Répartition en deux parts (gauche / droite) : une barre horizontale, chaque part
- * étiquetée directement (pas de légende).
+ * Courbe d'un nombre par jour (7 jours), axe à partir de 0, valeur écrite au-dessus de chaque
+ * point. Le jour en cours a un point creux, relié en pointillé et marqué « en cours » : la
+ * journée n'est pas finie, ce n'est pas une baisse. Un jour sans valeur (null : avant la
+ * première saisie) n'a pas de point. La moyenne est écrite au bout de sa ligne, dans une marge
+ * à droite des points. Un tap sur un jour (7 zones) donne le détail au-dessus du graphique.
+ * @param {object} o
+ * @param {{ day: object, value: number|null, detail: string, ongoing: boolean }[]} o.points
+ * @param {number|null} o.average moyenne par jour complet, ou null (pas de ligne)
+ * @param {(v: number) => string} o.format nombre lisible (« 8,5 »)
+ * @param {string} o.unit ce qui est compté (« repas »), pour les lecteurs d'écran
+ * @param {string} o.title
+ * @param {string} o.testid
  */
-export function splitBar({ parts, format, title, testid }) {
-  const total = parts.reduce((a, p) => a + p.value, 0);
-  const pct = (v) => (total ? Math.round((v / total) * 100) : 0);
+export function dayCurve({ points, average = null, format, unit, title, testid }) {
+  const W = 320;
+  const H = 172;
+  const top = 34;      // place de la valeur au-dessus du point le plus haut
+  const base = H - 36; // sous l'axe : le jour, puis « en cours »
+  const step = 43;     // ≥ 44 px par zone de tap une fois la carte à la largeur d'un iPhone 13
+  const x = (i) => step / 2 + step * i;
+  const values = points.map((p) => p.value ?? 0);
+  const max = Math.max(...values, average || 0);
+  const y = (v) => base - (max > 0 ? (v / max) * (base - top) : 0);
+  const today = points.length - 1;
+  const BEFORE = 'avant la première saisie';
+  const label = (p, i) => `${dayName(p.day, i === today)}${p.ongoing ? ', en cours' : ''}`;
+  const avgText = average != null && average > 0 ? format(average) : null;
+
+  const readout = h('p', { class: 'chart-readout', 'aria-live': 'polite', 'data-testid': `${testid}-valeur` });
+  const table = h('table', { class: 'sr-only' },
+    h('caption', {}, avgText ? `${title} (moyenne : ${avgText} ${unit})` : title),
+    h('tr', {}, h('th', {}, 'Jour'), h('th', {}, title)),
+    ...points.map((p, i) => h('tr', {}, h('td', {}, label(p, i)), h('td', {}, p.value == null ? BEFORE : p.detail))));
+  const figure = (...content) => h('figure', { class: 'chart', 'data-testid': testid },
+    h('figcaption', { class: 'chart-title' }, title), ...content, table);
+  if (!(max > 0)) return figure(h('p', { class: 'chart-empty' }, 'Rien de noté sur ces 7 jours.'));
+
+  const svg = s('svg', {
+    viewBox: `0 0 ${W} ${H}`, class: 'chart-svg', role: 'img', focusable: 'false',
+    'aria-label': avgText ? `${title}, moyenne ${avgText}` : title,
+  });
+  const text = (content, attrs) => { const t = s('text', attrs); t.textContent = content; return t; };
+  svg.append(
+    s('line', { x1: 0, x2: W, y1: base + 0.5, y2: base + 0.5, class: 'chart-base' }),
+    text('0', { x: 0, y: base - 4, class: 'chart-ylabel' }));
+  if (avgText) {
+    const ya = y(average);
+    svg.append(
+      s('line', { x1: 0, x2: W, y1: ya, y2: ya, class: 'chart-avg' }),
+      text('moy.', { x: W, y: ya - 18, 'text-anchor': 'end', class: 'chart-ylabel' }),
+      text(avgText, { x: W, y: ya - 5, 'text-anchor': 'end', class: 'chart-avg-value', 'data-testid': `${testid}-moyenne` }));
+  }
+  for (let i = 1; i < points.length; i++) {
+    const [a, b] = [points[i - 1], points[i]];
+    if (a.value == null || b.value == null) continue;
+    svg.append(s('line', {
+      x1: x(i - 1), y1: y(a.value), x2: x(i), y2: y(b.value),
+      class: `chart-line chart-line-repas${b.ongoing ? ' chart-line-ongoing' : ''}`,
+    }));
+  }
+  const cols = points.map((p, i) => {
+    const g = s('g', { class: 'chart-col', 'data-i': i });
+    if (p.value != null) {
+      g.append(
+        s('circle', { cx: x(i), cy: y(p.value), r: 4, class: `chart-dot chart-dot-repas${p.ongoing ? ' chart-dot-ongoing' : ''}` }),
+        text(format(p.value), { x: x(i), y: y(p.value) - 10, 'text-anchor': 'middle', class: 'chart-value' }));
+    }
+    g.append(text(shortDay(p.day), { x: x(i), y: base + 16, 'text-anchor': 'middle', class: 'chart-xlabel' }));
+    if (p.ongoing) g.append(text('en cours', { x: x(i), y: base + 30, 'text-anchor': 'middle', class: 'chart-xlabel' }));
+    // Zone de tap : toute la colonne ; la dernière va jusqu'au bord (marge de la moyenne).
+    const from = step * i;
+    g.append(s('rect', { x: from, y: 0, width: (i === today ? W : from + step) - from, height: H, class: 'chart-hit' }));
+    svg.append(g);
+    return g;
+  });
+
+  const select = (i) => {
+    cols.forEach((g, j) => {
+      g.classList.toggle('is-selected', j === i);
+      g.querySelector('circle')?.setAttribute('r', j === i ? 6 : 4);
+    });
+    const p = points[i];
+    readout.replaceChildren(
+      h('span', { class: 'chart-readout-day' }, label(p, i)), ` · ${p.value == null ? BEFORE : p.detail}`);
+  };
+  svg.addEventListener('click', (ev) => {
+    const g = ev.target.closest?.('.chart-col');
+    if (g) select(Number(g.dataset.i));
+  });
+  select(today);
+  return figure(readout, svg);
+}
+
+/**
+ * Balance entre deux parts (gauche / droite) : le verdict, une barre horizontale avec un repère
+ * au milieu (50 %), puis chaque part étiquetée sous son côté (pas de légende).
+ * @param {{ label: string, pct: number, detail: string, color: string }[]} o.parts gauche puis droite
+ */
+export function balanceBar({ parts, verdict, title, testid }) {
   return h('figure', { class: 'chart', 'data-testid': testid },
     h('figcaption', { class: 'chart-title' }, title),
-    h('div', { class: 'split', role: 'img', 'aria-label': `${title} : ${parts.map((p) => `${p.label} ${pct(p.value)} %`).join(', ')}` },
-      ...parts.filter((p) => p.value > 0).map((p) => h('span', {
-        class: `split-part chart-bg-${p.color}`, style: `flex-grow: ${p.value}`,
+    h('p', { class: 'balance-verdict', 'data-testid': `${testid}-verdict` }, verdict),
+    h('div', { class: 'balance', role: 'img', 'aria-label': `${title} : ${parts.map((p) => `${p.label} ${p.pct} %`).join(', ')}` },
+      h('span', { class: 'balance-mid-label', 'aria-hidden': 'true' }, '50 %'),
+      h('div', { class: 'split' }, ...parts.filter((p) => p.pct > 0).map((p) => h('span', {
+        class: `split-part chart-bg-${p.color}`, style: `flex-grow: ${p.pct}`,
       }))),
-    h('div', { class: 'split-labels' }, ...parts.map((p) => h('span', { class: 'split-label' },
-      h('span', { class: `chart-swatch chart-fill-${p.color}`, 'aria-hidden': 'true' }),
-      h('strong', {}, `${p.label} ${pct(p.value)} %`), ` · ${format(p.value)}`))));
+      h('span', { class: 'balance-mid', 'aria-hidden': 'true', 'data-testid': `${testid}-milieu` })),
+    h('div', { class: 'split-labels' }, ...parts.map((p) => h('div', { class: 'split-label' },
+      h('span', { class: 'split-name' },
+        h('span', { class: `chart-swatch chart-fill-${p.color}`, 'aria-hidden': 'true' }), `${p.label} ${p.pct} %`),
+      ' ', h('span', { class: 'split-detail' }, p.detail)))));
 }
 
 /** Tuile chiffre : libellé, gros chiffre, détail. */
