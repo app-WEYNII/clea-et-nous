@@ -64,9 +64,9 @@ export async function cleanTestHousehold(parentSession, ...authors) {
 
 /**
  * Ouvre l'app connectée avec une session de test.
- * @param {object} opts { device, theme: 'jour'|'nuit'|'auto' }
+ * @param {object} opts { device, theme: 'jour'|'nuit'|'auto', prepare: (ctx) => Promise avant l'ouverture }
  */
-export async function openApp(env, session, label, { device = {}, theme = 'jour' } = {}) {
+export async function openApp(env, session, label, { device = {}, theme = 'jour', prepare = null } = {}) {
   const { defaultBrowserType, ...deviceOptions } = device; // option propre à @playwright/test
   const ctx = await env.browser.newContext({
     ...deviceOptions,
@@ -78,6 +78,7 @@ export async function openApp(env, session, label, { device = {}, theme = 'jour'
     if (!localStorage.getItem(key)) localStorage.setItem(key, value);
     if (mode && !localStorage.getItem('clea-et-nous-theme')) localStorage.setItem('clea-et-nous-theme', mode);
   }, [AUTH_STORAGE_KEY, JSON.stringify(session), theme]);
+  await prepare?.(ctx);
   const page = await ctx.newPage();
   page.on('pageerror', (e) => console.error(`[${label}] pageerror`, e.message));
   page.on('console', (m) => { if (m.type() === 'error') console.error(`[${label}] console`, m.text()); });

@@ -1712,8 +1712,10 @@ export function buildExport({ household, members = [], babies = [], reminders = 
     .filter((e) => !e.deleted_at && e.type !== 'reaction')
     .sort((a, b) => toMs(a.started_at) - toMs(b.started_at) || String(a.id).localeCompare(String(b.id)))
     .map((e) => {
-      // Photo d'un souvenir (V3) : jamais exportée, ni son chemin ni sa clé de cache.
-      const { photo_path: _photo, photo_v: _v, ...data } = e.data || {};
+      // Photos d'un souvenir (V3) : leurs légendes seulement, jamais d'image, d'id ni de chemin.
+      const { photo_path: _path, photo_v: _v, photo_legende: _legende, photos: _photos, ...data } = e.data || {};
+      const photos = souvenirPhotos(e);
+      if (isMemory(e) && photos.length) data.photos = photos.map((p) => ({ legende: p.legende || null }));
       return {
         id: e.id,
         type: e.type,
@@ -2067,17 +2069,22 @@ export function androidCalendarIntent(rdv, babyName = '', fallbackUrl = googleCa
 }
 
 // ---------- journal et souvenirs (V3, bloc E) ----------
-// Un souvenir (type « souvenir ») : { titre, texte?, photo_path?, photo_v? }, daté par
-// started_at (maintenant si c'est aujourd'hui, sinon midi). Il n'entre dans aucun total, ne
-// fait pas démarrer les moyennes et ne va pas sur la page du pédiatre (isMemory).
+// Un souvenir (type « souvenir ») : { titre, texte?, photos? }, daté par started_at (maintenant
+// si c'est aujourd'hui, sinon midi). Il n'entre dans aucun total, ne fait pas démarrer les
+// moyennes et ne va pas sur la page du pédiatre (isMemory).
+// photos : [{ id, legende?, v }], dans l'ordre ; la 1re est la couverture. Les souvenirs d'avant
+// le 26 déc. 2026 ont une seule photo, { photo_path, photo_v } : jamais réécrite, elle se lit et
+// se modifie comme les autres (souvenirPhotos), sa légende va dans photo_legende.
 
-export const SOUVENIR_TITRE_MAX = 100;   // même borne que events_souvenir_check
+export const SOUVENIR_TITRE_MAX = 100;   // mêmes bornes que events_souvenir_check
 export const SOUVENIR_TEXTE_MAX = 2000;
+export const SOUVENIR_PHOTOS_MAX = 20;
+export const SOUVENIR_LEGENDE_MAX = 100;
 
 /** Premières fois proposées en un tap (le titre reste libre). */
 export const SOUVENIR_SUGGESTIONS = [
-  'Premier sourire', 'Premier bain', 'Premier rire', 'Première sortie', 'Tient sa tête',
-  'Se retourne', 'Première dent', 'Assise toute seule', 'Premiers pas', 'Premier mot',
+  'Premier sourire', 'Premier bain', 'Premier rire', 'Première sortie', 'Première rencontre', 'Premier Noël',
+  'Tient sa tête', 'Se retourne', 'Première dent', 'Assise toute seule', 'Premiers pas', 'Premier mot',
 ];
 
 /** Message d'erreur d'un souvenir, ou null. Mêmes bornes que le serveur. */
@@ -2089,10 +2096,60 @@ export function souvenirError({ titre, texte } = {}) {
   return null;
 }
 
-/** Chemin Storage de la photo d'un souvenir : « <household_id>/<event_id>.jpg » (vérifié en base). */
-export const souvenirPhotoPath = (householdId, eventId) => `${householdId}/${eventId}.jpg`;
-/** Chemin de la vignette : « …/<event_id>_mini.jpg ». */
+/**
+ * Chemin Storage d'une photo de souvenir, à plat dans le dossier du foyer :
+ * « <household_id>/<event_id>_<photo_id>.jpg », ou « <household_id>/<event_id>.jpg » (ancien format).
+ */
+export const souvenirPhotoPath = (householdId, eventId, photoId = null) => `${householdId}/${eventId}${photoId ? `_${photoId}` : ''}.jpg`;
+/** Chemin de la vignette : le même, terminé par « _mini.jpg ». */
 export const souvenirMiniPath = (photoPath) => String(photoPath).replace(/\.jpg$/, '_mini.jpg');
+
+/**
+ * Photos d'un souvenir, dans l'ordre et dans les deux formats ; la 1re est la couverture.
+ * L'ancienne photo (photo_path) vient en tête, avec id null.
+ * @returns {{ id: string|null, legende: string, v: string, path: string }[]}
+ */
+export function souvenirPhotos(e) {
+  const d = e?.data || {};
+  const list = [];
+  if (d.photo_path) list.push({ id: null, legende: d.photo_legende || '', v: d.photo_v || d.photo_path, path: d.photo_path });
+  for (const p of Array.isArray(d.photos) ? d.photos : []) {
+    if (p?.id && p.v) list.push({ id: p.id, legende: p.legende || '', v: p.v, path: souvenirPhotoPath(e.household_id, e.id, p.id) });
+  }
+  return list;
+}
+
+/**
+ * data d'un souvenir avec cette liste de photos (l'inverse de souvenirPhotos). L'ancienne photo
+ * reste où elle est : photo_path et photo_v ne sont retirés que si elle n'est plus dans la liste.
+ */
+export function withPhotos(data, list) {
+  const { photos: _photos, photo_legende: _legende, ...rest } = data || {};
+  // Coupée par caractère entier : un émoji coupé en deux serait refusé par la base.
+  const text = (p) => [...String(p.legende || '').trim()].slice(0, SOUVENIR_LEGENDE_MAX).join('');
+  const old = list.find((p) => !p.id);
+  if (!old) {
+    delete rest.photo_path;
+    delete rest.photo_v;
+  } else if (text(old)) rest.photo_legende = text(old);
+  const photos = list.filter((p) => p.id).map((p) => (text(p) ? { id: p.id, legende: text(p), v: p.v } : { id: p.id, v: p.v }));
+  return photos.length ? { ...rest, photos } : rest;
+}
+
+/**
+ * Photos à enregistrer quand le souvenir a changé ailleurs pendant la saisie : la liste saisie,
+ * sans les photos retirées depuis un autre téléphone, et avec celles qui y ont été ajoutées.
+ * @param {object[]} edited liste à l'écran
+ * @param {object[]} opened liste à l'ouverture de la saisie
+ * @param {object[]} latest liste actuelle (dernière synchro)
+ */
+export function mergePhotos(edited, opened, latest) {
+  const has = (list, p) => list.some((x) => x.path === p.path);
+  return [
+    ...edited.filter((p) => !has(opened, p) || has(latest, p)),
+    ...latest.filter((p) => !has(opened, p) && !has(edited, p)),
+  ];
+}
 
 /**
  * Âge écrit en toutes lettres pour le journal, en jours calendaires de Paris :

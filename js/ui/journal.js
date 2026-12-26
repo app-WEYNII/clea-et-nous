@@ -1,10 +1,14 @@
 // Clea & Nous — journal et souvenirs (V3, bloc E).
-// « Premières fois » et moments à garder : titre, date, texte, photo facultative.
+// « Premières fois » et moments à garder : titre, date, texte, jusqu'à 20 photos légendées.
 // - Saisie depuis « + › Souvenir » (tous les rôles, garde comprise) : premières fois proposées
-//   en un tap, date du jour par défaut (jamais dans le futur), photo compressée sur le téléphone.
+//   en un tap, date du jour par défaut (jamais dans le futur), photos choisies ensemble dans la
+//   galerie puis compressées une par une sur le téléphone. On peut en ajouter plus tard.
 // - Fil depuis « + › Journal » : du plus récent au plus ancien, groupé par mois, l'âge de Cléa
-//   à chaque souvenir (« 3 semaines »).
-// - Un souvenir s'ouvre avec sa photo, son texte et ses échanges (réactions, réponses).
+//   à chaque souvenir (« 3 semaines »), la 1re photo en couverture et « 6 photos ».
+// - Un souvenir s'ouvre avec ses photos (en grille, légende dessous ; un tap : plein écran, on
+//   passe de l'une à l'autre en balayant), son texte et ses échanges (réactions, réponses).
+// Les souvenirs d'avant (une seule photo, photo_path) passent par les mêmes fonctions :
+// souvenirPhotos et withPhotos (calc.js).
 // Droits (serveur, règle générale du trigger) : la garde ne modifie que ses souvenirs ;
 // sur ceux des autres, elle commente, répond et réagit.
 
@@ -21,8 +25,9 @@ import * as sync from '../sync.js';
 import * as store from '../store.js';
 import * as souvenirs from '../souvenirs.js';
 import {
-  toMs, ageLong, memoryFeed, memoryDateLabel, souvenirError, souvenirPhotoPath, reactionsOf, repliesOf, plural,
-  formatBytes, SOUVENIR_SUGGESTIONS, SOUVENIR_TITRE_MAX, SOUVENIR_TEXTE_MAX,
+  toMs, ageLong, memoryFeed, memoryDateLabel, souvenirError, souvenirPhotoPath, souvenirPhotos, withPhotos, mergePhotos,
+  reactionsOf, repliesOf, plural, formatBytes,
+  SOUVENIR_SUGGESTIONS, SOUVENIR_TITRE_MAX, SOUVENIR_TEXTE_MAX, SOUVENIR_PHOTOS_MAX, SOUVENIR_LEGENDE_MAX,
 } from '../calc.js';
 
 const babyOf = (ctx) => ctx.babies[0];
@@ -39,39 +44,61 @@ function whenLine(ctx, e) {
 // ---------- photo d'un souvenir ----------
 
 /**
- * Cadre photo : la vignette (ou la photo entière), remplie dès qu'elle est là. Pas encore
- * arrivée (envoyée depuis un autre téléphone) : « Photo en cours d'envoi », et on réessaie.
+ * Cadre d'une photo (un élément de souvenirPhotos) : la vignette, ou la photo entière, remplie
+ * dès qu'elle est là. Pas encore arrivée (envoyée depuis un autre téléphone) : on réessaie.
  */
-function photoFrame(e, { kind = 'mini', cls = 'souvenir-thumb', onTap = null, alt = '' } = {}) {
+function photoFrame(photo, { kind = 'mini', cls = 'souvenir-thumb', onTap = null, alt = '' } = {}) {
   const el = h(onTap ? 'button' : 'span', {
-    class: `${cls} souvenir-photo-wait`, 'data-testid': kind === 'full' ? 'souvenir-photo' : 'souvenir-vignette',
-    ...(onTap ? { type: 'button', 'aria-label': 'Voir la photo en grand', disabled: true } : { 'aria-hidden': 'true' }),
+    class: `${cls} souvenir-photo-wait`, 'data-testid': onTap ? 'souvenir-photo' : 'souvenir-vignette',
+    ...(onTap ? { type: 'button', 'aria-label': `Voir en grand : ${alt}`, disabled: true } : { 'aria-hidden': 'true' }),
   }, icon('photo', kind === 'full' ? 28 : 22));
   let tries = 0;
   const show = (src, state) => {
     el.classList.remove('souvenir-photo-wait');
     el.dataset.state = state;
     el.replaceChildren(h('img', { src, alt, class: 'souvenir-img', draggable: 'false' }));
-    if (onTap) { el.disabled = false; el.onclick = () => onTap(src); }
+    if (onTap) { el.disabled = false; el.onclick = onTap; }
   };
   const fill = async () => {
     // Photo entière : la vignette d'abord (souvent déjà en local), puis la photo entière.
-    const mini = await souvenirs.souvenirPhotoUrl(e, 'mini');
+    const mini = await souvenirs.souvenirPhotoUrl(photo, 'mini');
     if (mini) show(mini, kind === 'full' ? 'vignette' : 'ok');
-    const full = kind === 'full' ? await souvenirs.souvenirPhotoUrl(e, 'full') : null;
+    const full = kind === 'full' ? await souvenirs.souvenirPhotoUrl(photo, 'full') : null;
     if (full) show(full, 'ok');
     if (mini || full) return;
     el.dataset.state = 'attente';
-    if (kind === 'full') el.replaceChildren(icon('photo', 28), h('span', { class: 'souvenir-photo-note' }, "Photo en cours d'envoi"));
+    if (onTap) el.replaceChildren(icon('photo', 28), h('span', { class: 'souvenir-photo-note' }, "Photo en cours d'envoi"));
     if (tries++ < 6) setTimeout(() => { if (el.isConnected) fill(); }, 10_000);
   };
   fill();
   return el;
 }
 
+/** Photo ouverte en plein écran : la vignette tout de suite, puis la photo entière. */
+const viewerItem = (photo, titre) => ({
+  alt: photoAlt(photo, titre),
+  caption: photo.legende,
+  sources: ['mini', 'full'].map((kind) => () => souvenirs.souvenirPhotoUrl(photo, kind)),
+});
+const photoAlt = (photo, titre) => `Photo : ${photo.legende || titre}`;
+
+/** Photos d'un souvenir ouvert : une seule en grand, plusieurs en grille ; la légende dessous. */
+function photoGallery(e) {
+  const photos = souvenirPhotos(e);
+  if (!photos.length) return null;
+  const titre = e.data?.titre || 'Souvenir';
+  const one = photos.length === 1;
+  return h('div', { class: one ? 'souvenir-seule' : 'souvenir-grid', 'data-testid': 'souvenir-photos' }, ...photos.map((p, i) => h('figure', { class: 'souvenir-figure' },
+    photoFrame(p, {
+      kind: one ? 'full' : 'mini', cls: one ? 'souvenir-big' : 'souvenir-tile', alt: photoAlt(p, titre),
+      onTap: () => openPhotoViewer(photos.map((x) => viewerItem(x, titre)), i),
+    }),
+    p.legende ? h('figcaption', { class: 'souvenir-legende', 'data-testid': 'souvenir-legende-lue' }, p.legende) : null)));
+}
+
 // ---------- lire un souvenir ----------
 
-/** Un souvenir : photo, titre, âge et date, texte, puis ses échanges. Modifier / Supprimer si on peut. */
+/** Un souvenir : photos, titre, âge et date, texte, puis ses échanges. Modifier / Supprimer si on peut. */
 export async function openSouvenirView(ctx, event) {
   const e = (await store.getEvent(event.id)) || event;
   const d = e.data || {};
@@ -82,10 +109,7 @@ export async function openSouvenirView(ctx, event) {
       h('button', { type: 'button', class: 'btn btn-neutral', 'data-testid': 'souvenir-modifier', onclick: () => openSouvenir(ctx, e) }, 'Modifier'))
     : null;
   const lead = [
-    d.photo_path ? photoFrame(e, {
-      kind: 'full', cls: 'souvenir-big', alt: `Photo : ${d.titre}`,
-      onTap: (url) => openPhotoViewer(url, firstName(ctx)),
-    }) : null,
+    photoGallery(e),
     h('p', { class: 'souvenir-when', 'data-testid': 'souvenir-age' }, whenLine(ctx, e)),
     d.texte ? h('p', { class: 'note-full', 'data-testid': 'souvenir-texte-complet' }, d.texte) : null,
   ].filter(Boolean);
@@ -109,10 +133,12 @@ async function removeSouvenir(ctx, e) {
  */
 export function openSouvenir(ctx, existing = null) {
   const d = existing?.data || {};
+  const id = existing?.id || crypto.randomUUID(); // connu dès l'ouverture : il est dans le nom des photos
   const sheet = openSheet({
     title: existing ? 'Modifier le souvenir' : 'Souvenir',
     subtitle: existing ? null : 'Une première fois, un moment à garder',
     testid: 'sheet-souvenir',
+    onClose: () => photos.forEach((p) => p.preview && URL.revokeObjectURL(p.preview)),
   });
   const now = Date.now();
   const titre = h('input', {
@@ -134,49 +160,87 @@ export function openSouvenir(ctx, existing = null) {
   });
   texte.value = d.texte || '';
 
-  // Photo : null = inchangée ; { full, mini, preview } = nouvelle ; 'retirer' = retirée.
-  let photo = null;
+  // Photos : celles du souvenir (déjà enregistrées), puis les nouvelles ({ full, mini, preview }).
+  const opened = souvenirPhotos(existing);
+  let photos = opened.map((p) => ({ ...p }));
   const fileInput = h('input', {
-    type: 'file', accept: 'image/*', class: 'sr-only', tabindex: '-1', 'aria-hidden': 'true', 'data-testid': 'souvenir-photo-input',
+    type: 'file', accept: 'image/*', multiple: true, class: 'sr-only', tabindex: '-1', 'aria-hidden': 'true', 'data-testid': 'souvenir-photo-input',
   });
-  const photoBox = h('div', { class: 'souvenir-photo-field', 'data-testid': 'souvenir-photo-champ' });
+  const photoList = h('ul', { class: 'souvenir-photo-list', 'data-testid': 'souvenir-photo-liste' });
+  const progress = h('p', { class: 'sheet-note', role: 'status', hidden: true, 'data-testid': 'souvenir-photo-preparation' });
+  const pick = h('button', {
+    type: 'button', class: 'btn btn-neutral btn-wide', 'data-testid': 'souvenir-photo-choisir', onclick: () => fileInput.click(),
+  }, icon('photo', 20), h('span', {}));
   const error = h('p', { class: 'form-error', role: 'alert', 'data-testid': 'souvenir-erreur' });
   const save = h('button', { type: 'button', class: 'btn btn-primary btn-wide', 'data-testid': 'souvenir-save' }, 'Enregistrer');
 
-  const hasPhoto = () => (photo && photo !== 'retirer') || (!photo && d.photo_path);
-  function renderPhoto() {
-    const pick = (label) => h('button', {
-      type: 'button', class: 'btn btn-neutral', 'data-testid': 'souvenir-photo-choisir', onclick: () => fileInput.click(),
-    }, icon('photo', 20), label);
-    if (!hasPhoto()) { photoBox.replaceChildren(pick('Ajouter une photo')); return; }
-    const preview = photo?.preview
-      ? h('span', { class: 'souvenir-thumb souvenir-preview' }, h('img', { src: photo.preview, alt: 'Aperçu de la photo', class: 'souvenir-img', 'data-testid': 'souvenir-apercu' }))
-      : photoFrame(existing, { cls: 'souvenir-thumb souvenir-preview' });
-    photoBox.replaceChildren(preview, h('div', { class: 'souvenir-photo-actions' },
-      pick('Changer'),
-      h('button', {
-        type: 'button', class: 'btn btn-neutral', 'data-testid': 'souvenir-photo-retirer',
-        onclick: () => { if (photo?.preview) URL.revokeObjectURL(photo.preview); photo = d.photo_path ? 'retirer' : null; renderPhoto(); },
-      }, 'Retirer')));
+  function updatePick() {
+    pick.lastChild.textContent = photos.length ? 'Ajouter d’autres photos' : 'Ajouter des photos';
+    pick.hidden = photos.length >= SOUVENIR_PHOTOS_MAX;
   }
+  /** Une photo de la saisie : vignette, légende, retirer. */
+  function photoRow(p) {
+    const legende = h('input', {
+      type: 'text', class: 'input', maxlength: String(SOUVENIR_LEGENDE_MAX), autocomplete: 'off', enterkeyhint: 'done',
+      placeholder: 'Légende (Grand-père…)', 'aria-label': 'Légende de la photo', 'data-testid': 'souvenir-legende',
+      oninput: () => { p.legende = legende.value; },
+    });
+    legende.value = p.legende;
+    const row = h('li', { class: 'souvenir-photo-row', 'data-testid': 'souvenir-photo-ligne' },
+      p.preview
+        ? h('span', { class: 'souvenir-thumb' }, h('img', { src: p.preview, alt: 'Aperçu de la photo', class: 'souvenir-img', 'data-testid': 'souvenir-apercu' }))
+        : photoFrame(p),
+      legende,
+      h('button', {
+        type: 'button', class: 'round-btn souvenir-photo-off', 'aria-label': 'Retirer cette photo', 'data-testid': 'souvenir-photo-retirer',
+        onclick: () => {
+          if (p.preview) URL.revokeObjectURL(p.preview);
+          photos = photos.filter((x) => x !== p);
+          row.remove();
+          error.textContent = '';
+          updatePick();
+        },
+      }, icon('fermer', 18, 2.2)));
+    return row;
+  }
+  // Une par une : le téléphone ne garde qu'une image entière en mémoire à la fois.
   fileInput.addEventListener('change', async () => {
-    const file = fileInput.files?.[0];
+    const chosen = [...(fileInput.files || [])];
     fileInput.value = '';
-    if (!file) return;
+    if (!chosen.length) return;
+    const files = chosen.slice(0, SOUVENIR_PHOTOS_MAX - photos.length);
+    const problems = [];
+    if (files.length < chosen.length) problems.push(`${SOUVENIR_PHOTOS_MAX} photos au plus : ${plural(chosen.length - files.length, 'photo laissée', 'photos laissées')} de côté.`);
     error.textContent = '';
     save.disabled = true;
-    photoBox.replaceChildren(h('p', { class: 'sheet-note', 'data-testid': 'souvenir-photo-preparation' }, 'Préparation de la photo…'));
-    try {
-      const { full, mini } = await souvenirs.compressSouvenirPhoto(file);
-      if (photo?.preview) URL.revokeObjectURL(photo.preview);
-      photo = { full, mini, preview: URL.createObjectURL(mini) };
-    } catch (err) {
-      error.textContent = err.message || "Cette photo n'a pas pu être préparée.";
+    pick.hidden = true;
+    progress.hidden = false;
+    let failed = 0;
+    for (const [i, file] of files.entries()) {
+      progress.textContent = files.length > 1 ? `Préparation des photos : ${i + 1} sur ${files.length}` : 'Préparation de la photo…';
+      try {
+        const { full, mini } = await souvenirs.compressSouvenirPhoto(file);
+        if (!save.isConnected) return; // saisie fermée entre-temps
+        const photoId = crypto.randomUUID();
+        const p = {
+          id: photoId, path: souvenirPhotoPath(ctx.householdId, id, photoId), legende: '', v: new Date().toISOString(),
+          full, mini, preview: URL.createObjectURL(mini),
+        };
+        photos.push(p);
+        photoList.append(photoRow(p));
+      } catch (err) {
+        console.warn('Photo illisible', err);
+        failed++;
+      }
     }
+    if (failed) problems.push(failed > 1 ? `${failed} photos n'ont pas pu être préparées.` : "Une photo n'a pas pu être préparée.");
+    error.textContent = problems.join(' ');
+    progress.hidden = true;
     save.disabled = false;
-    renderPhoto();
+    updatePick();
   });
-  renderPhoto();
+  photoList.append(...photos.map(photoRow));
+  updatePick();
 
   save.addEventListener('click', async () => {
     const t = titre.value.trim();
@@ -189,26 +253,27 @@ export function openSouvenir(ctx, existing = null) {
     if (atMs == null) { error.textContent = 'Indique la date du souvenir.'; return; }
     if (atMs > Date.now()) { error.textContent = "Cette date n'est pas encore passée."; return; }
 
-    const id = existing?.id || crypto.randomUUID();
-    const data = { ...d, titre: t };
+    // Le souvenir a pu changer ailleurs pendant la saisie : on part de sa dernière version.
+    const latest = existing ? ((await store.getEvent(id)) || existing) : null;
+    const list = mergePhotos(photos, opened, souvenirPhotos(latest));
+    if (list.length > SOUVENIR_PHOTOS_MAX) { error.textContent = `${SOUVENIR_PHOTOS_MAX} photos au plus : d'autres ont été ajoutées depuis un autre téléphone.`; return; }
+    const data = withPhotos({ ...(latest?.data || {}), titre: t }, list);
     if (x) data.texte = x; else delete data.texte;
-    if (photo === 'retirer') {
-      delete data.photo_path;
-      delete data.photo_v;
-    } else if (photo) {
-      data.photo_path = souvenirPhotoPath(ctx.householdId, id);
-      data.photo_v = new Date().toISOString();
-      // La photo attend AVANT la ligne : ce téléphone l'affiche tout de suite, elle part ensuite.
-      await souvenirs.queuePhoto(id, data.photo_path, data.photo_v, photo);
+    save.disabled = true; // un seul enregistrement, même en tapant deux fois
+    // Les photos attendent AVANT la ligne : ce téléphone les affiche tout de suite, elles partent ensuite.
+    try {
+      await souvenirs.saveWithPhotos(id, list.filter((p) => p.full), async () => {
+        sheet.close();
+        if (existing) await sync.save({ id, started_at: new Date(atMs).toISOString(), data });
+        else await record(ctx, { id, type: 'souvenir', data }, `Souvenir enregistré · ${t}`, atMs, { changeTime: false });
+      });
+    } catch (e) {
+      console.error('Souvenir non enregistré', e);
+      error.textContent = "Rien n'a été enregistré : il n'y a peut-être plus assez de place sur ce téléphone.";
+      save.disabled = false;
+      return;
     }
-    if (photo && d.photo_v) souvenirs.forgetPhoto(id, d.photo_v); // l'ancienne version, remplacée ou retirée
-    sheet.close();
-    if (existing) {
-      await sync.save({ id, started_at: new Date(atMs).toISOString(), data });
-    } else {
-      await record(ctx, { id, type: 'souvenir', data }, `Souvenir enregistré · ${t}`, atMs, { changeTime: false });
-    }
-    souvenirs.flushPhotos();
+    for (const p of opened) if (!list.some((q) => q.path === p.path)) souvenirs.forgetPhoto(p); // retirée
   });
 
   sheet.body.append(...[
@@ -216,7 +281,7 @@ export function openSouvenir(ctx, existing = null) {
     h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Titre'), titre),
     h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Date'), date),
     h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Texte (facultatif)'), texte),
-    h('div', { class: 'field' }, h('p', { class: 'field-label' }, 'Photo (facultative)'), photoBox, fileInput),
+    h('div', { class: 'field' }, h('p', { class: 'field-label' }, 'Photos (facultatives, la première sert de couverture)'), photoList, progress, pick, fileInput),
     error,
     save,
   ].filter(Boolean));
@@ -247,7 +312,7 @@ export function openJournal(ctx) {
       content.replaceChildren(h('section', { class: 'card journal-empty', 'data-testid': 'journal-vide' },
         icon('etoile', 28),
         h('p', {}, `Aucun souvenir pour l'instant.`),
-        h('p', { class: 'sheet-note' }, `Premier sourire, premier bain… Garde ici les moments de ${firstName(ctx)}, avec une photo si tu veux.`)));
+        h('p', { class: 'sheet-note' }, `Premier sourire, premier bain… Garde ici les moments de ${firstName(ctx)}, avec des photos si tu veux.`)));
     } else {
       content.replaceChildren(...groups.map((g) => h('section', { class: 'journal-month', 'data-testid': 'journal-mois', 'data-mois': g.key },
         h('h3', { class: 'journal-month-title' }, g.label.charAt(0).toUpperCase() + g.label.slice(1)),
@@ -264,6 +329,7 @@ export function openJournal(ctx) {
 
 function card(ctx, e, events) {
   const d = e.data || {};
+  const photos = souvenirPhotos(e);
   const by = authorName(ctx, e);
   const reactions = reactionsOf(events, e.id, ctx.userId);
   const replies = repliesOf(events, e.id).length;
@@ -273,15 +339,17 @@ function card(ctx, e, events) {
   ].filter(Boolean).join(' · ');
   const btn = h('button', {
     type: 'button', class: 'souvenir-card', 'data-testid': 'souvenir', 'data-id': e.id,
-    'aria-label': `${d.titre}, ${whenLine(ctx, e)}${d.photo_path ? ', avec photo' : ''}`,
+    'aria-label': `${d.titre}, ${whenLine(ctx, e)}${photos.length ? `, ${plural(photos.length, 'photo')}` : ''}`,
     onclick: () => openSouvenirView(ctx, e),
   },
-  d.photo_path ? photoFrame(e) : h('span', { class: 'souvenir-thumb souvenir-thumb-empty', 'aria-hidden': 'true' }, icon('etoile', 22)),
+  photos.length ? photoFrame(photos[0]) : h('span', { class: 'souvenir-thumb souvenir-thumb-empty', 'aria-hidden': 'true' }, icon('etoile', 22)),
   h('span', { class: 'souvenir-main' },
     h('span', { class: 'souvenir-title', 'data-testid': 'souvenir-titre-affiche' }, d.titre || 'Souvenir'),
     h('span', { class: 'souvenir-meta', 'data-testid': 'souvenir-quand' }, whenLine(ctx, e)),
     d.texte ? h('span', { class: 'souvenir-excerpt' }, d.texte) : null,
-    h('span', { class: 'souvenir-by' }, [by ? `par ${by}` : null, social || null].filter(Boolean).join(' · '))));
+    h('span', { class: 'souvenir-by' },
+      photos.length > 1 ? h('span', { class: 'souvenir-count', 'data-testid': 'souvenir-nb-photos' }, plural(photos.length, 'photo')) : null,
+      [photos.length > 1 && (by || social) ? ' · ' : '', [by ? `par ${by}` : null, social || null].filter(Boolean).join(' · ')].join(''))));
   onLongPress(btn, () => openReactionPicker(ctx, e));
   return h('li', { class: 'journal-item' }, btn);
 }

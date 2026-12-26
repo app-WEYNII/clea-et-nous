@@ -43,11 +43,11 @@ Les maquettes de référence sont dans `design/maquettes/*.dc.html`. Ce sont des
 
 ## Écrans
 1. **Accueil**
-   - En-tête : pastille avec l'initiale, prénom, puis « N jours · tout est à jour ». La deuxième partie suit l'état de la synchro : « tout est à jour », « hors ligne » ou « 3 en attente ». « N jours » se calcule depuis `birth_at` ; si la date est vide, on ne l'affiche pas.
+   - En-tête : pastille avec l'initiale (ou la photo), prénom, puis sur une même ligne l'âge (« 18 jours », « 3 mois et 19 jours », « 1 an et 2 mois ») et la pastille de synchro. Cette ligne passe sous les boutons ronds : l'âge tient toujours en entier, sans toucher la pastille. Calculé depuis `birth_at` ; si la date est vide, on ne l'affiche pas.
    - Carte Repas : « Dernier repas · il y a · 2 h 10 » (depuis la fin du repas), badge **PROCHAIN D / Droit**, barre de progression vers `feeding_alert_hours` avec « rappel à 3 h », ligne de détail « Tétée 18 min · par Maman ».
    - Deux cartes Sommeil (« Éveillée » ou « Dort depuis ») et Couche.
    - Carte Santé (bloc D2) : trois cases côte à côte, Température / médicament du jour / Prochain RDV (libellé 12/600 avec icône 15 px, valeur 18/700, détail 13), séparées par un filet ; un tap ouvre l'écran Santé. Couleurs : voir « Santé » ci-dessus.
-   - Carte « Aujourd'hui » (« Cette nuit » pendant la plage nuit) : 4 pastilles de compteurs sur 24 h glissantes, les 2 dernières saisies (heure · auteur) et un lien « Tout voir ». Pas de lignes santé (elles sont dans la carte Santé).
+   - Carte « Aujourd'hui » (« Cette nuit » pendant la plage nuit), depuis minuit (ou sur toute la nuit) : l'anneau de la journée et, à côté, les pastilles de compteurs qui lui servent de légende, puis les 2 dernières saisies (heure · auteur) et un lien « Tout voir ». Pas de lignes santé (elles sont dans la carte Santé).
    - Barre flottante : Tétée / Biberon / Couche / Dodo (le bouton devient « Réveil » quand Cléa dort) / +.
 2. **Nouvelle tétée** (feuille) : deux grandes cartes G et D ; le sein conseillé est rempli et porte un badge « Conseillé ». En bas, un lien « Oublié le chrono ? Noter une tétée passée ».
 3. **Tétée en cours** : chrono total, puis « depuis HH:MM · lancée par X ». Deux cartes G et D avec leur temps et un badge « En cours », « En pause » ou « Changer » ; un tap sur l'autre carte change de sein. Pause et Terminer en bas.
@@ -55,3 +55,5 @@ Les maquettes de référence sont dans `design/maquettes/*.dc.html`. Ce sont des
 5. **Toast après saisie** : même comportement qu'aujourd'hui (Annuler · Modifier l'heure), restylé en carte arrondie au-dessus de la barre d'actions.
 6. **Écrans non maquettés** (historique, réglages, biberon, tire-lait, connexion) : même langage (cartes, pastilles, feuilles, couleurs par thème).
 7. **Mode garde** : barre Biberon / Couche / Dodo / +. Dans la carte Repas, pas de badge sein : le dernier repas, tous types confondus.
+8. **Anneau de la journée** (accueil et écran Journée) : 270°, ouvert en bas, 0h à gauche et 24h à droite. De l'extérieur vers le centre : sommeil (arcs indigo), repas (traits terracotta), pipi (ronds verts), caca (losanges ocre). Une piste, une forme et une couleur par sorte : jamais la couleur seule. Trait fin « maintenant » en encre de texte ; au centre, « Dernier · 11:01 · Couche ». Légende (les compteurs sur l'accueil), tableau pour les lecteurs d'écran, teintes validées en jour et en nuit.
+9. **Souvenirs** : dans le journal, la couverture et « 6 photos ». Ouvert : une photo seule en grand, sinon une grille de 2 colonnes de vignettes carrées (rayon 16), légende centrée dessous (15/600). Plein écran sur noir : légende (18/600), « 2 / 6 » entre deux boutons ronds de 48 px, balayage gauche / droite, vers le bas pour fermer. Saisie : une ligne par photo (vignette, champ légende, bouton rond pour retirer). Photos tamisées la nuit, comme partout.

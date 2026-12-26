@@ -8,7 +8,7 @@ import {
   parisWallToMs, summary24h, daySummary, parisDay, mealStats, whoDidWhat, firstEventMs, describeEvent,
   canReply, isMemory, isEntry, eventsOnDay, weekReport, buildExport, calendarMarks, calendarDay,
   ageLong, memoryFeed, memoryDateLabel, souvenirError, souvenirPhotoPath, souvenirMiniPath, fitWithin, formatBytes,
-  SOUVENIR_SUGGESTIONS,
+  souvenirPhotos, withPhotos, mergePhotos, SOUVENIR_SUGGESTIONS,
 } from '../js/calc.js';
 
 const iso = (ms) => new Date(ms).toISOString();
@@ -99,12 +99,16 @@ describe('saisie et photos', () => {
   test('suggestions : des titres courts et sans doublon', () => {
     assert.equal(new Set(SOUVENIR_SUGGESTIONS).size, SOUVENIR_SUGGESTIONS.length);
     assert.ok(SOUVENIR_SUGGESTIONS.every((t) => !souvenirError({ titre: t })));
+    for (const t of ['Premier Noël', 'Première rencontre']) assert.ok(SOUVENIR_SUGGESTIONS.includes(t), t);
   });
 
   test('chemins : photo et vignette', () => {
     const p = souvenirPhotoPath('hh', 'ev');
     assert.equal(p, 'hh/ev.jpg');
     assert.equal(souvenirMiniPath(p), 'hh/ev_mini.jpg');
+    const q = souvenirPhotoPath('hh', 'ev', 'ph');
+    assert.equal(q, 'hh/ev_ph.jpg');
+    assert.equal(souvenirMiniPath(q), 'hh/ev_ph_mini.jpg');
   });
 
   test('réduction proportionnelle, jamais agrandie', () => {
@@ -120,6 +124,70 @@ describe('saisie et photos', () => {
     assert.equal(sp(formatBytes(310 * 1024)), '310 Ko');
     assert.equal(sp(formatBytes(4.15 * 1024 * 1024)), '4,2 Mo');
     assert.equal(sp(formatBytes(1.2 * 1024 ** 3)), '1,2 Go');
+  });
+});
+
+describe('photos : ancien et nouveau format', () => {
+  const neuf = souvenir(at(12, 10), {
+    titre: 'Premier Noël', photos: [{ id: 'p1', legende: 'Grand-père', v: 'v1' }, { id: 'p2', v: 'v2' }, { id: 'p3', legende: 'Tata', v: 'v3' }],
+  }, { id: 'ev', household_id: 'hh' });
+  const ancien = souvenir(at(12, 10), { titre: 'Premier bain', photo_path: 'hh/old.jpg', photo_v: 'v0', commentaire: 'x' }, { id: 'old', household_id: 'hh' });
+
+  test('nouveau format : dans l\'ordre, la 1re en couverture', () => {
+    assert.deepEqual(souvenirPhotos(neuf), [
+      { id: 'p1', legende: 'Grand-père', v: 'v1', path: 'hh/ev_p1.jpg' },
+      { id: 'p2', legende: '', v: 'v2', path: 'hh/ev_p2.jpg' },
+      { id: 'p3', legende: 'Tata', v: 'v3', path: 'hh/ev_p3.jpg' },
+    ]);
+  });
+
+  test('ancien format : une photo, au même chemin et avec la même clé de cache', () => {
+    assert.deepEqual(souvenirPhotos(ancien), [{ id: null, legende: '', v: 'v0', path: 'hh/old.jpg' }]);
+    assert.equal(souvenirPhotos({ ...ancien, data: { titre: 'x', photo_path: 'hh/old.jpg' } })[0].v, 'hh/old.jpg'); // sans photo_v
+  });
+
+  test('sans photo, ou données abîmées : liste vide, jamais d\'erreur', () => {
+    for (const data of [{}, { photos: null }, { photos: 'x' }, { photos: [null, {}, { id: 'a' }, { v: 'b' }] }, { photo_path: null }]) {
+      assert.deepEqual(souvenirPhotos({ id: 'e', household_id: 'h', data }), []);
+    }
+    assert.deepEqual(souvenirPhotos(null), []);
+  });
+
+  test('ancien souvenir modifié sans toucher à sa photo : les données ne changent pas', () => {
+    assert.deepEqual(withPhotos(ancien.data, souvenirPhotos(ancien)), ancien.data);
+  });
+
+  test('ancien souvenir : légende et photos ajoutées, photo_path et photo_v intacts, toujours en couverture', () => {
+    const [old] = souvenirPhotos(ancien);
+    const data = withPhotos(ancien.data, [{ ...old, legende: ' Au lavabo ' }, { id: 'p9', legende: 'Mamie', v: 'v9', path: 'hh/old_p9.jpg', full: 1, mini: 1, preview: 'blob:x' }]);
+    assert.deepEqual(data, {
+      titre: 'Premier bain', commentaire: 'x', photo_path: 'hh/old.jpg', photo_v: 'v0', photo_legende: 'Au lavabo', photos: [{ id: 'p9', legende: 'Mamie', v: 'v9' }],
+    });
+    assert.deepEqual(souvenirPhotos({ ...ancien, data }).map((p) => [p.path, p.legende]), [['hh/old.jpg', 'Au lavabo'], ['hh/old_p9.jpg', 'Mamie']]);
+  });
+
+  test('photo retirée : l\'ancienne emporte ses trois clés ; plus aucune photo, plus de clé photos', () => {
+    assert.deepEqual(withPhotos({ ...ancien.data, photo_legende: 'y' }, []), { titre: 'Premier bain', commentaire: 'x' });
+    assert.deepEqual(withPhotos(neuf.data, souvenirPhotos(neuf).slice(1)).photos, [{ id: 'p2', v: 'v2' }, { id: 'p3', legende: 'Tata', v: 'v3' }]);
+    assert.deepEqual(withPhotos(neuf.data, []), { titre: 'Premier Noël' });
+  });
+
+  test('aller-retour, légende vidée retirée, légende trop longue coupée à 100', () => {
+    assert.deepEqual(withPhotos(neuf.data, souvenirPhotos(neuf)), neuf.data);
+    const [p] = souvenirPhotos(neuf);
+    assert.deepEqual(withPhotos({}, [{ ...p, legende: '   ' }]), { photos: [{ id: 'p1', v: 'v1' }] });
+    assert.equal(withPhotos({}, [{ ...p, legende: 'a'.repeat(120) }]).photos[0].legende.length, 100);
+  });
+
+  test('modifié ailleurs pendant la saisie : photos ajoutées gardées, photos retirées respectées', () => {
+    const P = (id, legende = '') => ({ id, legende, v: id, path: `hh/ev_${id}.jpg` });
+    const opened = [P('a'), P('b')];
+    const edited = [P('a', 'Papi'), P('b'), P('n')];             // ici : légende sur a, ajout de n
+    assert.deepEqual(mergePhotos(edited, opened, opened), edited);  // rien n'a bougé ailleurs
+    assert.deepEqual(mergePhotos(edited, opened, [P('a'), P('z')]).map((p) => p.id), ['a', 'n', 'z']); // b retirée, z ajoutée ailleurs
+    assert.deepEqual(mergePhotos([P('b')], opened, opened).map((p) => p.id), ['b']); // a retirée ici
+    assert.equal(mergePhotos(edited, opened, opened)[0].legende, 'Papi');
+    assert.deepEqual(mergePhotos([P('n')], [], []), [P('n')]);    // nouveau souvenir
   });
 });
 
@@ -156,11 +224,19 @@ describe('un souvenir n\'entre dans aucun total', () => {
     assert.equal(r.notes.length, 0);
   });
 
-  test('export : le texte oui, la photo jamais', () => {
-    const p = souvenir(at(12, 11), { titre: 'Premier bain', texte: 'Il adore', photo_path: 'hh/x.jpg', photo_v: '2026-12-12' });
-    const out = buildExport({ household: null, events: [p], nowMs: NOW });
-    assert.deepEqual(out.saisies[0].data, { titre: 'Premier bain', texte: 'Il adore' });
+  test('export : le texte et les légendes oui ; ni image, ni id, ni chemin de photo', () => {
+    const avant = souvenir(at(12, 11), { titre: 'Premier bain', texte: 'Il adore', photo_path: 'hh/x.jpg', photo_v: '2026-12-12', photo_legende: 'Au lavabo' });
+    const noel = souvenir(at(12, 12), { titre: 'Premier Noël', photos: [{ id: 'id-secret', legende: 'Grand-père', v: 'cle' }, { id: 'id-2', v: 'cle-2' }] }, { household_id: 'hh' });
+    const sans = souvenir(at(12, 13), { titre: 'Sans photo' });
+    const out = buildExport({ household: null, events: [avant, noel, sans], nowMs: NOW });
+    assert.deepEqual(out.saisies.map((x) => x.data), [
+      { titre: 'Premier bain', texte: 'Il adore', photos: [{ legende: 'Au lavabo' }] },
+      { titre: 'Premier Noël', photos: [{ legende: 'Grand-père' }, { legende: null }] },
+      { titre: 'Sans photo' },
+    ]);
     assert.equal(out.saisies[0].type, 'souvenir');
+    assert.doesNotMatch(JSON.stringify(out), /id-secret|id-2|cle|\.jpg|photo_/);
+    assert.equal(noel.data.photos[0].id, 'id-secret'); // la saisie d'origine n'est pas modifiée
   });
 
   test('calendrier : un repère, et dans le détail du jour', () => {

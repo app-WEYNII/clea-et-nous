@@ -1,7 +1,8 @@
 -- =====================================================================
 -- Clea & Nous — vérification des règles d'accès (RLS, droits, index uniques)
 -- Rejouable. Crée un foyer de TEST et 3 faux comptes (@example.invalid),
--- simule chaque rôle, puis supprime tout ce qu'il a créé. 137 tests (bloc E et cascade compris).
+-- simule chaque rôle, puis supprime tout ce qu'il a créé. 174 tests (bloc E et cascade compris).
+-- Les tests 138 à 174 exigent la migration 20261226_souvenirs_photos (en proposition).
 -- Résultat : une ligne par test (attendu / obtenu / ok).
 -- =====================================================================
 
@@ -55,6 +56,14 @@ declare
   cs_reag2 uuid := gen_random_uuid(); -- nouvelle ❤️ de la garde, posée pendant la suppression
   cs_s2 uuid := gen_random_uuid();    -- sommeil en cours du parent
   cs_r2 uuid := gen_random_uuid();    -- réveil ouvert du parent sur cs_s2
+  -- Souvenirs à plusieurs photos
+  ph_p uuid := gen_random_uuid();     -- souvenir du parent
+  ph_g uuid := gen_random_uuid();     -- souvenir de la garde
+  ph_a uuid := gen_random_uuid();     -- souvenir du parent à l'ancien format (photo_path)
+  ph_c uuid := gen_random_uuid();     -- couche du parent (pas un souvenir)
+  ph_x uuid := gen_random_uuid();     -- deux ids de photos
+  ph_y uuid := gen_random_uuid();
+  t text[];
   nb int;
   res text;
   r_test text[] := '{}'; r_att text[] := '{}'; r_obt text[] := '{}';
@@ -1756,6 +1765,73 @@ begin
   perform set_config('request.jwt.claims', '{}', true);
   if res = 'accepté' then select case when not (select deleted_at is null from public.events where id = cs_r2) then 'retiré' else 'NON retiré' end into res; end if;
   r_test := r_test || 'Non-régression : la garde retire le réveil ouvert qu’elle pilote'::text; r_att := r_att || 'retiré'::text; r_obt := r_obt || res;
+
+  -- ======================= SOUVENIRS À PLUSIEURS PHOTOS (138 à 174) =======================
+  -- Exige la migration 20261226_souvenirs_photos. Même liste que son essai à blanc : un tableau
+  -- [ rôle | test | ordre SQL | lecture du résultat, ou '' | attendu ], tout annulé à la fin.
+  begin
+    insert into public.events (id, household_id, baby_id, type, started_at, data, created_by)
+      values (ph_c, hh, b, 'couche', now(), '{"pipi":true,"caca":false}', P);
+    foreach t slice 1 in array array[
+    -- [ rôle | test | ordre SQL | lecture du résultat (en postgres), ou '' | attendu ]
+    -- {p} {g} {a} : souvenirs du parent, de la garde, ancien format ; {x} {y} : photos ; {f} : {id, v} valide
+    ['P', 'Parent : souvenir avec 3 photos, 2 légendées', $q$insert into public.events (id, household_id, baby_id, type, started_at, data) values ('{p}', '{hh}', '{b}', 'souvenir', now(), '{"titre":"Premier Noël","photos":[{"id":"{x}","legende":"Grand-père","v":"1"},{"id":"{y}","legende":"Tata","v":"1"},{f}]}')$q$, '', 'accepté'],
+    ['G', 'Garde : souvenir avec une photo légendée', $q$insert into public.events (id, household_id, baby_id, type, started_at, data) values ('{g}', '{hh}', '{b}', 'souvenir', now(), '{"titre":"Au parc","photos":[{"id":"{x}","legende":"Papi 👴","v":"1"}]}')$q$, '', 'accepté'],
+    ['P', 'Ancien format : une photo (photo_path) toujours acceptée', $q$insert into public.events (id, household_id, baby_id, type, started_at, data) values ('{a}', '{hh}', '{b}', 'souvenir', now(), '{"titre":"Premier bain","photo_path":"{hh}/{a}.jpg","photo_v":"1"}')$q$, '', 'accepté'],
+    ['P', 'Ancien souvenir : légende et photos ajoutées, photo_path intact', $q$update public.events set data = data || '{"photo_legende":"Au lavabo","photos":[{f}]}' where id = '{a}'$q$, $q$select (data->>'photo_path' = '{hh}/{a}.jpg') || ' ' || jsonb_array_length(data->'photos') from public.events where id = '{a}'$q$, 'true 1'],
+    ['P', '20 photos', $q$insert into public.events (household_id, baby_id, type, started_at, data) select '{hh}', '{b}', 'souvenir', now(), jsonb_build_object('titre', 'x', 'photos', jsonb_agg('{f}'::jsonb)) from generate_series(1, 20)$q$, '', 'accepté'],
+    ['P', '21 photos', $q$insert into public.events (household_id, baby_id, type, started_at, data) select '{hh}', '{b}', 'souvenir', now(), jsonb_build_object('titre', 'x', 'photos', jsonb_agg('{f}'::jsonb)) from generate_series(1, 21)$q$, '', 'refusé (23514)'],
+    ['P', 'Légende de 100 caractères', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), jsonb_build_object('titre', 'x', 'photos', jsonb_build_array('{f}'::jsonb || jsonb_build_object('legende', repeat('é', 100)))))$q$, '', 'accepté'],
+    ['P', 'Légende de 101 caractères', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), jsonb_build_object('titre', 'x', 'photos', jsonb_build_array('{f}'::jsonb || jsonb_build_object('legende', repeat('é', 101)))))$q$, '', 'refusé (23514)'],
+    ['P', 'Légende de l''ancienne photo : 101 caractères', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), jsonb_build_object('titre', 'x', 'photo_legende', repeat('é', 101)))$q$, '', 'refusé (23514)'],
+    ['P', 'Légende null, liste vide, photos null', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"id":"{x}","v":"1","legende":null}]}'), ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[]}'), ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":null}')$q$, '', 'accepté'],
+    ['P', 'Photos : pas un tableau', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":{f}}')$q$, '', 'refusé (23514)'],
+    ['P', 'Photos : tableau imbriqué', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[[{f}]]}')$q$, '', 'refusé (23514)'],
+    ['P', 'Photos : un texte au milieu des photos', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{f},"x"]}')$q$, '', 'refusé (23514)'],
+    ['P', 'Photo sans id', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{f},{"v":"1"}]}')$q$, '', 'refusé (23514)'],
+    ['P', 'Photo : id qui n''est pas un UUID', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"id":"../{x}","v":"1"}]}')$q$, '', 'refusé (23514)'],
+    ['P', 'Photo sans v', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"id":"{x}"}]}')$q$, '', 'refusé (23514)'],
+    ['P', 'Photo : v en nombre', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"id":"{x}","v":1}]}')$q$, '', 'refusé (23514)'],
+    ['P', 'Photo : légende en nombre', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"id":"{x}","v":"1","legende":5}]}')$q$, '', 'refusé (23514)'],
+    ['G', 'Garde : ajouter une photo au souvenir du parent', $q$update public.events set data = jsonb_set(data, '{photos,3}', '{f}') where id = '{p}'$q$, $q$select jsonb_array_length(data->'photos')::text from public.events where id = '{p}'$q$, '3'],
+    ['G', 'Garde : changer une légende du souvenir du parent', $q$update public.events set data = jsonb_set(data, '{photos,0,legende}', '"Changée"') where id = '{p}'$q$, $q$select data->'photos'->0->>'legende' from public.events where id = '{p}'$q$, 'Grand-père'],
+    ['G', 'Garde : ajouter une photo à son souvenir', $q$update public.events set data = jsonb_set(data, '{photos,1}', '{f}') where id = '{g}'$q$, $q$select jsonb_array_length(data->'photos')::text from public.events where id = '{g}'$q$, '2'],
+    ['P', 'Parent : légender une photo du souvenir de la garde', $q$update public.events set data = jsonb_set(data, '{photos,0,legende}', '"Papi"') where id = '{g}'$q$, $q$select data->'photos'->0->>'legende' from public.events where id = '{g}'$q$, 'Papi'],
+    ['G', 'Garde : déposer une photo de son souvenir et sa vignette', $q$insert into storage.objects (bucket_id, name) values ('souvenirs', '{hh}/{g}_{x}.jpg'), ('souvenirs', '{hh}/{g}_{x}_mini.jpg')$q$, '', 'accepté'],
+    ['G', 'Garde : déposer une photo du souvenir du parent', $q$insert into storage.objects (bucket_id, name) values ('souvenirs', '{hh}/{p}_{x}.jpg')$q$, '', 'refusé (42501)'],
+    ['P', 'Parent : déposer deux photos de son souvenir', $q$insert into storage.objects (bucket_id, name) values ('souvenirs', '{hh}/{p}_{x}.jpg'), ('souvenirs', '{hh}/{p}_{y}.jpg')$q$, '', 'accepté'],
+    ['P', 'Parent : déposer une photo du souvenir de la garde', $q$insert into storage.objects (bucket_id, name) values ('souvenirs', '{hh}/{g}_{y}.jpg')$q$, '', 'accepté'],
+    ['P', 'Ancien nom de fichier : photo et vignette toujours acceptées', $q$insert into storage.objects (bucket_id, name) values ('souvenirs', '{hh}/{a}.jpg'), ('souvenirs', '{hh}/{a}_mini.jpg')$q$, '', 'accepté'],
+    ['G', 'Garde : remplacer une photo de son souvenir', $q$update storage.objects set metadata = '{"par":"garde"}' where name = '{hh}/{g}_{x}.jpg'$q$, $q$select coalesce(metadata->>'par', 'inchangée') from storage.objects where name = '{hh}/{g}_{x}.jpg'$q$, 'garde'],
+    ['G', 'Garde : remplacer une photo du souvenir du parent', $q$update storage.objects set metadata = '{"par":"garde"}' where name = '{hh}/{p}_{x}.jpg'$q$, $q$select coalesce(metadata->>'par', 'inchangée') from storage.objects where name = '{hh}/{p}_{x}.jpg'$q$, 'inchangée'],
+    ['G', 'Garde : lire toutes les photos du foyer', $q$select set_config('verif.lu', count(*)::text, true) from storage.objects where bucket_id = 'souvenirs'$q$, $q$select current_setting('verif.lu')$q$, '7'],
+    ['O', 'Hors foyer : lire les photos', $q$select set_config('verif.lu', count(*)::text, true) from storage.objects where bucket_id = 'souvenirs'$q$, $q$select current_setting('verif.lu')$q$, '0'],
+    ['O', 'Hors foyer : déposer une photo', $q$insert into storage.objects (bucket_id, name) values ('souvenirs', '{hh}/{p}_{hh}.jpg')$q$, '', 'refusé (42501)'],
+    ['P', 'Nom : id de photo qui n''est pas un UUID', $q$insert into storage.objects (bucket_id, name) values ('souvenirs', '{hh}/{p}_x.jpg')$q$, '', 'refusé (42501)'],
+    ['P', 'Nom : suffixe en trop', $q$insert into storage.objects (bucket_id, name) values ('souvenirs', '{hh}/{p}_{x}_{y}.jpg')$q$, '', 'refusé (42501)'],
+    ['P', 'Nom : dossier d''un autre foyer', $q$insert into storage.objects (bucket_id, name) values ('souvenirs', '{x}/{p}_{x}.jpg')$q$, '', 'refusé (42501)'],
+    ['P', 'Nom : une couche n''est pas un souvenir', $q$insert into storage.objects (bucket_id, name) values ('souvenirs', '{hh}/{c}_{x}.jpg')$q$, '', 'refusé (42501)'],
+    ['P', 'Parent : supprimer son souvenir, puis y déposer une photo', $q$do $d$ begin update public.events set deleted_at = now() where id = '{p}'; insert into storage.objects (bucket_id, name) values ('souvenirs', '{hh}/{p}_{b}.jpg'); end $d$$q$, '', 'refusé (42501)']
+    ]::text[] loop
+      begin
+        perform set_config('request.jwt.claims', json_build_object('sub', case t[1] when 'P' then P when 'G' then G else O end, 'role', 'authenticated')::text, true);
+        set local role authenticated;
+        execute replace(replace(replace(replace(replace(replace(replace(replace(replace(t[3],
+          '{hh}', hh::text), '{b}', b::text), '{p}', ph_p::text), '{g}', ph_g::text), '{a}', ph_a::text), '{c}', ph_c::text),
+          '{x}', ph_x::text), '{y}', ph_y::text), '{f}', '{"id":"' || gen_random_uuid() || '","v":"2026-12-26T10:00:00.000Z"}');
+        res := 'accepté';
+      exception when others then res := 'refusé (' || sqlstate || ')';
+      end;
+      reset role;
+      if res = 'accepté' and t[4] <> '' then execute replace(replace(replace(replace(replace(replace(replace(replace(replace(t[4],
+          '{hh}', hh::text), '{b}', b::text), '{p}', ph_p::text), '{g}', ph_g::text), '{a}', ph_a::text), '{c}', ph_c::text),
+          '{x}', ph_x::text), '{y}', ph_y::text), '{f}', '{"id":"' || gen_random_uuid() || '","v":"2026-12-26T10:00:00.000Z"}') into res; end if;
+      r_test := r_test || t[2]; r_att := r_att || t[5]; r_obt := r_obt || coalesce(res, 'null');
+    end loop;
+    raise exception 'annulation des souvenirs à plusieurs photos' using errcode = 'P0001';
+  exception when sqlstate 'P0001' then null;
+  end;
+  reset role;
 
   -- ---------- Résultats puis nettoyage (en postgres) ----------
   reset role;

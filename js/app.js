@@ -15,15 +15,15 @@ import { mountNotices, unmountNotices } from './ui/notices.js';
 import { startPhotoSync, stopPhotoSync, onPhotoFailure } from './souvenirs.js';
 import { showNotice } from './ui/toast.js';
 
-// Photo de souvenir refusée par le serveur : on le dit (jamais de retour silencieux).
-onPhotoFailure(({ status }) => showNotice({
+// Photos de souvenir refusées par le serveur : on le dit (jamais de retour silencieux).
+onPhotoFailure(({ status, count }) => showNotice({
   tone: 'error',
-  message: 'Photo du souvenir non envoyée',
+  message: count > 1 ? `${count} photos du souvenir non envoyées` : 'Photo du souvenir non envoyée',
   detail: status === 'local'
-    ? "La photo n'a plus été trouvée sur ce téléphone : ajoute-la de nouveau."
+    ? `Plus trouvée${count > 1 ? 's' : ''} sur ce téléphone : à ajouter de nouveau.`
     : status === 403 || status === 400
       ? "Le souvenir a été supprimé, ou tu n'as pas les droits pour y mettre une photo."
-      : 'Le serveur a refusé cette photo.',
+      : `Le serveur a refusé ${count > 1 ? 'ces photos' : 'cette photo'}.`,
 }));
 
 const root = document.getElementById('app');

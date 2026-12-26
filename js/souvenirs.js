@@ -1,14 +1,17 @@
 // Clea & Nous — photos des souvenirs (V3, bloc E) : bucket PRIVÉ « souvenirs ».
 //
 // - Compression sur le téléphone : la photo (1600 px de long au plus, ~300 Ko) et sa vignette
-//   (400 px, ~40 Ko), JPEG. Le plan gratuit offre 1 Go de stockage : ~3 000 souvenirs.
-// - Enregistrer d'abord : le souvenir part tout de suite (outbox) ; la photo attend dans une
-//   file locale (IndexedDB, magasin meta) et part APRÈS la ligne du souvenir, car la policy du
+//   (400 px, ~40 Ko), JPEG. Le plan gratuit offre 1 Go de stockage : ~3 000 photos.
+// - Enregistrer d'abord : le souvenir part tout de suite (outbox) ; ses photos attendent dans une
+//   file locale (IndexedDB, magasin meta) et partent APRÈS la ligne du souvenir, car la policy du
 //   bucket vérifie que ce souvenir existe et qu'on en est l'auteur (ou un parent). Hors ligne,
-//   elle part au retour du réseau. En attendant, ce téléphone l'affiche depuis sa copie locale.
-// - Lecture : vignette dans le fil, photo entière à l'ouverture ; chacune copiée dans IndexedDB
-//   (clé souvenir:<id>:<photo_v>:<mini|full>) pour le hors-ligne et pour ne pas la retélécharger
-//   (trafic sortant du plan gratuit).
+//   elles partent au retour du réseau. En attendant, ce téléphone les affiche (copie locale).
+// - Une entrée PAR PHOTO dans la file : une photo refusée est signalée et n'arrête pas les
+//   suivantes. Les entrées d'avant (une photo par souvenir, <foyer>/<souvenir>.jpg) ont la même
+//   forme { id, path, v } : elles partent telles quelles.
+// - Lecture : vignettes dans le fil, photo entière à l'ouverture ; chacune copiée dans IndexedDB
+//   (clé souvenir:<nom du fichier>:<v>:<mini|full>) pour le hors-ligne et pour ne pas la
+//   retélécharger (trafic sortant du plan gratuit).
 // - Un échec définitif (droits, souvenir supprimé entre-temps) n'est jamais silencieux :
 //   onPhotoFailure prévient l'interface.
 
@@ -16,17 +19,18 @@ import { supabase } from './auth.js';
 import * as store from './store.js';
 import * as sync from './sync.js';
 import { loadImage, toJpeg } from './photo.js';
-import { fitWithin, souvenirMiniPath } from './calc.js';
+import { fitWithin, souvenirMiniPath, souvenirPhotos } from './calc.js';
 
 const BUCKET = 'souvenirs';
 export const FULL = { max: 1600, bytes: 300 * 1024 };
 export const MINI = { max: 400, bytes: 40 * 1024 };
 const SCALES = [1, 0.85, 0.7, 0.55, 0.4];
 const QUALITIES = [0.8, 0.72, 0.64, 0.56];
-const PENDING = 'souvenirs:envoi'; // [{ id, path, v }]
+const PENDING = 'souvenirs:envoi'; // [{ id, path, v }] : id du souvenir, une entrée par photo
 const RETRY_DELAYS = [3000, 10000, 30000, 60000];
 
-const blobKey = (id, v, kind) => `souvenir:${id}:${v}:${kind}`;
+/** Clé de la copie locale ; pour une ancienne photo (<souvenir>.jpg), la même qu'avant. */
+const blobKey = ({ path, v }, kind) => `souvenir:${path.slice(path.lastIndexOf('/') + 1).replace(/\.jpg$/, '')}:${v}:${kind}`;
 
 // ---------- compression ----------
 
@@ -63,16 +67,15 @@ export async function compressSouvenirPhoto(file) {
 
 // ---------- copie locale ----------
 
-async function keep(id, v, kind, blob) {
-  await store.metaSet(blobKey(id, v, kind), { type: blob.type || 'image/jpeg', buf: await blob.arrayBuffer() });
+async function keep(photo, kind, blob) {
+  await store.metaSet(blobKey(photo, kind), { type: blob.type || 'image/jpeg', buf: await blob.arrayBuffer() });
 }
 
-/** Oublie la copie locale d'une ancienne version de la photo (remplacée ou retirée). */
-export async function forgetPhoto(id, v) {
-  if (!v) return;
-  await Promise.all(['mini', 'full'].map((k) => store.metaDelete(blobKey(id, v, k))));
-  for (const k of ['mini', 'full']) {
-    const key = blobKey(id, v, k);
+/** Oublie la copie locale d'une photo retirée. */
+export async function forgetPhoto(photo) {
+  for (const kind of ['mini', 'full']) {
+    const key = blobKey(photo, kind);
+    await store.metaDelete(key);
     const url = urls.get(key);
     if (url) { URL.revokeObjectURL(url); urls.delete(key); }
   }
@@ -81,7 +84,7 @@ export async function forgetPhoto(id, v) {
 // ---------- file d'envoi ----------
 
 const failureListeners = new Set();
-/** Appelé quand une photo ne peut définitivement pas être envoyée : cb({ id, status }). */
+/** Appelé quand des photos ne peuvent définitivement pas être envoyées : cb({ status, count }). */
 export function onPhotoFailure(cb) { failureListeners.add(cb); return () => failureListeners.delete(cb); }
 
 const changeListeners = new Set();
@@ -89,23 +92,41 @@ const changeListeners = new Set();
 export function onPhotoChange(cb) { changeListeners.add(cb); return () => changeListeners.delete(cb); }
 
 const pendingList = async () => (await store.metaGet(PENDING)) || [];
-async function dropPending(id) {
-  await store.metaSet(PENDING, (await pendingList()).filter((x) => x.id !== id));
+// La liste est lue puis réécrite : une seule modification à la fois, sinon une photo ajoutée
+// pendant qu'une autre part serait effacée de la file, sans un mot.
+let editing = Promise.resolve();
+function editPending(change) {
+  const done = editing.then(async () => store.metaSet(PENDING, change(await pendingList())));
+  editing = done.catch(() => {}); // un échec n'empêche pas les modifications suivantes
+  return done;
 }
+const sameItem = (a, b) => a.path === b.path && a.v === b.v;
+const dropPending = (item) => editPending((list) => list.filter((x) => !sameItem(x, item)));
 
-/** Ids des souvenirs dont la photo attend d'être envoyée depuis ce téléphone. */
-export async function pendingPhotoIds() {
-  return new Set((await pendingList()).map((x) => x.id));
-}
+// Souvenirs en cours d'enregistrement : leurs photos sont déjà dans la file mais la ligne ne les
+// cite pas encore, il ne faut pas les croire retirées.
+const saving = new Set();
 
 /**
- * Met une photo en attente d'envoi (et la garde en local, pour l'afficher tout de suite).
- * À appeler AVANT d'enregistrer le souvenir qui la porte (data.photo_path, data.photo_v).
+ * Enregistre un souvenir et ses nouvelles photos : copie locale (affichée tout de suite), file
+ * d'envoi, puis la ligne ; les photos partent une fois la ligne sur le serveur.
+ * @param {string} id id du souvenir
+ * @param {{ path: string, v: string, full: Blob, mini: Blob }[]} photos nouvelles photos
+ * @param {() => Promise} save enregistre la ligne qui les cite
  */
-export async function queuePhoto(id, path, v, { full, mini }) {
-  await keep(id, v, 'full', full);
-  await keep(id, v, 'mini', mini);
-  await store.metaSet(PENDING, [...(await pendingList()).filter((x) => x.id !== id), { id, path, v }]);
+export async function saveWithPhotos(id, photos, save) {
+  saving.add(id);
+  try {
+    for (const p of photos) {
+      await keep(p, 'full', p.full);
+      await keep(p, 'mini', p.mini);
+    }
+    if (photos.length) await editPending((list) => [...list, ...photos.map(({ path, v }) => ({ id, path, v }))]);
+    await save();
+  } finally {
+    saving.delete(id);
+  }
+  flushPhotos();
 }
 
 let flushing = false;
@@ -113,7 +134,10 @@ let flushAgain = false;
 let retryTimer = null;
 let retryIndex = 0;
 
-/** Résultat d'un dépôt : 'ok', 'retry' (passager : réseau, serveur, jeton) ou un code d'échec. */
+/**
+ * Résultat d'un dépôt : 'ok' ; 'stop' (réseau, jeton, trop de demandes : les suivantes
+ * échoueraient aussi) ; 'later' (panne du serveur sur celle-ci) ; ou un code de refus définitif.
+ */
 async function upload(path, blob) {
   try {
     const { error } = await supabase.storage.from(BUCKET).upload(path, blob, {
@@ -121,53 +145,64 @@ async function upload(path, blob) {
     });
     if (!error) return 'ok';
     const status = Number(error.status ?? error.statusCode) || 0;
-    if (!status || status >= 500 || status === 401 || status === 408 || status === 429) return 'retry';
-    return status;
+    if (!status || status === 401 || status === 408 || status === 429) return 'stop';
+    return status >= 500 ? 'later' : status;
   } catch {
-    return 'retry';
+    return 'stop';
   }
 }
 
-/** Envoie les photos en attente dont le souvenir est déjà sur le serveur. */
+/** Copies locales d'une photo en attente, ou null s'il en manque une. */
+async function localBlobs(item) {
+  const [mini, full] = await Promise.all(['mini', 'full'].map((kind) => store.metaGet(blobKey(item, kind))));
+  return mini && full ? { mini: new Blob([mini.buf], { type: mini.type }), full: new Blob([full.buf], { type: full.type }) } : null;
+}
+
+/** Envoie les photos en attente dont le souvenir est déjà sur le serveur, une par une. */
 export async function flushPhotos() {
   if (flushing) { flushAgain = true; return; }
   if (!navigator.onLine) return;
   flushing = true;
   clearTimeout(retryTimer);
+  const refused = new Map(); // code → nombre de photos
   try {
+    let again;
     do {
       flushAgain = false;
+      again = false;
       for (const item of await pendingList()) {
         const e = await store.getEvent(item.id);
-        // Souvenir refusé (retiré du local), supprimé, ou photo retirée / remplacée entre-temps.
-        if (!e || e.deleted_at || e.data?.photo_path !== item.path || (e.data?.photo_v || null) !== item.v) {
-          await dropPending(item.id);
+        if (saving.has(item.id)) continue;
+        // Souvenir refusé (retiré du local), supprimé, ou photo retirée entre-temps.
+        if (!e || e.deleted_at || !souvenirPhotos(e).some((p) => sameItem(p, item))) {
+          await dropPending(item);
           continue;
         }
         if (e._pending || await store.outboxGet(item.id)) continue; // la ligne n'est pas encore sur le serveur
-        const blobs = {};
-        for (const kind of ['mini', 'full']) {
-          const saved = await store.metaGet(blobKey(item.id, item.v, kind));
-          if (saved) blobs[kind] = new Blob([saved.buf], { type: saved.type });
+        const blobs = await localBlobs(item);
+        let r = 'local';
+        if (blobs) {
+          r = await upload(souvenirMiniPath(item.path), blobs.mini);
+          if (r === 'ok') r = await upload(item.path, blobs.full);
         }
-        if (!blobs.mini || !blobs.full) { await dropPending(item.id); failureListeners.forEach((cb) => cb({ id: item.id, status: 'local' })); continue; }
-        let r = await upload(souvenirMiniPath(item.path), blobs.mini);
-        if (r === 'ok') r = await upload(item.path, blobs.full);
-        if (r === 'retry') {
-          retryTimer = setTimeout(flushPhotos, RETRY_DELAYS[Math.min(retryIndex++, RETRY_DELAYS.length - 1)]);
-          return;
+        if (r === 'stop' || r === 'later') {
+          again = true; // on réessaiera ; les autres continuent si le serveur répond
+          if (r === 'stop') break;
+          continue;
         }
-        await dropPending(item.id);
+        await dropPending(item);
         if (r === 'ok') changeListeners.forEach((cb) => cb(item.id));
         else {
-          console.warn('Photo de souvenir refusée par le serveur', r, item.id);
-          failureListeners.forEach((cb) => cb({ id: item.id, status: r }));
+          console.warn('Photo de souvenir refusée', r, item.path);
+          refused.set(r, (refused.get(r) || 0) + 1);
         }
       }
-    } while (flushAgain);
-    retryIndex = 0;
+    } while (flushAgain && !again);
+    if (again) retryTimer = setTimeout(flushPhotos, RETRY_DELAYS[Math.min(retryIndex++, RETRY_DELAYS.length - 1)]);
+    else retryIndex = 0;
   } finally {
     flushing = false;
+    for (const [status, count] of refused) failureListeners.forEach((cb) => cb({ status, count }));
   }
 }
 
@@ -198,14 +233,12 @@ const urls = new Map();    // clé locale → URL blob:
 const loading = new Map(); // clé locale → Promise
 
 /**
- * URL locale (blob:) de la vignette ('mini') ou de la photo entière ('full') d'un souvenir, ou
- * null (pas de photo, pas encore envoyée par un autre téléphone, ou hors ligne sans copie).
+ * URL locale (blob:) de la vignette ('mini') ou de la photo entière ('full'), ou null (pas
+ * encore envoyée par un autre téléphone, ou hors ligne sans copie).
+ * @param {{ path: string, v: string }} photo un élément de souvenirPhotos(e)
  */
-export function souvenirPhotoUrl(e, kind = 'mini') {
-  const path = e?.data?.photo_path;
-  if (!path) return Promise.resolve(null);
-  const v = e.data.photo_v || path;
-  const key = blobKey(e.id, v, kind);
+export function souvenirPhotoUrl(photo, kind = 'mini') {
+  const key = blobKey(photo, kind);
   if (urls.has(key)) return Promise.resolve(urls.get(key));
   if (!loading.has(key)) {
     loading.set(key, (async () => {
@@ -213,10 +246,10 @@ export function souvenirPhotoUrl(e, kind = 'mini') {
       let blob = saved ? new Blob([saved.buf], { type: saved.type }) : null;
       if (!blob) {
         try {
-          const { data, error } = await supabase.storage.from(BUCKET).download(kind === 'mini' ? souvenirMiniPath(path) : path);
+          const { data, error } = await supabase.storage.from(BUCKET).download(kind === 'mini' ? souvenirMiniPath(photo.path) : photo.path);
           if (error || !data) return null;
           blob = data;
-          await keep(e.id, v, kind, blob);
+          await keep(photo, kind, blob);
         } catch {
           return null;
         }

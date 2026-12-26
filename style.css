@@ -1497,18 +1497,21 @@ button.reply-quote { text-decoration: underline; text-decoration-color: var(--li
   inset: 0;
   z-index: 100;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
+  gap: 12px;
+  overflow: hidden;
   padding: calc(16px + var(--safe-top)) 0 calc(16px + var(--safe-bottom));
-  background: rgba(0, 0, 0, calc(0.94 * var(--viewer-fade, 1)));
+  background: rgba(0, 0, 0, var(--viewer-fade, 1)); /* plein : la légende ne se mêle pas au texte de la feuille dessous */
   touch-action: none;
   outline: none;
 }
 .viewer-img {
   display: block;
+  flex: 1;
   width: 100vw;
   max-width: 600px;
-  max-height: 100%;
+  min-height: 0;
   object-fit: contain;
   transition: transform 0.2s ease-out;
   user-select: none;
@@ -1516,15 +1519,26 @@ button.reply-quote { text-decoration: underline; text-decoration-color: var(--li
   -webkit-touch-callout: none;
 }
 :root[data-theme="nuit"] .viewer-img { filter: brightness(0.7) saturate(0.85); }
-.viewer-hint {
-  position: absolute;
-  bottom: calc(20px + var(--safe-bottom));
-  left: 0;
-  right: 0;
-  color: #9A8F84;
-  font-size: 14px;
-  text-align: center;
+.viewer-img:not([src]) { visibility: hidden; } /* pas encore arrivée : ni cadre ni texte de remplacement */
+.viewer-foot { display: flex; flex: none; flex-direction: column; gap: 10px; width: 100%; max-width: 600px; padding: 0 16px; }
+.viewer-caption { margin: 0; color: #D9C8B2; font-size: 18px; font-weight: 600; line-height: 1.35; text-align: center; overflow-wrap: anywhere; }
+.viewer-caption:empty { display: none; }
+.viewer-nav { display: flex; align-items: center; justify-content: center; gap: 20px; }
+.viewer-count { min-width: 56px; color: #9A8F84; font-size: 15px; font-variant-numeric: tabular-nums; text-align: center; }
+.viewer-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: #211D20;
+  color: #D9C8B2;
 }
+.viewer-arrow:disabled { opacity: 0.35; }
+.viewer-hint { margin: 0; color: #9A8F84; font-size: 14px; text-align: center; }
 
 /* ---------- Santé (V2, bloc A) : gris neutre ; couleur d'alerte réservée à la fièvre
    et à deux prises du même médicament le même jour ---------- */
@@ -1846,10 +1860,33 @@ button.reply-quote { text-decoration: underline; text-decoration-color: var(--li
 
 /* Saisie : premières fois en un tap, photo choisie */
 .souvenir-chips { gap: 6px; }
-.souvenir-photo-field { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.souvenir-photo-field > .btn { flex: 1; }
-.souvenir-photo-actions { display: flex; flex: 1; flex-direction: column; gap: 8px; min-width: 140px; }
-.souvenir-preview { width: 96px; height: 96px; }
+.souvenir-photo-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.souvenir-photo-list:empty { display: none; }
+.souvenir-photo-row { display: flex; align-items: center; gap: 10px; }
+.souvenir-photo-row > .input { flex: 1; min-width: 0; }
+.souvenir-photo-off { box-shadow: none; background: var(--neutral); }
+
+/* Souvenir ouvert, plusieurs photos : grille de vignettes, légende dessous */
+.souvenir-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 10px; align-items: start; }
+.souvenir-figure { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; }
+.souvenir-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+  overflow: hidden;
+  border: none;
+  border-radius: 16px;
+  background: var(--neutral);
+  color: var(--ink-2);
+  font: inherit;
+}
+.souvenir-legende { font-size: 15px; font-weight: 600; line-height: 1.3; text-align: center; overflow-wrap: anywhere; }
+.souvenir-count { font-weight: 700; color: var(--ink); }
 
 :root[data-theme="nuit"] .souvenir-img { filter: brightness(0.7) saturate(0.85); }
 :root[data-theme="nuit"] .souvenir-card { border: 1px solid var(--line); }

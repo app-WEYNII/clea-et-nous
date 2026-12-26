@@ -142,7 +142,7 @@ function header() {
     type: 'button', class: 'avatar avatar-btn', 'data-testid': 'avatar',
     onclick: () => {
       const img = initial.querySelector('img');
-      if (img) openPhotoViewer(img.src, babyName(ctx));
+      if (img) openPhotoViewer([{ url: img.src, alt: `Photo de ${babyName(ctx)}` }]);
     },
   });
   // Mode garde : pas de réglages du foyer, seulement l'affichage de cet appareil.
