@@ -1,8 +1,7 @@
 -- =====================================================================
--- Clea & Nous — souvenirs à plusieurs photos légendées. PROPOSITION, NON APPLIQUÉE
--- (en attente du « go » de Luc). Essai à blanc : supabase/essais/souvenirs_photos_essai_a_blanc.sql.
--- Ordre au moment du go : cette migration D'ABORD, la mise en ligne de l'app ENSUITE (sinon le
--- bucket refuse les photos au nouveau nom, et l'app les signale comme non envoyées).
+-- Clea & Nous — souvenirs à plusieurs photos légendées. APPLIQUÉE le 26 déc. 2026 (go de Luc),
+-- après l'essai à blanc (supabase/essais/souvenirs_photos_essai_a_blanc.sql) et avant la mise en
+-- ligne de l'app. Reprise dans schema.sql.
 --
 -- Strictement additive, aucune donnée réécrite :
 --   1. events_souvenir_check accepte en plus data.photos et data.photo_legende ; tout ce qui

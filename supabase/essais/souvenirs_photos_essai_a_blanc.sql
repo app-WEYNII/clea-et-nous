@@ -1,5 +1,5 @@
 -- =====================================================================
--- Essai à blanc de _proposition/20261226_souvenirs_photos.sql (généré depuis ce fichier).
+-- Essai à blanc de 20261226_souvenirs_photos.sql (généré depuis ce fichier).
 -- Un seul bloc DO : migration + foyer de TEST + 37 tests, puis une exception VOLONTAIRE qui
 -- renvoie les résultats et annule TOUT (ni contrainte, ni fonction, ni foyer, ni fichier ne reste).
 -- La contrainte est posée sur la vraie table : les souvenirs existants la passent donc aussi.

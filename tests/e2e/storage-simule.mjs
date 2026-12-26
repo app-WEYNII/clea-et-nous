@@ -2,8 +2,8 @@
 //
 // - Par défaut : le vrai Storage (bucket « souvenirs », foyer de TEST).
 // - E2E_STORAGE=simule : les fichiers au NOUVEAU format (<souvenir>_<photo>.jpg) sont gardés en
-//   mémoire, partagés entre les téléphones du test. Pour essayer l'app avant que la migration
-//   20261226_souvenirs_photos soit appliquée (le vrai bucket les refuserait). L'ancien format va
+//   mémoire, partagés entre les téléphones du test. A servi avant la migration
+//   20261226_souvenirs_photos (le vrai bucket les refusait). L'ancien format va
 //   toujours au vrai Storage. Les droits ne sont PAS simulés : ils sont vérifiés en SQL
 //   (essai à blanc, verif_rls).
 // - Dans les deux cas : refuse(test) fait refuser certains envois, comme le ferait le serveur.

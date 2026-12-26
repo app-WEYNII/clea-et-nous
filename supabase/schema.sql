@@ -195,12 +195,16 @@ alter table public.events add constraint events_croissance_check check (
     and 'number' in (jsonb_typeof(data->'poids_g'), jsonb_typeof(data->'taille_cm'), jsonb_typeof(data->'perimetre_cm')),
   false));
 
--- Journal (V3, bloc E). Forme d'un souvenir : { titre, texte?, photo_path?, photo_v? }
---    titre : texte de 1 à 100 caractères (espaces retirés) ;
---    texte : absent, JSON null ou texte de 2000 caractères au plus ;
---    photo_path : absent, JSON null ou exactement « <household_id>/<id>.jpg » (la vignette,
---    « <id>_mini.jpg », s'en déduit) ; photo_v : clé de cache libre (non vérifiée).
---    CASE sur jsonb_typeof avant toute lecture ; coalesce(…, false) : un CHECK à NULL serait ACCEPTÉ.
+-- Journal (V3, bloc E). Forme d'un souvenir : { titre, texte?, photos?, photo_path?, photo_v?, photo_legende? }
+--    titre : texte de 1 à 100 caractères (espaces retirés) ; texte : ≤ 2000 caractères ou absent ;
+--    photo_path : exactement « <household_id>/<id>.jpg ». CASE sur jsonb_typeof avant toute lecture ;
+--    coalesce(…, false) : un CHECK à NULL serait ACCEPTÉ.
+--    photos : absent, JSON null ou tableau de 20 éléments au plus, chacun
+--      { id : UUID en minuscules, v : texte de 1 à 40 caractères, legende? : texte ≤ 100 ou null }.
+--      Une sous-requête est interdite dans un CHECK : jsonb_path_query_array garde les éléments
+--      VALIDES, leur nombre doit être celui du tableau (un élément douteux n'est pas compté, donc
+--      refusé). jsonb_path_exists strict : un tableau imbriqué serait sinon déplié et accepté.
+--    photo_path, photo_v : ancienne photo unique, inchangée ; photo_legende : sa légende (≤ 100).
 alter table public.events drop constraint if exists events_souvenir_check;
 alter table public.events add constraint events_souvenir_check check (
   type <> 'souvenir' or coalesce(
@@ -214,7 +218,23 @@ alter table public.events add constraint events_souvenir_check check (
     and (case jsonb_typeof(data->'photo_path')
        when 'string' then data->>'photo_path' = household_id::text || '/' || id::text || '.jpg'
        when 'null' then true
-       else data->'photo_path' is null end),
+       else data->'photo_path' is null end)
+    and (case jsonb_typeof(data->'photo_legende')
+       when 'string' then length(data->>'photo_legende') <= 100
+       when 'null' then true
+       else data->'photo_legende' is null end)
+    and (case jsonb_typeof(data->'photos')
+       when 'array' then
+         jsonb_array_length(data->'photos') <= 20
+         and not jsonb_path_exists(data->'photos', 'strict $[*] ? (@.type() != "object")')
+         and jsonb_array_length(data->'photos') = jsonb_array_length(jsonb_path_query_array(data->'photos',
+           '$[*] ? (@.id.type() == "string"
+                    && @.id like_regex "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    && @.v.type() == "string" && @.v like_regex "^.{1,40}$"
+                    && (!exists(@.legende) || @.legende == null
+                        || (@.legende.type() == "string" && @.legende like_regex "^.{0,100}$" flag "s")))'))
+       when 'null' then true
+       else data->'photos' is null end),
   false));
 
 -- ---------------------------------------------------------------------
@@ -658,7 +678,8 @@ create policy avatars_update on storage.objects
 
 -- ---------------------------------------------------------------------
 -- 10. Storage : photos des souvenirs (V3, bloc E ; bucket PRIVÉ « souvenirs »)
---     <household_id>/<event_id>.jpg (≤ 1600 px, ~300 Ko) et …_mini.jpg (vignette ≤ 400 px,
+--     <household_id>/<event_id>_<photo_id>.jpg (une photo par fichier ; ancien format :
+--     <household_id>/<event_id>.jpg), ≤ 1600 px, ~300 Ko, et …_mini.jpg (vignette ≤ 400 px,
 --     ~40 Ko), compressées sur le téléphone ; plafond 500 Ko. Lecture : membres du foyer.
 --     Dépôt / remplacement : auteur du souvenir ou parent, souvenir vivant. Aucune suppression :
 --     le fichier reste quand le souvenir est supprimé (décision du 12 déc. 2026).
@@ -668,9 +689,9 @@ values ('souvenirs', 'souvenirs', false, 512000, array['image/jpeg'])
 on conflict (id) do update
   set public = false, file_size_limit = 512000, allowed_mime_types = array['image/jpeg'];
 
--- Le souvenir visé par un chemin de fichier, s'il existe : son foyer et son auteur.
---    Seuls les chemins exacts « <household_id>/<event_id>.jpg » et « …_mini.jpg » d'un
---    event de type souvenir du même foyer sont reconnus ; sinon aucune ligne.
+-- Le souvenir visé par un nom de fichier : « <household_id>/<event_id>.jpg » (ancien format),
+--    « <household_id>/<event_id>_<photo_id>.jpg », et leurs vignettes « …_mini.jpg ». Les deux
+--    premiers identifiants restent aux mêmes places (1-36 et 38-73).
 create or replace function private.souvenir_photo_event(object_name text)
 returns table (household_id uuid, created_by uuid, deleted_at timestamptz)
 language sql
@@ -680,7 +701,7 @@ set search_path = ''
 as $$
   select e.household_id, e.created_by, e.deleted_at
     from public.events e
-   where object_name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(_mini)?\.jpg$'
+   where object_name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?(_mini)?\.jpg$'
      and e.id = substring(object_name from 38 for 36)::uuid
      and e.household_id = substring(object_name from 1 for 36)::uuid
      and e.type = 'souvenir'
