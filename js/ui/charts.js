@@ -9,7 +9,7 @@
 import { h } from './dom.js';
 
 const NS = 'http://www.w3.org/2000/svg';
-const s = (tag, attrs = {}) => {
+export const s = (tag, attrs = {}) => {
   const el = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, v);
   return el;

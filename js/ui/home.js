@@ -7,11 +7,12 @@ import { icon } from './icons.js';
 import * as store from '../store.js';
 import * as sync from '../sync.js';
 import {
-  lastEvent, lastMeal, summary24h, elapsedParts, formatElapsed, feedingLevel, describeCouche, describeEvent,
+  lastEvent, lastMeal, periodSummary, elapsedParts, formatElapsed, feedingLevel, describeCouche, describeEvent,
   toMs, ongoing, nextBreast, lastSein, teteeState, formatChrono, formatDuration, formatClock, formatWhen,
-  awakeMs, nightBounds, nightWakings, parisDay, plural, isEntry, sleepState, HOUR, DAY,
-  dueReminders, isFever, healthCard, healthCardText,
+  awakeMs, nightBounds, nightWakings, parisDay, dayBounds, plural, isEntry, sleepState, HOUR,
+  dueReminders, isFever, healthCard, healthCardText, babyAge, ringData,
 } from '../calc.js';
+import { ringButton, ringKey } from './anneau.js';
 import { openSante, giveMedication, skipReminder } from './sante.js';
 import { openCouche, openBiberon, openPlus } from './entries.js';
 import { openTetee, openTeteeScreen, openManualTetee, SEIN, SEIN_NOM } from './tetee.js';
@@ -150,7 +151,8 @@ function header() {
     type: 'button', class: 'round-btn head-btn', 'data-testid': 'open-reglages', 'aria-label': settingsLabel(),
     onclick: () => openReglages(ctx, { onSignOut: signOutHandler }),
   }, icon('reglages', 21));
-  // Grille : pastille (2 lignes) | prénom puis âge | boutons ronds puis pastille de synchro.
+  // Grille : pastille (2 lignes) | prénom | boutons ronds ; dessous, l'âge et la pastille de
+  // synchro se partagent toute la largeur (« 11 mois et 30 jours » tient en entier).
   const el = h('header', { class: 'home-head' },
     initial,
     name,
@@ -168,18 +170,8 @@ function header() {
         onclick: () => openCalendrier(ctx),
       }, icon('agenda', 21)),
       settings),
-    age,
-    status);
+    h('div', { class: 'home-sub' }, age, status));
   return { el, name, age, status, initial, settings, settingsLabel };
-}
-
-/** Âge en jours calendaires (heure de Paris) depuis birth_at ; null si la date est vide. */
-function ageLabel(birthAt, now) {
-  if (!birthAt) return null;
-  const idx = (p) => Date.UTC(p.y, p.mo - 1, p.d);
-  const n = Math.round((idx(parisDay(now)) - idx(parisDay(toMs(birthAt)))) / DAY);
-  if (n < 0) return null;
-  return n === 0 ? 'premier jour' : plural(n, 'jour');
 }
 
 function updateHeader(now) {
@@ -189,8 +181,8 @@ function updateHeader(now) {
   const hasPhoto = Boolean(ctx.babies[0]?.photo_path);
   head.initial.setAttribute('aria-label', hasPhoto ? `Voir la photo de ${name}` : name);
   head.initial.setAttribute('aria-disabled', String(!hasPhoto));
-  const age = ageLabel(ctx.babies[0]?.birth_at, now);
-  head.age.textContent = age || '';
+  const birthAt = ctx.babies[0]?.birth_at;
+  head.age.textContent = babyAge(birthAt ? toMs(birthAt) : null, now) || '';
   head.settings.setAttribute('aria-label', head.settingsLabel());
 }
 
@@ -462,37 +454,41 @@ function recentText(e, now, events) {
   }
 }
 
+/**
+ * L'anneau et ses compteurs, sur la même période : le jour depuis minuit, ou, pendant la plage
+ * nuit, la nuit du début à la fin. Un tap n'importe où dans la carte ouvre la Journée.
+ */
 function todayCard(events, now) {
   const { night_start: ns, night_end: ne } = ctx.household;
   const night = nightBounds(now, ns, ne);
   const isNight = Boolean(night?.current);
-  // Jour : 24 h glissantes. Pendant la plage nuit : depuis le début de la nuit, et les réveils.
-  const s = summary24h(isNight ? events.filter((e) => toMs(e.started_at) >= night.start) : events, now);
+  const period = isNight ? night : dayBounds(parisDay(now));
+  const title = isNight ? 'Cette nuit' : "Aujourd'hui";
+  const s = periodSummary(events, period, now);
+  const wakings = isNight ? nightWakings(events, night.start, night.end) : 0;
 
-  const pill = (theme, testid, n, label, wide) => h('span', {
-    class: `pill pill-${theme}${wide ? ' pill-wide' : ''}`, 'data-testid': testid,
-  }, h('span', { class: 'stat-n' }, n), ` ${label}`);
-
-  const fourth = isNight
-    ? (() => { const w = nightWakings(events, night.start, night.end); return pill('sommeil', 'stat-reveils', String(w), w >= 2 ? 'réveils' : 'réveil', true); })()
-    : pill('sommeil', 'stat-sommeil', formatDuration(s.sommeilMs), 'dodo', true);
+  // Chaque compteur porte la forme et la couleur de sa piste : c'est la légende de l'anneau.
+  const count = (kind, testid, n, label) => h('li', { class: 'ring-count', 'data-testid': testid },
+    ringKey(kind), h('span', {}, h('span', { class: 'stat-n' }, n), `\u00a0${label}`));
 
   const recent = [...events]
     .filter((e) => isEntry(e) && toMs(e.started_at) <= now)
     .sort((a, b) => toMs(b.started_at) - toMs(a.started_at))
     .slice(0, 2);
 
-  return h('section', { class: 'card card-today', 'aria-labelledby': 'today-title' },
-    h('div', { class: 'today-head' },
-      h('h2', { class: 'today-title', id: 'today-title' }, isNight ? 'Cette nuit' : "Aujourd'hui"),
-      h('button', {
-        type: 'button', class: 'link-btn', 'data-testid': 'voir-historique', onclick: () => openHistorique(ctx),
-      }, 'Tout voir')),
-    h('div', { class: 'pills' },
-      pill('repas', 'stat-repas', String(s.repas), 'repas'),
-      pill('couche', 'stat-pipis', String(s.pipis), s.pipis >= 2 ? 'pipis' : 'pipi'),
-      pill('couche', 'stat-cacas', String(s.cacas), s.cacas >= 2 ? 'cacas' : 'caca'),
-      fourth),
+  return h('section', { class: 'card card-today', 'aria-labelledby': 'today-title', onclick: () => openHistorique(ctx) },
+    h('div', { class: 'today-main' },
+      ...ringButton(ringData(events, period, now), { title, sommeilMs: s.sommeilMs, nowMs: now, events }),
+      h('div', { class: 'today-side' },
+        h('div', { class: 'today-head' },
+          h('h2', { class: 'today-title', id: 'today-title' }, title),
+          h('button', { type: 'button', class: 'link-btn', 'data-testid': 'voir-historique' }, 'Tout voir')),
+        h('ul', { class: 'ring-counts' },
+          count('sommeil', 'stat-sommeil', formatDuration(s.sommeilMs), 'dodo'),
+          isNight ? count(null, 'stat-reveils', String(wakings), wakings >= 2 ? 'réveils' : 'réveil') : null,
+          count('repas', 'stat-repas', String(s.repas), 'repas'),
+          count('pipi', 'stat-pipis', String(s.pipis), s.pipis >= 2 ? 'pipis' : 'pipi'),
+          count('caca', 'stat-cacas', String(s.cacas), s.cacas >= 2 ? 'cacas' : 'caca')))),
     h('ul', { class: 'recent' }, ...(recent.length
       ? recent.map((e) => {
         const by = authorName(ctx, e);

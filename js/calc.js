@@ -674,18 +674,107 @@ export function eventsOnDay(events, day, nowMs = Infinity) {
     .sort((a, b) => toMs(b.started_at) - toMs(a.started_at));
 }
 
-/** Totaux d'un jour calendaire : repas, pipis, cacas, sommeil (au prorata). */
-export function daySummary(events, day, nowMs) {
+/**
+ * Totaux d'une période [start, end[ : repas, pipis, cacas, temps dormi (au prorata de la période,
+ * réveils déduits).
+ * @param {{ start: number, end: number }} period un jour (dayBounds) ou une nuit (nightBounds)
+ */
+export function periodSummary(events, { start, end }, nowMs) {
   const s = { repas: 0, tetees: 0, biberons: 0, biberonMl: 0, pipis: 0, cacas: 0, sommeilMs: 0 };
-  for (const e of eventsOnDay(events, day)) {
+  for (const e of events) {
+    if (!isData(e)) continue;
+    const t = toMs(e.started_at);
+    if (t < start || t >= end) continue;
     const d = e.data || {};
     if (e.type === 'tetee') s.tetees++;
     if (e.type === 'biberon') { s.biberons++; s.biberonMl += Number(d.ml) || 0; }
     if (e.type === 'couche') { if (d.pipi) s.pipis++; if (d.caca) s.cacas++; }
   }
   s.repas = s.tetees + s.biberons;
-  s.sommeilMs = sleepOnDay(events, day.y, day.mo, day.d, nowMs);
+  for (const p of sleepPieces(events, nowMs)) s.sommeilMs += sleptOverlap(p, start, end);
   return s;
+}
+
+/** Totaux d'un jour calendaire de Paris. */
+export const daySummary = (events, day, nowMs) => periodSummary(events, dayBounds(day), nowMs);
+
+// ---------- anneau de la journée ----------
+// Une période (jour de Paris, ou nuit du foyer) posée sur un anneau : 0 = début, 1 = fin. La
+// position suit le temps ÉCOULÉ et les repères d'heure sont calculés : les jours de 23 h ou de
+// 25 h, 12h reste à sa vraie place et un sommeil n'est ni étiré, ni dessiné à l'envers.
+
+/** Heure courte d'un repère : « 6h », « 20h30 » ; minuit en fin de période : « 24h ». */
+function ringHour(ms, isEnd = false) {
+  const p = parisParts(ms);
+  if (isEnd && p.h === 0 && p.mi === 0) return '24h';
+  return `${p.h}h${p.mi ? pad2(p.mi) : ''}`;
+}
+
+/**
+ * Repères d'heure : les deux bouts, et entre les deux toutes les 6 h (un jour) ou 3 h (une
+ * nuit), sauf ceux qui toucheraient l'étiquette d'un bout.
+ * @returns {{ at: number, label: string }[]}
+ */
+export function ringTicks({ start, end }) {
+  const span = end - start;
+  const step = span > 16 * HOUR ? 6 : 3;
+  const ticks = [{ at: 0, label: ringHour(start) }];
+  let day = parisDay(start);
+  for (let i = 0; i < 2; i++, day = addDays(day, 1)) {
+    for (let hour = 0; hour < 24; hour += step) {
+      const ms = parisWallToMs(day.y, day.mo, day.d, hour, 0);
+      const at = (ms - start) / span;
+      if (at > 0.12 && at < 0.88) ticks.push({ at, label: ringHour(ms) });
+    }
+  }
+  ticks.push({ at: 1, label: ringHour(end, true) });
+  return ticks;
+}
+
+/**
+ * Contenu de l'anneau pour une période.
+ * - sleeps : morceaux réellement dormis (réveils retirés, bornés à la période ; un sommeil en
+ *   cours va jusqu'à maintenant) ;
+ * - meals, pipis, cacas : un repère à l'heure de début ; une couche mixte est dans les deux ;
+ * - now : maintenant, ou null si la période est passée ; last : la dernière saisie de la période.
+ * @param {{ start: number, end: number }} period
+ */
+export function ringData(events, { start, end }, nowMs) {
+  const at = (ms) => (ms - start) / (end - start);
+  const sleeps = [];
+  for (const p of sleepPieces(events, nowMs)) {
+    let from = p.start;
+    for (const [gapStart, gapEnd] of [...p.gaps, [p.end, p.end]]) {
+      const a = Math.max(from, start);
+      const b = Math.min(gapStart, end);
+      if (b > a) sleeps.push({ id: p.id, from: at(a), to: at(b), startMs: a, endMs: b, ongoing: p.ongoing && b === nowMs });
+      from = gapEnd;
+    }
+  }
+  sleeps.sort((a, b) => a.startMs - b.startMs);
+
+  const entries = events
+    .filter((e) => isData(e) && toMs(e.started_at) >= start && toMs(e.started_at) < end)
+    .sort((a, b) => toMs(a.started_at) - toMs(b.started_at));
+  const marks = (keep) => entries.filter(keep).map((event) => ({ at: at(toMs(event.started_at)), ms: toMs(event.started_at), event }));
+  return {
+    start,
+    end,
+    ticks: ringTicks({ start, end }),
+    now: nowMs >= start && nowMs < end ? at(nowMs) : null,
+    sleeps,
+    meals: marks((e) => e.type === 'tetee' || e.type === 'biberon'),
+    pipis: marks((e) => e.type === 'couche' && e.data?.pipi),
+    cacas: marks((e) => e.type === 'couche' && e.data?.caca),
+    last: entries.findLast((e) => toMs(e.started_at) <= nowMs) || null, // un RDV à venir n'a pas encore eu lieu
+  };
+}
+
+const RING_NAMES = { sommeil: 'Dodo', temperature: 'Temp.', medicament: 'Médic.', croissance: 'Mesure', rdv: 'RDV', rappel_saute: 'Rappel' };
+/** Une saisie en un mot court, pour le centre de l'anneau : « Couche », « Tétée », « Dodo »… */
+export function ringName(e) {
+  if (e?.type === 'soin') return SOIN_LABEL[e.data?.soin] || 'Soin';
+  return RING_NAMES[e?.type] || TITLES[e?.type] || '';
 }
 
 // ---------- modification neutralisée par le serveur ----------
@@ -1536,19 +1625,59 @@ export function formatGain(kind, gain) {
 }
 
 /**
+ * Âge de date à date, en jours calendaires de Paris ; null sans date de naissance ou avant elle.
+ * Un mois est complet le même quantième du mois suivant ou, s'il n'existe pas, le 1er d'après
+ * (née le 31 janvier : 1 mois le 1er mars). Même règle partout : en-tête, journal, courbes.
+ * @returns {{ days: number, months: number, rest: number }|null}
+ *   days : jours en tout ; months : mois complets ; rest : jours depuis le dernier mois complet
+ */
+export function ageParts(birthMs, ms) {
+  if (birthMs == null || !Number.isFinite(birthMs)) return null;
+  const today = dayNumber(ms);
+  const days = today - dayNumber(birthMs);
+  if (days < 0) return null;
+  const b = parisParts(birthMs);
+  const p = parisParts(ms);
+  const months = (p.y - b.y) * 12 + (p.mo - b.mo) - (p.d < b.d ? 1 : 0);
+  // Jour où le dernier mois s'est complété (jour 0 du mois suivant = dernier jour du mois).
+  const lastOfMonth = new Date(Date.UTC(b.y, b.mo + months, 0)).getUTCDate();
+  const since = b.d <= lastOfMonth
+    ? Date.UTC(b.y, b.mo - 1 + months, b.d)
+    : Date.UTC(b.y, b.mo + months, 1);
+  return { days, months, rest: today - since / DAY };
+}
+
+/** « 1 an », « 2 ans et 3 mois ». */
+function yearsAndMonths(months) {
+  const years = plural(Math.floor(months / 12), 'an');
+  return months % 12 ? `${years} et ${months % 12}${NBSP}mois` : years;
+}
+
+/**
+ * Âge affiché sous le prénom, sur l'accueil : « premier jour », « 18 jours » (avant 1 mois),
+ * « 3 mois et 19 jours », « 1 an et 2 mois ». null sans date de naissance ou avant elle.
+ */
+export function babyAge(birthMs, nowMs) {
+  const age = ageParts(birthMs, nowMs);
+  if (!age) return null;
+  if (age.days === 0) return 'premier jour';
+  if (age.months < 1) return plural(age.days, 'jour');
+  if (age.months >= 12) return yearsAndMonths(age.months);
+  const months = `${age.months}${NBSP}mois`;
+  return age.rest ? `${months} et ${plural(age.rest, 'jour')}` : months;
+}
+
+/**
  * Âge à un instant, depuis la naissance : « naissance », « 12 j », « 5 sem. », « 4 mois ».
  * Jours calendaires de Paris ; null sans date de naissance.
  */
 export function ageAt(birthMs, ms) {
   if (birthMs == null || !Number.isFinite(birthMs)) return null;
-  const days = dayNumber(ms) - dayNumber(birthMs);
-  if (days <= 0) return 'naissance';
-  if (days < 30) return `${days}${NBSP}j`;
-  if (days < 91) return `${Math.floor(days / 7)}${NBSP}sem.`;
-  const b = parisParts(birthMs);
-  const p = parisParts(ms);
-  const months = (p.y - b.y) * 12 + (p.mo - b.mo) - (p.d < b.d ? 1 : 0);
-  return `${months}${NBSP}mois`;
+  const age = ageParts(birthMs, ms);
+  if (!age || age.days === 0) return 'naissance';
+  if (age.days < 30) return `${age.days}${NBSP}j`;
+  if (age.days < 91) return `${Math.floor(age.days / 7)}${NBSP}sem.`;
+  return `${age.months}${NBSP}mois`;
 }
 
 /** Dernière mesure de chaque sorte (poids, taille, PC) et son écart avec la précédente. */
@@ -1969,21 +2098,16 @@ export const souvenirMiniPath = (photoPath) => String(photoPath).replace(/\.jpg$
  * Âge écrit en toutes lettres pour le journal, en jours calendaires de Paris :
  * « Jour de sa naissance », « 5 jours » (moins de 2 semaines), « 3 semaines » (moins de
  * 2 mois), « 4 mois », « 1 an », « 1 an et 3 mois ». null sans date de naissance ou avant elle.
- * Les mois se comptent de date à date (né le 31 janvier : 1 mois le 3 mars, pas le 28 février).
+ * Les mois se comptent de date à date (ageParts).
  */
 export function ageLong(birthMs, ms) {
-  if (birthMs == null || !Number.isFinite(birthMs)) return null;
-  const days = dayNumber(ms) - dayNumber(birthMs);
-  if (days < 0) return null;
-  if (days === 0) return 'Jour de sa naissance';
-  if (days < 14) return plural(days, 'jour');
-  const b = parisParts(birthMs);
-  const p = parisParts(ms);
-  const months = (p.y - b.y) * 12 + (p.mo - b.mo) - (p.d < b.d ? 1 : 0);
-  if (months < 2) return plural(Math.floor(days / 7), 'semaine');
-  if (months < 12) return `${months}${NBSP}mois`;
-  const years = plural(Math.floor(months / 12), 'an');
-  return months % 12 ? `${years} et ${months % 12}${NBSP}mois` : years;
+  const age = ageParts(birthMs, ms);
+  if (!age) return null;
+  if (age.days === 0) return 'Jour de sa naissance';
+  if (age.days < 14) return plural(age.days, 'jour');
+  if (age.months < 2) return plural(Math.floor(age.days / 7), 'semaine');
+  if (age.months < 12) return `${age.months}${NBSP}mois`;
+  return yearsAndMonths(age.months);
 }
 
 const memoryDayFmt = new Intl.DateTimeFormat('fr-FR', { timeZone: TZ, day: 'numeric', month: 'long', year: 'numeric' });

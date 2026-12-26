@@ -410,16 +410,17 @@ button.card { width: 100%; font: inherit; }
   text-overflow: ellipsis;
 }
 .head-btns { display: flex; grid-column: 3; gap: 8px; }
-.home-age { grid-column: 2; align-self: start; font-size: 14px; color: var(--ink-2); }
+.home-sub { display: flex; grid-column: 2 / -1; align-items: center; justify-content: space-between; gap: 10px; }
+.home-age { font-size: 14px; color: var(--ink-2); white-space: nowrap; }
 .home-age:empty { display: none; }
+/* Sans date de naissance : le prénom se centre sur les deux lignes, la pastille reste à droite. */
 .home-head:has(.home-age:empty) .home-name { grid-row: 1 / span 2; }
+.home-head:has(.home-age:empty) .home-sub { grid-column: 3; justify-content: flex-end; }
 
 .sync-pill {
   display: inline-flex;
-  grid-column: 3;
+  flex: none;
   align-items: center;
-  justify-self: end;
-  align-self: start;
   gap: 6px;
   height: 26px;
   padding: 0 10px;
@@ -504,10 +505,40 @@ button.card { width: 100%; font: inherit; }
 .card-pair { display: flex; gap: 12px; }
 .card-pair > .card { flex: 1; }
 
-/* Aujourd'hui / Cette nuit */
-.card-today { gap: 12px; }
-.today-head { display: flex; align-items: center; justify-content: space-between; }
-.today-title { font-size: 16px; font-weight: 700; }
+/* Aujourd'hui / Cette nuit : l'anneau, et à côté les compteurs qui lui servent de légende */
+.card-today { gap: 4px; padding-bottom: 10px; cursor: pointer; }
+.card-today .recent-row { padding: 6px 0; }
+.today-main { display: flex; align-items: center; gap: 10px; }
+.today-side { display: flex; flex: 1; flex-direction: column; gap: 5px; min-width: 0; }
+.today-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.today-title { font-size: 16px; font-weight: 700; white-space: nowrap; }
+.ring-counts { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.ring-count { display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 22px; color: var(--ink-2); white-space: nowrap; }
+.ring-count:nth-last-child(n + 5), .ring-count:nth-last-child(n + 5) ~ .ring-count { line-height: 19px; } /* la nuit : 5 lignes (réveils) */
+.ring-count .stat-n { font-size: 16px; font-weight: 700; color: var(--ink); }
+
+/* Anneau de la journée (js/ui/anneau.js) : couleurs --chart-*, textes toujours en encre */
+.ring { display: block; flex: none; overflow: visible; font-family: inherit; }
+.ring-btn { flex: none; margin: -4px 0 0 -4px; padding: 0; border: none; background: none; color: inherit; font: inherit; }
+.ring-track { fill: var(--line); }
+.ring-line { fill: none; stroke: var(--chart-base); stroke-width: 1; }
+.ring-mark { stroke: var(--surface); stroke-width: 1.5; paint-order: stroke; }
+.ring-now { stroke: var(--ink); stroke-linecap: round; }
+.ring-now-halo { stroke: var(--surface); }
+.ring-now-dot { fill: var(--ink); stroke: var(--surface); stroke-width: 1.5; paint-order: stroke; }
+.ring-key { flex: none; }
+.ring text { font-family: inherit; font-variant-numeric: tabular-nums; }
+.ring-hour { font-size: 11px; fill: var(--ink-2); }
+.ring-k, .ring-n { font-size: 10.5px; fill: var(--ink-2); }
+.ring-n { font-weight: 600; fill: var(--ink); }
+.ring-v { font-size: 15px; font-weight: 700; fill: var(--ink); }
+.ring-grand .ring-hour { font-size: 13px; }
+.ring-grand :is(.ring-k, .ring-n) { font-size: 13px; }
+.ring-grand .ring-v { font-size: 25px; letter-spacing: -0.4px; }
+.card-ring { padding: 14px 16px 12px; }
+.ring-figure { align-items: center; gap: 10px; }
+.ring-legend { justify-content: center; gap: 4px 10px; font-size: 12.5px; }
+.ring-legend .chart-legend-item { gap: 4px; }
 
 .pills { display: flex; gap: 8px; }
 .pill {
@@ -520,7 +551,7 @@ button.card { width: 100%; font: inherit; }
   text-align: center;
   white-space: nowrap;
 }
-.pill-wide { flex: 1.2; }
+.pill-wide { flex: 1.5; } /* « 12 h 12 dodo » */
 .pill-repas { background: var(--repas-soft); color: var(--repas-soft-ink); }
 .pill-couche { background: var(--couche-soft); color: var(--couche-soft-ink); }
 .pill-sommeil { background: var(--sommeil-soft); color: var(--sommeil-soft-ink); }

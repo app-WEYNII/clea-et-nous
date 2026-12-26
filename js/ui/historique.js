@@ -14,12 +14,13 @@ import { showToast } from './toast.js';
 import { segmented, COULEURS, CONSISTANCES } from './entries.js';
 import { socialBlock, onLongPress, openReactionPicker, openThread } from './social.js';
 import { openSouvenirView } from './journal.js';
+import { ringFigure } from './anneau.js';
 import * as store from '../store.js';
 import * as sync from '../sync.js';
 import {
   parisDay, shiftDay, dayLabel, eventsOnDay, daySummary, describeEvent, formatClock, formatDuration,
   toMs, wallTimeOnDay, teteeSetStart, teteeSetEnd, describeCouche, sleepWakings, wakingError, MINUTE,
-  isFever, parseCelsius, temperatureError, parisParts, parisWallToMs,
+  isFever, parseCelsius, temperatureError, parisParts, parisWallToMs, dayBounds, ringData,
 } from '../calc.js';
 
 const iso = (ms) => new Date(ms).toISOString();
@@ -42,11 +43,13 @@ export function openHistorique(ctx) {
     onclick: () => { day = shiftDay(day, 1); render(); },
   }, icon('suivant', 20, 2.2));
   const dateEl = h('p', { class: 'day-nav-date' });
+  const ringCard = h('section', { class: 'card card-ring' });
   const pills = h('div', { class: 'pills', 'data-testid': 'jour-resume' });
   const list = h('ol', { class: 'timeline', 'data-testid': 'timeline' });
 
   screen.body.append(
     h('div', { class: 'day-nav' }, prev, dateEl, next),
+    ringCard,
     h('section', { class: 'card card-list' }, pills, list));
 
   async function render() {
@@ -57,6 +60,9 @@ export function openHistorique(ctx) {
     next.disabled = dayIndex(day) >= dayIndex(parisDay(now)); // pas de jour futur
 
     const s = daySummary(events, day, now);
+    ringCard.replaceChildren(ringFigure(ringData(events, dayBounds(day), now), {
+      title: dayLabel(day, now), sommeilMs: s.sommeilMs, nowMs: now, events,
+    }));
     const pill = (theme, n, label, wide) => h('span', { class: `pill pill-${theme}${wide ? ' pill-wide' : ''}` }, `${n} ${label}`);
     pills.replaceChildren(
       pill('repas', s.repas, 'repas'),
