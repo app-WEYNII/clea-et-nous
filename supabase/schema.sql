@@ -201,6 +201,9 @@ alter table public.events add constraint events_croissance_check check (
 --    coalesce(…, false) : un CHECK à NULL serait ACCEPTÉ.
 --    photos : absent, JSON null ou tableau de 20 éléments au plus, chacun
 --      { id : UUID en minuscules, v : texte de 1 à 40 caractères, legende? : texte ≤ 100 ou null }.
+--      Une vidéo a deux clés de plus : type "video" (tout autre type est refusé) et duree, nombre de
+--      secondes, plus de 0 et 11 au plus (l'app coupe à 10 s) ; 5 vidéos au plus.
+--      @.type.type() d'abord : jsonpath déplie les tableaux, ["video"] == "video" serait vrai.
 --      Une sous-requête est interdite dans un CHECK : jsonb_path_query_array garde les éléments
 --      VALIDES, leur nombre doit être celui du tableau (un élément douteux n'est pas compté, donc
 --      refusé). jsonb_path_exists strict : un tableau imbriqué serait sinon déplié et accepté.
@@ -228,11 +231,14 @@ alter table public.events add constraint events_souvenir_check check (
     and (case jsonb_typeof(data->'photos')
        when 'array' then
          jsonb_array_length(data->'photos') <= 20
+         and jsonb_array_length(jsonb_path_query_array(data->'photos', '$[*] ? (@.type == "video")')) <= 5
          and not jsonb_path_exists(data->'photos', 'strict $[*] ? (@.type() != "object")')
          and jsonb_array_length(data->'photos') = jsonb_array_length(jsonb_path_query_array(data->'photos',
            '$[*] ? (@.id.type() == "string"
                     && @.id like_regex "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
                     && @.v.type() == "string" && @.v like_regex "^.{1,40}$"
+                    && (!exists(@.type)
+                        || (@.type.type() == "string" && @.type == "video" && @.duree.type() == "number" && @.duree > 0 && @.duree <= 11))
                     && (!exists(@.legende) || @.legende == null
                         || (@.legende.type() == "string" && @.legende like_regex "^.{0,100}$" flag "s")))'))
        when 'null' then true
@@ -739,6 +745,64 @@ create policy souvenirs_update on storage.objects
        and (s.created_by = (select auth.uid()) or private.is_parent(s.household_id))))
   with check (bucket_id = 'souvenirs' and exists (
     select 1 from private.souvenir_photo_event(name) s
+     where s.deleted_at is null
+       and private.is_member(s.household_id)
+       and (s.created_by = (select auth.uid()) or private.is_parent(s.household_id))));
+
+-- ---------------------------------------------------------------------
+-- 11. Storage : courtes vidéos des souvenirs (bucket PRIVÉ « souvenirs-videos »)
+--     <household_id>/<event_id>_<video_id>.mp4, compressées sur le téléphone (~3 Mo) ; MP4 seulement,
+--     plafond 6 Mo. Mêmes droits que les photos, aucune suppression. Leurs vignettes …_mini.jpg vont
+--     avec celles des photos (bucket « souvenirs »).
+-- ---------------------------------------------------------------------
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('souvenirs-videos', 'souvenirs-videos', false, 6291456, array['video/mp4'])
+on conflict (id) do update
+  set public = false, file_size_limit = 6291456, allowed_mime_types = array['video/mp4'];
+
+-- 3. Le souvenir visé par « <household_id>/<event_id>_<video_id>.mp4 », et rien d'autre.
+create or replace function private.souvenir_video_event(object_name text)
+returns table (household_id uuid, created_by uuid, deleted_at timestamptz)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select e.household_id, e.created_by, e.deleted_at
+    from public.events e
+   where object_name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.mp4$'
+     and e.id = substring(object_name from 38 for 36)::uuid
+     and e.household_id = substring(object_name from 1 for 36)::uuid
+     and e.type = 'souvenir'
+$$;
+revoke all on function private.souvenir_video_event(text) from public, anon;
+grant execute on function private.souvenir_video_event(text) to authenticated;
+
+drop policy if exists souvenirs_videos_select on storage.objects;
+create policy souvenirs_videos_select on storage.objects
+  for select to authenticated
+  using (bucket_id = 'souvenirs-videos' and exists (
+    select 1 from private.souvenir_video_event(name) s where private.is_member(s.household_id)));
+
+drop policy if exists souvenirs_videos_insert on storage.objects;
+create policy souvenirs_videos_insert on storage.objects
+  for insert to authenticated
+  with check (bucket_id = 'souvenirs-videos' and exists (
+    select 1 from private.souvenir_video_event(name) s
+     where s.deleted_at is null
+       and private.is_member(s.household_id)
+       and (s.created_by = (select auth.uid()) or private.is_parent(s.household_id))));
+
+drop policy if exists souvenirs_videos_update on storage.objects;
+create policy souvenirs_videos_update on storage.objects
+  for update to authenticated
+  using (bucket_id = 'souvenirs-videos' and exists (
+    select 1 from private.souvenir_video_event(name) s
+     where s.deleted_at is null
+       and private.is_member(s.household_id)
+       and (s.created_by = (select auth.uid()) or private.is_parent(s.household_id))))
+  with check (bucket_id = 'souvenirs-videos' and exists (
+    select 1 from private.souvenir_video_event(name) s
      where s.deleted_at is null
        and private.is_member(s.household_id)
        and (s.created_by = (select auth.uid()) or private.is_parent(s.household_id))));

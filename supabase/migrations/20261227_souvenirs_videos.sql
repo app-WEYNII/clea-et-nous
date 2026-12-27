@@ -1,8 +1,10 @@
 -- =====================================================================
--- Clea & Nous — courtes vidéos dans les souvenirs. PROPOSITION, non appliquée : attend le go de Luc,
--- après l'essai à blanc (supabase/essais/souvenirs_videos_essai_a_blanc.sql).
+-- Clea & Nous — courtes vidéos dans les souvenirs. APPLIQUÉE le 27 déc. 2026 (go de Luc), après
+-- l'essai à blanc (supabase/essais/souvenirs_videos_essai_a_blanc.sql, 40/40) et avant la mise en
+-- ligne de la v30. verif_rls : 214/214. Reprise dans schema.sql.
 --
--- Strictement additive, aucune donnée réécrite, aucun droit existant modifié :
+-- Aucune donnée réécrite, aucun droit existant modifié. Seule restriction nouvelle : une clé « type »
+-- autre que "video" dans un élément de photos est refusée (elle était ignorée ; aucun n'en avait) :
 --   1. events_souvenir_check connaît les vidéos : un élément de data.photos avec type « video » et sa
 --      durée ; 5 au plus. Photos et anciens souvenirs : exactement les mêmes règles qu'avant ;
 --   2. un nouveau bucket PRIVÉ « souvenirs-videos » (MP4, 6 Mo) ;
