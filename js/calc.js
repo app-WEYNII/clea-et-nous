@@ -732,17 +732,36 @@ export function ringTicks({ start, end }) {
 }
 
 /**
+ * Graduations : chaque heure ronde de la période, bouts compris ; strong toutes les 3 h (0h, 3h,
+ * 6h…). On avance d'une heure écoulée à la fois : 23 ou 25 intervalles aux changements d'heure.
+ * @returns {{ at: number, strong: boolean }[]}
+ */
+export function ringHours({ start, end }) {
+  const out = [];
+  for (let ms = Math.ceil(start / HOUR) * HOUR; ms <= end; ms += HOUR) {
+    out.push({ at: (ms - start) / (end - start), strong: parisParts(ms).h % 3 === 0 });
+  }
+  return out;
+}
+
+/**
  * Contenu de l'anneau pour une période.
  * - sleeps : morceaux réellement dormis (réveils retirés, bornés à la période ; un sommeil en
  *   cours va jusqu'à maintenant) ;
  * - meals, pipis, cacas : un repère à l'heure de début ; une couche mixte est dans les deux ;
- * - now : maintenant, ou null si la période est passée ; last : la dernière saisie de la période.
+ * - now : maintenant, ou null si la période est passée ; last : la dernière saisie de la période ;
+ * - feeds, wakings : tétées et réveils avec leur durée, pour la lecture au doigt (ringRead).
  * @param {{ start: number, end: number }} period
  */
 export function ringData(events, { start, end }, nowMs) {
   const at = (ms) => (ms - start) / (end - start);
   const sleeps = [];
+  const wakings = [];
   for (const p of sleepPieces(events, nowMs)) {
+    if (p.wakings && p.end > start && p.start < end) {
+      const sleep = events.find((e) => e.id === p.id);
+      for (const w of sleepWakings(events, sleep, nowMs)) wakings.push({ startMs: w.start, endMs: w.end ?? p.end, event: w.event });
+    }
     let from = p.start;
     for (const [gapStart, gapEnd] of [...p.gaps, [p.end, p.end]]) {
       const a = Math.max(from, start);
@@ -761,8 +780,14 @@ export function ringData(events, { start, end }, nowMs) {
     start,
     end,
     ticks: ringTicks({ start, end }),
+    hours: ringHours({ start, end }),
     now: nowMs >= start && nowMs < end ? at(nowMs) : null,
     sleeps,
+    wakings,
+    feeds: events
+      .filter((e) => isData(e) && e.type === 'tetee')
+      .map((event) => ({ startMs: toMs(event.started_at), endMs: event.ended_at ? toMs(event.ended_at) : nowMs, event }))
+      .filter((f) => f.endMs > start && f.startMs < end),
     meals: marks((e) => e.type === 'tetee' || e.type === 'biberon'),
     pipis: marks((e) => e.type === 'couche' && e.data?.pipi),
     cacas: marks((e) => e.type === 'couche' && e.data?.caca),
@@ -775,6 +800,102 @@ const RING_NAMES = { sommeil: 'Dodo', temperature: 'Temp.', medicament: 'Médic.
 export function ringName(e) {
   if (e?.type === 'soin') return SOIN_LABEL[e.data?.soin] || 'Soin';
   return RING_NAMES[e?.type] || TITLES[e?.type] || '';
+}
+
+// ---------- lire l'anneau au doigt ----------
+
+/** Ouverture de l'anneau : 270° parcourus dans le sens horaire, 90° ouverts en bas. */
+export const RING_SWEEP = 270;
+
+/**
+ * Position sur l'anneau (0 à 1) d'un doigt posé en (x, y), mesuré depuis le centre, y vers le bas.
+ * Dans l'ouverture du bas : le bout d'où l'on vient (previous), sinon le plus proche ; on ne saute
+ * donc pas de 24h à 0h en débordant. Tout près du centre, où l'angle ne veut plus rien dire, la
+ * position ne bouge pas.
+ */
+export function ringAt(x, y, previous = null) {
+  if (previous != null && Math.hypot(x, y) < 12) return previous;
+  const deg = (Math.atan2(x, -y) * 180) / Math.PI; // 0 = en haut
+  if (Math.abs(deg) > RING_SWEEP / 2) return (previous == null ? deg > 0 : previous >= 0.5) ? 1 : 0;
+  return (deg + RING_SWEEP / 2) / RING_SWEEP;
+}
+
+const RING_STEP = 5 * MINUTE; // un pixel vaut 3 à 5 min : l'heure lue avance de 5 en 5
+
+/** Une saisie de l'anneau en détail : { when: '14:05 → 14:27', title: 'Tétée', detail: '22 min, gauche…' }. */
+function ringLine(e, nowMs, events) {
+  const startMs = toMs(e.started_at);
+  const range = `${formatClock(startMs)} → ${e.ended_at ? formatClock(toMs(e.ended_at)) : 'en cours'}`;
+  const { title, detail } = describeEvent(e, nowMs, events);
+  if (e.type === 'tetee') return { when: range, title, detail };
+  if (e.type === 'reveil') return { when: range, title, detail: e.ended_at ? formatDuration(toMs(e.ended_at) - startMs) : detail };
+  if (e.type === 'sommeil') {
+    if (!e.ended_at) return { when: range, title, detail };
+    const st = sleepState(e, events, nowMs); // l'heure du réveil est déjà dans « when »
+    return { when: range, title, detail: [formatDuration(st.totalMs), ...(st.wakings ? [`dormi ${formatDuration(st.sleptMs)}`, plural(st.wakings, 'réveil')] : [])].join(', ') };
+  }
+  return { when: formatClock(startMs), title, detail };
+}
+
+/** Le détail court d'une saisie, sous son nom au centre : « 22 min », « 90 ml », « pipi + caca ». */
+function ringSub(e, nowMs) {
+  if (e.type === 'tetee') {
+    const st = teteeState(e, nowMs);
+    return st.running ? (st.paused ? 'en pause' : 'en cours') : formatDuration(st.totalMs);
+  }
+  if (e.type === 'biberon') return `${e.data?.ml}${NBSP}ml`;
+  return e.type === 'couche' ? describeCouche(e.data) : '';
+}
+
+/**
+ * Ce que dit l'anneau sous le doigt : à moins de snap d'un repère (repas, pipi, caca), ce repère ;
+ * sinon l'heure, et ce qui s'y passe (tétée, sommeil, réveil, rien de noté, à venir).
+ * Deux saisies à la même minute se lisent ensemble : le doigt ne pourrait pas les séparer.
+ * @param {object} ring résultat de ringData
+ * @param {number} at position du doigt, de 0 à 1 (ringAt)
+ * @param {object[]} events les mêmes events que ringData
+ * @param {number} nowMs le même « maintenant » que ringData
+ * @param {number} [snap] distance d'accroche, en fraction de l'anneau
+ * @returns {{ at: number, ms: number, clock: string, name: string, sub: string, ids: string[],
+ *             lines: { when: string, title: string, detail: string }[] }}
+ *   at : où placer le curseur ; clock, name, sub : le centre ; ids : repères accrochés ; lines : le détail
+ */
+export function ringRead(ring, at, events, nowMs, snap = 0) {
+  const { start, end } = ring;
+  const marks = [...ring.meals, ...ring.pipis, ...ring.cacas];
+  let near = null;
+  for (const m of marks) {
+    const d = Math.abs(m.at - at);
+    if (d <= snap && (!near || d < Math.abs(near.at - at))) near = m;
+  }
+  if (near) {
+    const minute = (ms) => Math.floor(ms / MINUTE);
+    const same = [...new Set(marks.filter((m) => minute(m.ms) === minute(near.ms)).map((m) => m.event))];
+    const [first, ...others] = same;
+    return {
+      at: near.at, ms: near.ms, clock: formatClock(near.ms), name: ringName(first),
+      sub: !others.length ? ringSub(first, nowMs) : others.length === 1 ? `+ ${ringName(others[0])}` : `+ ${others.length} autres`,
+      ids: same.map((e) => e.id), lines: same.map((e) => ringLine(e, nowMs, events)),
+    };
+  }
+
+  const raw = start + at * (end - start);
+  const future = raw > nowMs;
+  let ms = Math.round(raw / RING_STEP) * RING_STEP;
+  ms = future ? Math.max(ms, Math.ceil(nowMs / RING_STEP) * RING_STEP) : Math.min(ms, nowMs);
+  ms = Math.min(Math.max(ms, start), end - MINUTE); // le bout du jour se lit 23:59, pas 00:00
+  const clock = formatClock(ms);
+  const say = (name, sub, line) => ({ at: (ms - start) / (end - start), ms, clock, name, sub, ids: [], lines: [line] });
+  if (future) return say('À venir', '', { when: clock, title: 'À venir', detail: '' });
+  // Une fin est exclue (à 14:27 pile, la tétée de 14:05 à 14:27 est finie), sauf « jusqu'à maintenant ».
+  const during = (x) => x.startMs <= ms && (ms < x.endMs || (ms === nowMs && x.endMs === nowMs));
+  const feed = ring.feeds.find(during);
+  if (feed) return say('Tétée', ringSub(feed.event, nowMs), ringLine(feed.event, nowMs, events));
+  const waking = ring.wakings.find(during);
+  if (waking) return say('Réveillée', '', ringLine(waking.event, nowMs, events));
+  const sleep = ring.sleeps.find(during);
+  if (sleep) return say('Dodo', '', ringLine(events.find((e) => e.id === sleep.id), nowMs, events));
+  return say('Rien', 'de noté', { when: clock, title: 'Rien de noté', detail: '' });
 }
 
 // ---------- modification neutralisée par le serveur ----------
@@ -1627,17 +1748,22 @@ export function formatGain(kind, gain) {
 /**
  * Âge de date à date, en jours calendaires de Paris ; null sans date de naissance ou avant elle.
  * Un mois est complet le même quantième du mois suivant ou, s'il n'existe pas, le 1er d'après
- * (née le 31 janvier : 1 mois le 1er mars). Même règle partout : en-tête, journal, courbes.
+ * (née le 31 janvier : 1 mois le 1er mars). Règle du journal, des courbes et de la page du
+ * pédiatre : un souvenir ou une mesure n'a qu'une date. L'en-tête, lui, compte aussi l'heure
+ * de naissance (babyAge).
  * @returns {{ days: number, months: number, rest: number }|null}
  *   days : jours en tout ; months : mois complets ; rest : jours depuis le dernier mois complet
  */
 export function ageParts(birthMs, ms) {
-  if (birthMs == null || !Number.isFinite(birthMs)) return null;
-  const today = dayNumber(ms);
+  return birthMs == null || !Number.isFinite(birthMs) ? null : ageOnDay(birthMs, dayNumber(ms));
+}
+
+/** L'âge de date à date un jour donné (numéro de jour, voir dayNumber). */
+function ageOnDay(birthMs, today) {
   const days = today - dayNumber(birthMs);
   if (days < 0) return null;
   const b = parisParts(birthMs);
-  const p = parisParts(ms);
+  const p = parisParts(today * DAY); // minuit UTC : le même jour à Paris
   const months = (p.y - b.y) * 12 + (p.mo - b.mo) - (p.d < b.d ? 1 : 0);
   // Jour où le dernier mois s'est complété (jour 0 du mois suivant = dernier jour du mois).
   const lastOfMonth = new Date(Date.UTC(b.y, b.mo + months, 0)).getUTCDate();
@@ -1656,10 +1782,16 @@ function yearsAndMonths(months) {
 /**
  * Âge affiché sous le prénom, sur l'accueil : « premier jour », « 18 jours » (avant 1 mois),
  * « 3 mois et 19 jours », « 1 an et 2 mois ». null sans date de naissance ou avant elle.
+ * À l'heure près : un jour (donc un mois, un an) n'est complet qu'à l'heure de naissance, heure
+ * de Paris. Avant cette heure, c'est encore l'âge de la veille. L'instant du passage est calculé
+ * (et non l'horloge comparée) : la nuit où 2h30 existe deux fois, l'âge ne revient pas en arrière.
  */
 export function babyAge(birthMs, nowMs) {
-  const age = ageParts(birthMs, nowMs);
-  if (!age) return null;
+  if (birthMs == null || !(nowMs >= birthMs)) return null;
+  const b = parisParts(birthMs);
+  const t = parisDay(nowMs);
+  const passed = nowMs >= parisWallToMs(t.y, t.mo, t.d, b.h, b.mi);
+  const age = ageOnDay(birthMs, Math.max(dayNumber(birthMs), dayNumber(nowMs) - (passed ? 0 : 1)));
   if (age.days === 0) return 'premier jour';
   if (age.months < 1) return plural(age.days, 'jour');
   if (age.months >= 12) return yearsAndMonths(age.months);
@@ -1713,7 +1845,7 @@ export function buildExport({ household, members = [], babies = [], reminders = 
     .sort((a, b) => toMs(a.started_at) - toMs(b.started_at) || String(a.id).localeCompare(String(b.id)))
     .map((e) => {
       // Photos d'un souvenir (V3) : leurs légendes seulement, jamais d'image, d'id ni de chemin.
-      const { photo_path: _path, photo_v: _v, photo_legende: _legende, photos: _photos, ...data } = e.data || {};
+      const { photo_path: _path, photo_v: _v, photo_legende: _legende, photo_rang: _rang, photos: _photos, couverture: _couverture, ...data } = e.data || {};
       const photos = souvenirPhotos(e);
       if (isMemory(e) && photos.length) data.photos = photos.map((p) => ({ legende: p.legende || null }));
       return {
@@ -2072,9 +2204,13 @@ export function androidCalendarIntent(rdv, babyName = '', fallbackUrl = googleCa
 // Un souvenir (type « souvenir ») : { titre, texte?, photos? }, daté par started_at (maintenant
 // si c'est aujourd'hui, sinon midi). Il n'entre dans aucun total, ne fait pas démarrer les
 // moyennes et ne va pas sur la page du pédiatre (isMemory).
-// photos : [{ id, legende?, v }], dans l'ordre ; la 1re est la couverture. Les souvenirs d'avant
-// le 26 déc. 2026 ont une seule photo, { photo_path, photo_v } : jamais réécrite, elle se lit et
-// se modifie comme les autres (souvenirPhotos), sa légende va dans photo_legende.
+// photos : [{ id, legende?, v }], dans l'ordre choisi. Les souvenirs d'avant le 26 déc. 2026 ont une
+// seule photo, { photo_path, photo_v } : jamais réécrite, elle se lit et se modifie comme les autres
+// (souvenirPhotos), sa légende va dans photo_legende.
+// Deux clés facultatives, absentes tant qu'on n'a rien changé (aucun souvenir n'est réécrit) :
+//   couverture : id de la photo choisie (COUVERTURE_ANCIENNE pour l'ancienne photo, qui n'a pas
+//     d'id) ; absente, ou photo retirée depuis : la première ;
+//   photo_rang : place de l'ancienne photo parmi les autres (absente : en tête).
 
 export const SOUVENIR_TITRE_MAX = 100;   // mêmes bornes que events_souvenir_check
 export const SOUVENIR_TEXTE_MAX = 2000;
@@ -2104,58 +2240,97 @@ export const souvenirPhotoPath = (householdId, eventId, photoId = null) => `${ho
 /** Chemin de la vignette : le même, terminé par « _mini.jpg ». */
 export const souvenirMiniPath = (photoPath) => String(photoPath).replace(/\.jpg$/, '_mini.jpg');
 
+/** Valeur de data.couverture quand c'est l'ancienne photo (photo_path), qui n'a pas d'id. */
+export const COUVERTURE_ANCIENNE = 'photo_path';
+
 /**
- * Photos d'un souvenir, dans l'ordre et dans les deux formats ; la 1re est la couverture.
- * L'ancienne photo (photo_path) vient en tête, avec id null.
+ * Photos d'un souvenir, dans l'ordre et dans les deux formats. L'ancienne photo (photo_path) a un
+ * id null ; elle vient à sa place (photo_rang), en tête par défaut.
  * @returns {{ id: string|null, legende: string, v: string, path: string }[]}
  */
 export function souvenirPhotos(e) {
   const d = e?.data || {};
   const list = [];
-  if (d.photo_path) list.push({ id: null, legende: d.photo_legende || '', v: d.photo_v || d.photo_path, path: d.photo_path });
   for (const p of Array.isArray(d.photos) ? d.photos : []) {
     if (p?.id && p.v) list.push({ id: p.id, legende: p.legende || '', v: p.v, path: souvenirPhotoPath(e.household_id, e.id, p.id) });
+  }
+  if (d.photo_path) {
+    const rank = Number.isInteger(d.photo_rang) && d.photo_rang > 0 ? d.photo_rang : 0; // au-delà du bout : à la fin
+    list.splice(rank, 0, { id: null, legende: d.photo_legende || '', v: d.photo_v || d.photo_path, path: d.photo_path });
   }
   return list;
 }
 
+/** Photo de couverture d'un souvenir : celle choisie, sinon la première ; null sans photo. */
+export function souvenirCover(e) {
+  const list = souvenirPhotos(e);
+  return list.find((p) => (p.id || COUVERTURE_ANCIENNE) === e.data.couverture) || list[0] || null;
+}
+
 /**
- * data d'un souvenir avec cette liste de photos (l'inverse de souvenirPhotos). L'ancienne photo
- * reste où elle est : photo_path et photo_v ne sont retirés que si elle n'est plus dans la liste.
+ * data d'un souvenir avec cette liste de photos et cette couverture (l'inverse de souvenirPhotos et
+ * souvenirCover). L'ancienne photo reste où elle est : photo_path et photo_v ne sont retirés que si
+ * elle n'est plus dans la liste. couverture et photo_rang ne sont écrits que s'ils disent autre
+ * chose que le cas normal (la première photo ; l'ancienne en tête).
+ * @param {object[]} list photos dans l'ordre
+ * @param {object|null} [cover] photo de couverture (un élément de list)
  */
-export function withPhotos(data, list) {
-  const { photos: _photos, photo_legende: _legende, ...rest } = data || {};
+export function withPhotos(data, list, cover = null) {
+  const { photos: _photos, photo_legende: _legende, photo_rang: _rang, couverture: _couverture, ...rest } = data || {};
   // Coupée par caractère entier : un émoji coupé en deux serait refusé par la base.
   const text = (p) => [...String(p.legende || '').trim()].slice(0, SOUVENIR_LEGENDE_MAX).join('');
   const old = list.find((p) => !p.id);
   if (!old) {
     delete rest.photo_path;
     delete rest.photo_v;
-  } else if (text(old)) rest.photo_legende = text(old);
+  } else {
+    if (text(old)) rest.photo_legende = text(old);
+    if (list.indexOf(old) > 0) rest.photo_rang = list.indexOf(old);
+  }
+  if (cover && list.findIndex((p) => p.path === cover.path) > 0) rest.couverture = cover.id || COUVERTURE_ANCIENNE;
   const photos = list.filter((p) => p.id).map((p) => (text(p) ? { id: p.id, legende: text(p), v: p.v } : { id: p.id, v: p.v }));
   return photos.length ? { ...rest, photos } : rest;
 }
 
 /**
  * Photos à enregistrer quand le souvenir a changé ailleurs pendant la saisie : la liste saisie,
- * sans les photos retirées depuis un autre téléphone, et avec celles qui y ont été ajoutées.
+ * sans les photos retirées depuis un autre téléphone, et avec celles qui y ont été ajoutées, à la
+ * fin. L'ordre choisi ici est gardé ; si on n'y a pas touché ici, c'est celui choisi ailleurs.
  * @param {object[]} edited liste à l'écran
  * @param {object[]} opened liste à l'ouverture de la saisie
  * @param {object[]} latest liste actuelle (dernière synchro)
  */
 export function mergePhotos(edited, opened, latest) {
-  const has = (list, p) => list.some((x) => x.path === p.path);
-  return [
-    ...edited.filter((p) => !has(opened, p) || has(latest, p)),
-    ...latest.filter((p) => !has(opened, p) && !has(edited, p)),
-  ];
+  const rank = (list, p) => list.findIndex((x) => x.path === p.path);
+  const has = (list, p) => rank(list, p) >= 0;
+  const mine = edited.filter((p) => !has(opened, p) || has(latest, p));
+  // Ordre inchangé ici : les photos d'origine dans leur ordre, puis seulement celles ajoutées ici.
+  if (opened.filter((p) => has(edited, p)).every((p, i) => edited[i].path === p.path)) {
+    const there = (p) => (has(latest, p) ? rank(latest, p) : Infinity);
+    mine.sort((a, b) => (there(a) === there(b) ? 0 : there(a) - there(b))); // tri stable
+  }
+  return [...mine, ...latest.filter((p) => !has(opened, p) && !has(edited, p))];
+}
+
+/**
+ * Couverture à enregistrer, dans la même situation : celle choisie ici ou, si on n'y a pas touché
+ * ici, celle choisie ailleurs. null si cette photo n'est plus là : la première la remplace.
+ * @param {object|null} edited couverture à l'écran
+ * @param {object|null} opened couverture à l'ouverture de la saisie
+ * @param {object|null} latest couverture actuelle (dernière synchro)
+ * @param {object[]} list photos à enregistrer (mergePhotos)
+ */
+export function mergeCover(edited, opened, latest, list) {
+  const chosen = edited?.path === opened?.path ? latest : edited;
+  return list.find((p) => p.path === chosen?.path) || null;
 }
 
 /**
  * Âge écrit en toutes lettres pour le journal, en jours calendaires de Paris :
  * « Jour de sa naissance », « 5 jours » (moins de 2 semaines), « 3 semaines » (moins de
  * 2 mois), « 4 mois », « 1 an », « 1 an et 3 mois ». null sans date de naissance ou avant elle.
- * Les mois se comptent de date à date (ageParts).
+ * Les mois se comptent de date à date (ageParts), sans l'heure de naissance : un souvenir n'a pas
+ * d'heure (midi par défaut).
  */
 export function ageLong(birthMs, ms) {
   const age = ageParts(birthMs, ms);

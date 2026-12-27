@@ -8,7 +8,7 @@ import {
   parisWallToMs, summary24h, daySummary, parisDay, mealStats, whoDidWhat, firstEventMs, describeEvent,
   canReply, isMemory, isEntry, eventsOnDay, weekReport, buildExport, calendarMarks, calendarDay,
   ageLong, memoryFeed, memoryDateLabel, souvenirError, souvenirPhotoPath, souvenirMiniPath, fitWithin, formatBytes,
-  souvenirPhotos, withPhotos, mergePhotos, SOUVENIR_SUGGESTIONS,
+  souvenirPhotos, souvenirCover, withPhotos, mergePhotos, mergeCover, COUVERTURE_ANCIENNE, SOUVENIR_SUGGESTIONS,
 } from '../js/calc.js';
 
 const iso = (ms) => new Date(ms).toISOString();
@@ -133,7 +133,7 @@ describe('photos : ancien et nouveau format', () => {
   }, { id: 'ev', household_id: 'hh' });
   const ancien = souvenir(at(12, 10), { titre: 'Premier bain', photo_path: 'hh/old.jpg', photo_v: 'v0', commentaire: 'x' }, { id: 'old', household_id: 'hh' });
 
-  test('nouveau format : dans l\'ordre, la 1re en couverture', () => {
+  test('nouveau format : dans l\'ordre', () => {
     assert.deepEqual(souvenirPhotos(neuf), [
       { id: 'p1', legende: 'Grand-père', v: 'v1', path: 'hh/ev_p1.jpg' },
       { id: 'p2', legende: '', v: 'v2', path: 'hh/ev_p2.jpg' },
@@ -157,7 +157,7 @@ describe('photos : ancien et nouveau format', () => {
     assert.deepEqual(withPhotos(ancien.data, souvenirPhotos(ancien)), ancien.data);
   });
 
-  test('ancien souvenir : légende et photos ajoutées, photo_path et photo_v intacts, toujours en couverture', () => {
+  test('ancien souvenir : légende et photos ajoutées, photo_path et photo_v intacts, toujours en tête', () => {
     const [old] = souvenirPhotos(ancien);
     const data = withPhotos(ancien.data, [{ ...old, legende: ' Au lavabo ' }, { id: 'p9', legende: 'Mamie', v: 'v9', path: 'hh/old_p9.jpg', full: 1, mini: 1, preview: 'blob:x' }]);
     assert.deepEqual(data, {
@@ -177,6 +177,102 @@ describe('photos : ancien et nouveau format', () => {
     const [p] = souvenirPhotos(neuf);
     assert.deepEqual(withPhotos({}, [{ ...p, legende: '   ' }]), { photos: [{ id: 'p1', v: 'v1' }] });
     assert.equal(withPhotos({}, [{ ...p, legende: 'a'.repeat(120) }]).photos[0].legende.length, 100);
+  });
+
+  // ---------- couverture et ordre ----------
+  const ids = (list) => list.map((p) => p.id || 'ancienne');
+  const mixte = { ...ancien, data: { ...ancien.data, photo_legende: 'Au lavabo', photos: [{ id: 'p1', v: 'v1' }, { id: 'p2', legende: 'Mamie', v: 'v2' }] } };
+  const relire = (e, data) => ({ ...e, data });
+
+  test('couverture : la première par défaut ; celle choisie, à sa place dans l\'ordre', () => {
+    assert.equal(souvenirCover(neuf).id, 'p1');
+    assert.equal(souvenirCover(ancien).path, 'hh/old.jpg');
+    const list = souvenirPhotos(neuf);
+    const data = withPhotos(neuf.data, list, list[2]);
+    assert.deepEqual(data, { ...neuf.data, couverture: 'p3' });
+    assert.equal(souvenirCover(relire(neuf, data)).legende, 'Tata');
+    assert.deepEqual(ids(souvenirPhotos(relire(neuf, data))), ['p1', 'p2', 'p3']); // l'ordre ne bouge pas
+    assert.deepEqual(withPhotos(data, list, list[0]), neuf.data); // de nouveau la première : plus de clé
+  });
+
+  test('couverture et ordre sont indépendants : la photo choisie le reste quand on la déplace', () => {
+    const [a, b, c] = souvenirPhotos(neuf);
+    const data = withPhotos(neuf.data, [c, b, a], a);
+    assert.deepEqual(data.photos.map((p) => p.id), ['p3', 'p2', 'p1']);
+    assert.equal(data.couverture, 'p1');
+    assert.equal(souvenirCover(relire(neuf, data)).id, 'p1');
+  });
+
+  test('couverture retirée, inconnue ou abîmée : la première la remplace', () => {
+    const [a, b, c] = souvenirPhotos(neuf);
+    const data = withPhotos({ ...neuf.data, couverture: 'p3' }, [b, a], c); // p3 n'est plus dans la liste
+    assert.equal(data.couverture, undefined);
+    assert.equal(souvenirCover(relire(neuf, data)).id, 'p2');
+    for (const couverture of ['disparue', COUVERTURE_ANCIENNE, null, 3, {}]) {
+      assert.equal(souvenirCover(relire(neuf, { ...neuf.data, couverture })).id, 'p1', String(couverture));
+    }
+    assert.equal(souvenirCover(souvenir(at(12, 10))), null);
+    assert.equal(souvenirCover(null), null);
+  });
+
+  test("l'ancienne photo se déplace et devient couverture, sans que photo_path ni photo_v changent", () => {
+    const [old, p1, p2] = souvenirPhotos(mixte);
+    assert.deepEqual(ids([old, p1, p2]), ['ancienne', 'p1', 'p2']); // en tête par défaut
+    const milieu = withPhotos(mixte.data, [p1, old, p2], old);
+    assert.deepEqual(milieu, { ...mixte.data, photo_rang: 1, couverture: COUVERTURE_ANCIENNE });
+    assert.deepEqual(ids(souvenirPhotos(relire(mixte, milieu))), ['p1', 'ancienne', 'p2']);
+    assert.equal(souvenirCover(relire(mixte, milieu)).path, 'hh/old.jpg');
+    const fin = withPhotos(milieu, [p2, p1, old], p1);
+    assert.deepEqual([fin.photo_rang, fin.couverture, fin.photo_path, fin.photo_v], [2, 'p1', 'hh/old.jpg', 'v0']);
+    assert.deepEqual(souvenirPhotos(relire(mixte, fin)).map((p) => p.legende), ['Mamie', '', 'Au lavabo']);
+    assert.deepEqual(withPhotos(fin, [old, p1, p2], old), mixte.data); // remise en tête : comme avant
+  });
+
+  test("l'ancienne photo retirée emporte sa place ; une place abîmée ne casse rien", () => {
+    const [old, p1, p2] = souvenirPhotos(mixte);
+    const data = withPhotos({ ...mixte.data, photo_rang: 1 }, [p1, p2], p1);
+    assert.deepEqual(data, { titre: 'Premier bain', commentaire: 'x', photos: mixte.data.photos });
+    for (const [photo_rang, want] of [[99, ['p1', 'p2', 'ancienne']], [-1, ids([old, p1, p2])], ['1', ids([old, p1, p2])], [null, ids([old, p1, p2])], [1.5, ids([old, p1, p2])]]) {
+      assert.deepEqual(ids(souvenirPhotos(relire(mixte, { ...mixte.data, photo_rang }))), want, String(photo_rang));
+    }
+    assert.deepEqual(ids(souvenirPhotos(relire(neuf, { ...neuf.data, photo_rang: 1 }))), ['p1', 'p2', 'p3']); // sans ancienne photo
+  });
+
+  test('souvenirs existants, enregistrés sans rien changer : les mêmes données, dans les deux formats', () => {
+    for (const e of [ancien, neuf, mixte, relire(neuf, { ...neuf.data, couverture: 'p2' }), relire(mixte, { ...mixte.data, photo_rang: 2, couverture: COUVERTURE_ANCIENNE })]) {
+      assert.deepEqual(withPhotos(e.data, souvenirPhotos(e), souvenirCover(e)), e.data);
+    }
+  });
+
+  test('ordre : celui choisi ici est gardé ; les photos ajoutées ailleurs vont à la fin', () => {
+    const P = (id) => ({ id, legende: '', v: id, path: `hh/ev_${id}.jpg` });
+    const [a, b, c, n, z] = ['a', 'b', 'c', 'n', 'z'].map(P);
+    const opened = [a, b, c];
+    assert.deepEqual(ids(mergePhotos([c, a, b], opened, [a, b, c, z])), ['c', 'a', 'b', 'z']);
+    assert.deepEqual(ids(mergePhotos([c, a, b], opened, [z, b, a, c])), ['c', 'a', 'b', 'z']); // réordonné des deux côtés : ici gagne
+    assert.deepEqual(ids(mergePhotos([c, n, a, b], opened, [a, b, z])), ['n', 'a', 'b', 'z']);  // c retirée ailleurs
+    assert.deepEqual(ids(mergePhotos([n, a, b, c], opened, [b, a, c])), ['n', 'a', 'b', 'c']);  // n placée devant : un ordre choisi ici
+  });
+
+  test("ordre pas touché ici : celui choisi entre-temps sur l'autre téléphone reste", () => {
+    const P = (id, legende = '') => ({ id, legende, v: id, path: `hh/ev_${id}.jpg` });
+    const opened = [P('a'), P('b'), P('c')];
+    const list = mergePhotos([P('a', 'Papi'), P('c'), P('n')], opened, [P('c'), P('z'), P('b'), P('a')]);
+    assert.deepEqual(ids(list), ['c', 'a', 'n', 'z']);
+    assert.equal(list[1].legende, 'Papi'); // la légende écrite ici
+  });
+
+  test("couverture : celle choisie ici, sinon celle choisie ailleurs ; retirée : la première", () => {
+    const P = (id) => ({ id, legende: '', v: id, path: `hh/ev_${id}.jpg` });
+    const [a, b, c] = ['a', 'b', 'c'].map(P);
+    const cover = (edited, opened, latest, list = [a, b, c]) => mergeCover(edited, opened, latest, list)?.id ?? null;
+    assert.equal(cover(b, a, a), 'b');
+    assert.equal(cover(b, a, c), 'b');       // choisie des deux côtés : ici gagne
+    assert.equal(cover(a, a, c), 'c');       // pas touchée ici
+    assert.equal(cover({ ...a }, a, a), 'a');
+    assert.equal(cover(b, a, a, [a, c]), null); // retirée ailleurs entre-temps
+    assert.equal(cover(a, null, null, [a]), 'a'); // nouveau souvenir
+    assert.equal(cover(null, null, null, []), null);
   });
 
   test('modifié ailleurs pendant la saisie : photos ajoutées gardées, photos retirées respectées', () => {
@@ -225,8 +321,8 @@ describe('un souvenir n\'entre dans aucun total', () => {
   });
 
   test('export : le texte et les légendes oui ; ni image, ni id, ni chemin de photo', () => {
-    const avant = souvenir(at(12, 11), { titre: 'Premier bain', texte: 'Il adore', photo_path: 'hh/x.jpg', photo_v: '2026-12-12', photo_legende: 'Au lavabo' });
-    const noel = souvenir(at(12, 12), { titre: 'Premier Noël', photos: [{ id: 'id-secret', legende: 'Grand-père', v: 'cle' }, { id: 'id-2', v: 'cle-2' }] }, { household_id: 'hh' });
+    const avant = souvenir(at(12, 11), { titre: 'Premier bain', texte: 'Il adore', photo_path: 'hh/x.jpg', photo_v: '2026-12-12', photo_legende: 'Au lavabo', photo_rang: 1, couverture: 'photo_path' });
+    const noel = souvenir(at(12, 12), { titre: 'Premier Noël', photos: [{ id: 'id-secret', legende: 'Grand-père', v: 'cle' }, { id: 'id-2', v: 'cle-2' }], couverture: 'id-2' }, { household_id: 'hh' });
     const sans = souvenir(at(12, 13), { titre: 'Sans photo' });
     const out = buildExport({ household: null, events: [avant, noel, sans], nowMs: NOW });
     assert.deepEqual(out.saisies.map((x) => x.data), [
@@ -235,7 +331,7 @@ describe('un souvenir n\'entre dans aucun total', () => {
       { titre: 'Sans photo' },
     ]);
     assert.equal(out.saisies[0].type, 'souvenir');
-    assert.doesNotMatch(JSON.stringify(out), /id-secret|id-2|cle|\.jpg|photo_/);
+    assert.doesNotMatch(JSON.stringify(out), /id-secret|id-2|cle|\.jpg|photo_|couverture/);
     assert.equal(noel.data.photos[0].id, 'id-secret'); // la saisie d'origine n'est pas modifiée
   });
 

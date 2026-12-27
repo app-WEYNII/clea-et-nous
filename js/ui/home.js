@@ -12,7 +12,7 @@ import {
   awakeMs, nightBounds, nightWakings, parisDay, dayBounds, plural, isEntry, sleepState, HOUR,
   dueReminders, isFever, healthCard, healthCardText, babyAge, ringData,
 } from '../calc.js';
-import { ringButton, ringKey } from './anneau.js';
+import { ringButton, ringKey, ringIsRead } from './anneau.js';
 import { openSante, giveMedication, skipReminder } from './sante.js';
 import { openCouche, openBiberon, openPlus } from './entries.js';
 import { openTetee, openTeteeScreen, openManualTetee, SEIN, SEIN_NOM } from './tetee.js';
@@ -107,11 +107,17 @@ async function refresh() {
   const sleeping = ongoing(events, 'sommeil');
 
   updateHeader(now);
-  cards.replaceChildren(
+  const fresh = [
     running ? runningCard(running) : mealCard(events, now),
     h('div', { class: 'card-pair' }, sleepCard(events, now, sleeping), coucheCard(events, now)),
     santeCard(events, now),
-    todayCard(events, now));
+    todayCard(events, now),
+  ];
+  // Un doigt lit l'anneau : sa carte reste en place (la retirer, même un instant, couperait le
+  // geste) et les autres se mettent à jour autour. Elle suit à la fin de la lecture (onEnd).
+  if (ringIsRead(cards)) {
+    [...cards.children].forEach((card, i) => { if (!ringIsRead(card)) card.replaceWith(fresh[i]); });
+  } else cards.replaceChildren(...fresh);
   updateBar(Boolean(running), Boolean(sleeping));
   sleepingNow = sleeping ? { sleep: sleeping, events } : null;
   root.querySelector('.sleep-banner-slot').replaceChildren(...(sleeping ? [sleepBanner(sleeping)] : []));
@@ -456,7 +462,8 @@ function recentText(e, now, events) {
 
 /**
  * L'anneau et ses compteurs, sur la même période : le jour depuis minuit, ou, pendant la plage
- * nuit, la nuit du début à la fin. Un tap n'importe où dans la carte ouvre la Journée.
+ * nuit, la nuit du début à la fin. Un tap n'importe où dans la carte ouvre la Journée ; un
+ * glissement sur l'anneau lit les heures.
  */
 function todayCard(events, now) {
   const { night_start: ns, night_end: ne } = ctx.household;
@@ -478,7 +485,7 @@ function todayCard(events, now) {
 
   return h('section', { class: 'card card-today', 'aria-labelledby': 'today-title', onclick: () => openHistorique(ctx) },
     h('div', { class: 'today-main' },
-      ...ringButton(ringData(events, period, now), { title, sommeilMs: s.sommeilMs, nowMs: now, events }),
+      ...ringButton(ringData(events, period, now), { title, sommeilMs: s.sommeilMs, nowMs: now, events, onEnd: refresh }),
       h('div', { class: 'today-side' },
         h('div', { class: 'today-head' },
           h('h2', { class: 'today-title', id: 'today-title' }, title),

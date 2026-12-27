@@ -3,12 +3,14 @@
 // - Saisie depuis « + › Souvenir » (tous les rôles, garde comprise) : premières fois proposées
 //   en un tap, date du jour par défaut (jamais dans le futur), photos choisies ensemble dans la
 //   galerie puis compressées une par une sur le téléphone. On peut en ajouter plus tard.
+// - Les photos se rangent en glissant leur poignée (un tap dessus : « Monter / Descendre ») ; la
+//   couverture se choisit à part, et reste la même photo quand on change l'ordre.
 // - Fil depuis « + › Journal » : du plus récent au plus ancien, groupé par mois, l'âge de Cléa
-//   à chaque souvenir (« 3 semaines »), la 1re photo en couverture et « 6 photos ».
+//   à chaque souvenir (« 3 semaines »), la photo de couverture et « 6 photos ».
 // - Un souvenir s'ouvre avec ses photos (en grille, légende dessous ; un tap : plein écran, on
 //   passe de l'une à l'autre en balayant), son texte et ses échanges (réactions, réponses).
 // Les souvenirs d'avant (une seule photo, photo_path) passent par les mêmes fonctions :
-// souvenirPhotos et withPhotos (calc.js).
+// souvenirPhotos, souvenirCover et withPhotos (calc.js).
 // Droits (serveur, règle générale du trigger) : la garde ne modifie que ses souvenirs ;
 // sur ceux des autres, elle commente, répond et réagit.
 
@@ -19,13 +21,15 @@ import { openScreen } from './screen.js';
 import { showToast } from './toast.js';
 import { openThread, onLongPress, openReactionPicker } from './social.js';
 import { openPhotoViewer } from './photo-viewer.js';
+import { dragRow, shiftRow } from './ranger.js';
 import { record } from './entries.js';
 import { measureMs, dateValue } from './croissance.js';
 import * as sync from '../sync.js';
 import * as store from '../store.js';
 import * as souvenirs from '../souvenirs.js';
 import {
-  toMs, ageLong, memoryFeed, memoryDateLabel, souvenirError, souvenirPhotoPath, souvenirPhotos, withPhotos, mergePhotos,
+  toMs, ageLong, memoryFeed, memoryDateLabel, souvenirError, souvenirPhotoPath,
+  souvenirPhotos, souvenirCover, withPhotos, mergePhotos, mergeCover, COUVERTURE_ANCIENNE,
   reactionsOf, repliesOf, plural, formatBytes,
   SOUVENIR_SUGGESTIONS, SOUVENIR_TITRE_MAX, SOUVENIR_TEXTE_MAX, SOUVENIR_PHOTOS_MAX, SOUVENIR_LEGENDE_MAX,
 } from '../calc.js';
@@ -49,7 +53,7 @@ function whenLine(ctx, e) {
  */
 function photoFrame(photo, { kind = 'mini', cls = 'souvenir-thumb', onTap = null, alt = '' } = {}) {
   const el = h(onTap ? 'button' : 'span', {
-    class: `${cls} souvenir-photo-wait`, 'data-testid': onTap ? 'souvenir-photo' : 'souvenir-vignette',
+    class: `${cls} souvenir-photo-wait`, 'data-testid': onTap ? 'souvenir-photo' : 'souvenir-vignette', 'data-photo': photo.id || COUVERTURE_ANCIENNE,
     ...(onTap ? { type: 'button', 'aria-label': `Voir en grand : ${alt}`, disabled: true } : { 'aria-hidden': 'true' }),
   }, icon('photo', kind === 'full' ? 28 : 22));
   let tries = 0;
@@ -162,11 +166,17 @@ export function openSouvenir(ctx, existing = null) {
 
   // Photos : celles du souvenir (déjà enregistrées), puis les nouvelles ({ full, mini, preview }).
   const opened = souvenirPhotos(existing);
+  const openedCover = souvenirCover(existing);
   let photos = opened.map((p) => ({ ...p }));
+  let cover = photos.find((p) => p.path === openedCover?.path) || null; // toujours une photo précise, dès qu'il y en a une
   const fileInput = h('input', {
     type: 'file', accept: 'image/*', multiple: true, class: 'sr-only', tabindex: '-1', 'aria-hidden': 'true', 'data-testid': 'souvenir-photo-input',
   });
   const photoList = h('ul', { class: 'souvenir-photo-list', 'data-testid': 'souvenir-photo-liste' });
+  const rows = new Map(); // ligne → { p, update(place, nombre) }
+  let preparing = false;  // des photos choisies sont en cours de compression
+  const orderHint = h('p', { class: 'field-hint', 'data-testid': 'souvenir-photo-aide' }, 'Glisse la poignée pour changer l’ordre. La couverture s’affiche dans le journal.');
+  const moved = h('p', { class: 'sr-only', role: 'status' });
   const progress = h('p', { class: 'sheet-note', role: 'status', hidden: true, 'data-testid': 'souvenir-photo-preparation' });
   const pick = h('button', {
     type: 'button', class: 'btn btn-neutral btn-wide', 'data-testid': 'souvenir-photo-choisir', onclick: () => fileInput.click(),
@@ -174,11 +184,31 @@ export function openSouvenir(ctx, existing = null) {
   const error = h('p', { class: 'form-error', role: 'alert', 'data-testid': 'souvenir-erreur' });
   const save = h('button', { type: 'button', class: 'btn btn-primary btn-wide', 'data-testid': 'souvenir-save' }, 'Enregistrer');
 
-  function updatePick() {
+  /** Après tout changement : l'ordre est celui des lignes ; la couverture retirée laisse sa place à la première. */
+  function updatePhotos() {
+    const list = [...photoList.children];
+    photos = list.map((row) => rows.get(row).p);
+    if (!photos.includes(cover)) cover = photos[0] || null;
+    list.forEach((row, i) => rows.get(row).update(i, list.length));
+    orderHint.hidden = photos.length < 2;
     pick.lastChild.textContent = photos.length ? 'Ajouter d’autres photos' : 'Ajouter des photos';
-    pick.hidden = photos.length >= SOUVENIR_PHOTOS_MAX;
+    pick.hidden = preparing || photos.length >= SOUVENIR_PHOTOS_MAX;
   }
-  /** Une photo de la saisie : vignette, légende, retirer. */
+  /** « Monter / Descendre » sous une seule ligne à la fois (null : aucune). */
+  function showMoves(row) {
+    for (const x of photoList.children) {
+      const open = x === row;
+      x.querySelector('.souvenir-photo-moves').hidden = !open;
+      x.querySelector('.souvenir-poignee').setAttribute('aria-expanded', String(open));
+    }
+  }
+  function move(row, step) {
+    if (!shiftRow(row, step)) return;
+    updatePhotos();
+    row.scrollIntoView({ block: 'nearest' });
+    moved.textContent = `Photo ${photos.indexOf(rows.get(row).p) + 1} sur ${photos.length}`;
+  }
+  /** Une photo de la saisie : poignée, vignette, légende, couverture, retirer ; seule, ni poignée ni couverture. */
   function photoRow(p) {
     const legende = h('input', {
       type: 'text', class: 'input', maxlength: String(SOUVENIR_LEGENDE_MAX), autocomplete: 'off', enterkeyhint: 'done',
@@ -186,21 +216,58 @@ export function openSouvenir(ctx, existing = null) {
       oninput: () => { p.legende = legende.value; },
     });
     legende.value = p.legende;
+    const handle = h('button', {
+      type: 'button', class: 'souvenir-poignee', 'aria-expanded': 'false', 'data-testid': 'souvenir-poignee',
+      onclick: () => showMoves(moves.hidden ? row : null),
+      onkeydown: (ev) => {
+        const step = { ArrowUp: -1, ArrowDown: 1 }[ev.key];
+        if (step) { ev.preventDefault(); move(row, step); }
+      },
+    }, icon('poignee', 22, 3));
+    const coverBtn = h('button', {
+      type: 'button', class: 'souvenir-couverture', 'data-testid': 'souvenir-couverture',
+      onclick: () => { cover = p; updatePhotos(); },
+    }, icon('valider', 16, 2.6), 'Couverture');
+    const step = (n, label, testid) => h('button', {
+      type: 'button', class: 'btn btn-neutral', 'data-testid': testid, onclick: () => move(row, n),
+    }, label);
+    const up = step(-1, 'Monter', 'souvenir-monter');
+    const down = step(1, 'Descendre', 'souvenir-descendre');
+    const moves = h('div', { class: 'souvenir-photo-moves', hidden: true }, up, down);
     const row = h('li', { class: 'souvenir-photo-row', 'data-testid': 'souvenir-photo-ligne' },
+      handle,
       p.preview
-        ? h('span', { class: 'souvenir-thumb' }, h('img', { src: p.preview, alt: 'Aperçu de la photo', class: 'souvenir-img', 'data-testid': 'souvenir-apercu' }))
+        ? h('span', { class: 'souvenir-thumb' }, h('img', { src: p.preview, alt: 'Aperçu de la photo', class: 'souvenir-img', draggable: 'false', 'data-testid': 'souvenir-apercu' }))
         : photoFrame(p),
-      legende,
-      h('button', {
-        type: 'button', class: 'round-btn souvenir-photo-off', 'aria-label': 'Retirer cette photo', 'data-testid': 'souvenir-photo-retirer',
-        onclick: () => {
-          if (p.preview) URL.revokeObjectURL(p.preview);
-          photos = photos.filter((x) => x !== p);
-          row.remove();
-          error.textContent = '';
-          updatePick();
-        },
-      }, icon('fermer', 18, 2.2)));
+      h('div', { class: 'souvenir-photo-fields' },
+        legende,
+        h('div', { class: 'souvenir-photo-actions' },
+          coverBtn,
+          h('button', {
+            type: 'button', class: 'round-btn souvenir-photo-off', 'aria-label': 'Retirer cette photo', 'data-testid': 'souvenir-photo-retirer',
+            onclick: () => {
+              if (p.preview) URL.revokeObjectURL(p.preview);
+              rows.delete(row);
+              row.remove();
+              error.textContent = '';
+              updatePhotos();
+            },
+          }, icon('fermer', 18, 2.2)))),
+      moves);
+    dragRow(handle, row, { onStart: () => showMoves(null), onDrop: updatePhotos });
+    rows.set(row, {
+      p,
+      update: (i, n) => {
+        handle.hidden = n < 2;
+        coverBtn.hidden = n < 2;
+        if (n < 2) moves.hidden = true;
+        handle.setAttribute('aria-label', `Déplacer la photo ${i + 1} sur ${n}`);
+        coverBtn.setAttribute('aria-pressed', String(p === cover));
+        coverBtn.setAttribute('aria-label', p === cover ? 'Photo de couverture' : 'Mettre cette photo en couverture');
+        up.disabled = i === 0;
+        down.disabled = i === n - 1;
+      },
+    });
     return row;
   }
   // Une par une : le téléphone ne garde qu'une image entière en mémoire à la fois.
@@ -213,7 +280,8 @@ export function openSouvenir(ctx, existing = null) {
     if (files.length < chosen.length) problems.push(`${SOUVENIR_PHOTOS_MAX} photos au plus : ${plural(chosen.length - files.length, 'photo laissée', 'photos laissées')} de côté.`);
     error.textContent = '';
     save.disabled = true;
-    pick.hidden = true;
+    preparing = true;
+    updatePhotos();
     progress.hidden = false;
     let failed = 0;
     for (const [i, file] of files.entries()) {
@@ -226,8 +294,8 @@ export function openSouvenir(ctx, existing = null) {
           id: photoId, path: souvenirPhotoPath(ctx.householdId, id, photoId), legende: '', v: new Date().toISOString(),
           full, mini, preview: URL.createObjectURL(mini),
         };
-        photos.push(p);
         photoList.append(photoRow(p));
+        updatePhotos();
       } catch (err) {
         console.warn('Photo illisible', err);
         failed++;
@@ -237,10 +305,11 @@ export function openSouvenir(ctx, existing = null) {
     error.textContent = problems.join(' ');
     progress.hidden = true;
     save.disabled = false;
-    updatePick();
+    preparing = false;
+    updatePhotos();
   });
   photoList.append(...photos.map(photoRow));
-  updatePick();
+  updatePhotos();
 
   save.addEventListener('click', async () => {
     const t = titre.value.trim();
@@ -257,7 +326,7 @@ export function openSouvenir(ctx, existing = null) {
     const latest = existing ? ((await store.getEvent(id)) || existing) : null;
     const list = mergePhotos(photos, opened, souvenirPhotos(latest));
     if (list.length > SOUVENIR_PHOTOS_MAX) { error.textContent = `${SOUVENIR_PHOTOS_MAX} photos au plus : d'autres ont été ajoutées depuis un autre téléphone.`; return; }
-    const data = withPhotos({ ...(latest?.data || {}), titre: t }, list);
+    const data = withPhotos({ ...(latest?.data || {}), titre: t }, list, mergeCover(cover, openedCover, souvenirCover(latest), list));
     if (x) data.texte = x; else delete data.texte;
     save.disabled = true; // un seul enregistrement, même en tapant deux fois
     // Les photos attendent AVANT la ligne : ce téléphone les affiche tout de suite, elles partent ensuite.
@@ -281,7 +350,7 @@ export function openSouvenir(ctx, existing = null) {
     h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Titre'), titre),
     h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Date'), date),
     h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Texte (facultatif)'), texte),
-    h('div', { class: 'field' }, h('p', { class: 'field-label' }, 'Photos (facultatives, la première sert de couverture)'), photoList, progress, pick, fileInput),
+    h('div', { class: 'field' }, h('p', { class: 'field-label' }, 'Photos (facultatives)'), orderHint, photoList, moved, progress, pick, fileInput),
     error,
     save,
   ].filter(Boolean));
@@ -342,7 +411,7 @@ function card(ctx, e, events) {
     'aria-label': `${d.titre}, ${whenLine(ctx, e)}${photos.length ? `, ${plural(photos.length, 'photo')}` : ''}`,
     onclick: () => openSouvenirView(ctx, e),
   },
-  photos.length ? photoFrame(photos[0]) : h('span', { class: 'souvenir-thumb souvenir-thumb-empty', 'aria-hidden': 'true' }, icon('etoile', 22)),
+  photos.length ? photoFrame(souvenirCover(e)) : h('span', { class: 'souvenir-thumb souvenir-thumb-empty', 'aria-hidden': 'true' }, icon('etoile', 22)),
   h('span', { class: 'souvenir-main' },
     h('span', { class: 'souvenir-title', 'data-testid': 'souvenir-titre-affiche' }, d.titre || 'Souvenir'),
     h('span', { class: 'souvenir-meta', 'data-testid': 'souvenir-quand' }, whenLine(ctx, e)),

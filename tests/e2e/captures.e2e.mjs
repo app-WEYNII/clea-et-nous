@@ -6,7 +6,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitStatus, checkLayout, checkNoWhite,
+  setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitStatus, checkLayout, checkNoWhite, finger, ringPoint,
   TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
 
@@ -85,6 +85,22 @@ async function shot(page, file, label, theme) {
   if (theme === 'nuit') await checkNoWhite(page, label);
 }
 
+/** Un doigt lit l'anneau (tenu pendant la capture), sur le repère de la dernière couche. */
+async function shotReading(page, root, r, ...args) {
+  await page.evaluate((s) => document.querySelector(`${s} svg.ring`).scrollIntoView({ block: 'center' }), root);
+  const k = await page.evaluate((s) => {
+    const deg = document.querySelector(`${s} [data-ring=pipi]`)?.getAttribute('transform').match(/-?[\d.]+/)[0];
+    return deg == null ? 0.3 : (Number(deg) + 135) / 270;
+  }, root);
+  const f = await finger(page);
+  await f.down(...await ringPoint(page, root, Math.max(0, k - 0.06), r));
+  await f.to(...await ringPoint(page, root, k, r));
+  await page.waitForSelector(`${root} svg.ring[data-lecture]`, { timeout: TIMEOUT });
+  await shot(page, ...args);
+  await f.up();
+  await page.waitForSelector(`${root} svg.ring:not([data-lecture])`, { timeout: TIMEOUT });
+}
+
 const closeSheet = (p) => p.click('.sheet-close');
 const back = async (p) => {
   await p.click('[data-testid=screen-back]');
@@ -108,6 +124,8 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
       await p.waitForSelector('[data-testid=hc-med][data-ok=true]', { timeout: TIMEOUT }); // carte Santé remplie
       await p.waitForFunction(() => /Pédiatre/.test(document.querySelector('[data-testid=hc-rdv]')?.textContent || ''), null, { timeout: TIMEOUT });
       await shot(p, `${prefix}-01-accueil`, `${name} ${theme} accueil`, theme);
+      await shotReading(p, '.card-today', 58, `${prefix}-01c-accueil-lecture`, `${name} ${theme} accueil, lecture de l'anneau`, theme);
+      await p.evaluate(() => document.querySelector('#app').scrollTo(0, 0));
       // L'accueil défile dans son cadre (#app), jamais la page (iOS 26 : sinon le contenu passe
       // sous l'heure) ; la barre d'actions reste au-dessus du fondu.
       const sc = await p.evaluate(() => {
@@ -205,6 +223,7 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
       await p.click('[data-testid=open-historique]');
       await p.waitForSelector('[data-testid=tl-item]');
       await shot(p, `${prefix}-15-journee`, `${name} ${theme} journée`, theme);
+      await shotReading(p, '.screen', 90, `${prefix}-15e-journee-lecture`, `${name} ${theme} journée, lecture de l'anneau`, theme);
       await p.evaluate(() => document.querySelector('.screen').scrollTo(0, 10_000));
       await shot(p, `${prefix}-15b-journee-bas`, `${name} ${theme} journée (bas)`, theme);
       await p.locator('[data-testid=reponse-citation]').first().scrollIntoViewIfNeeded();

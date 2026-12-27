@@ -3,13 +3,24 @@
 // et une couche notées à la même heure restent visibles toutes les deux :
 //   sommeil (arcs) · repas (traits) · pipi (ronds) · caca (losanges).
 // Chaque piste a sa couleur ET sa forme : jamais la couleur seule. Un trait traverse tout à
-// l'heure qu'il est ; au centre, la dernière saisie. Les calculs sont dans calc.js (ringData).
+// l'heure qu'il est ; au centre, la dernière saisie. Autour, une graduation par heure, plus
+// marquée toutes les 3 h.
+// Glisser le doigt sur l'anneau : un curseur le suit et s'accroche aux repères ; au centre,
+// l'heure et ce qui s'y passe ; dans la Journée, le détail complet dessous. Au relâchement, retour
+// à « Dernier ». Sur l'accueil, un simple tap ouvre toujours la Journée.
+// Un nouveau rendu pendant une lecture la couperait (le navigateur perd le doigt quand l'élément
+// touché disparaît) : l'appelant garde l'anneau tant que ringIsRead(…), donc dès que le doigt se
+// pose, et le refait à onEnd.
+// Les calculs sont dans calc.js (ringData, ringAt, ringRead).
 
 import { h } from './dom.js';
 import { s } from './charts.js';
-import { ringName, describeEvent, formatClock, formatDuration, plural, toMs } from '../calc.js';
+import { onGlide } from './glisser.js';
+import {
+  ringName, ringAt, ringRead, RING_SWEEP as SWEEP, describeEvent, formatClock, formatDuration, plural, toMs,
+} from '../calc.js';
 
-const SWEEP = 270;                                  // degrés ; il en reste 90, ouverts en bas
+const SNAP = 4; // px le long de l'anneau : le curseur s'accroche à un repère
 const angle = (at) => ((at * SWEEP - SWEEP / 2) * Math.PI) / 180; // 0 = en haut, sens horaire
 const pt = (r, a) => `${(r * Math.sin(a)).toFixed(2)},${(-r * Math.cos(a)).toFixed(2)}`;
 
@@ -17,11 +28,11 @@ const pt = (r, a) => `${(r * Math.sin(a)).toFixed(2)},${(-r * Math.cos(a)).toFix
 const SIZES = {
   petit: {
     sommeil: [54, 62], repas: [45, 52], pipi: 40, caca: 32, center: 27, dot: 3, diamond: 5.4, bar: 3.6, corner: 2, now: 1.8,
-    box: [-77, -76, 156, 124], ends: [38, 48],
+    box: [-77, -76, 156, 124], ends: [38, 48], hour: 3, hour3: 5.5, label: 8, knob: 4, read: [-6, 9, 22],
   },
   grand: {
     sommeil: [87, 100], repas: [72, 84], pipi: 63, caca: 51, center: 43, dot: 4.4, diamond: 8, bar: 5, corner: 3, now: 2.2,
-    box: [-119, -119, 242, 198], ends: [61, 77],
+    box: [-123, -122, 250, 201], ends: [61, 77], hour: 4, hour3: 7.5, label: 10, knob: 5.5, read: [-8, 13, 32],
   },
 };
 
@@ -52,6 +63,17 @@ const MARKS = {
   }),
 };
 
+/** Trait à une heure donnée, du centre jusqu'au bord : « maintenant », et le curseur de lecture. */
+function hand(z, cls, width, knob) {
+  const l = { x1: 0, x2: 0, y1: -z.center - 1, y2: -z.sommeil[1] - 1 };
+  return [
+    s('line', { ...l, class: 'ring-now-halo', 'stroke-width': width + 3 }),
+    s('line', { ...l, class: cls, 'stroke-width': width }),
+    s('circle', { cx: 0, cy: l.y2, r: knob, class: `${cls}-dot` }),
+  ];
+}
+const turn = (at) => `rotate(${(at * SWEEP - SWEEP / 2).toFixed(2)})`;
+
 /** Le dessin seul (décoratif : l'appelant porte le texte équivalent). */
 function draw(ring, size) {
   const z = SIZES[size];
@@ -65,6 +87,12 @@ function draw(ring, size) {
   // Pistes et repères d'heure, en retrait.
   svg.append(s('path', { d: sector(z.sommeil, ...full, z.corner), class: 'ring-track' }));
   for (const r of [(z.repas[0] + z.repas[1]) / 2, z.pipi, z.caca]) svg.append(s('path', { d: line(r), class: 'ring-line' }));
+  // Graduations, au bord extérieur : chaque heure, plus marquées toutes les 3 h.
+  for (const x of ring.hours) {
+    const [x1, y1] = pt(R + 1.5, angle(x.at)).split(',');
+    const [x2, y2] = pt(R + 1.5 + (x.strong ? z.hour3 : z.hour), angle(x.at)).split(',');
+    svg.append(s('line', { x1, y1, x2, y2, class: `ring-tick${x.strong ? ' ring-tick-3' : ''}`, 'data-ring': 'heure' }));
+  }
   ring.ticks.forEach((t, i) => {
     const isEnd = i === 0 || i === ring.ticks.length - 1;
     if (isEnd) { // dans l'ouverture, sous les bouts de l'anneau
@@ -77,7 +105,8 @@ function draw(ring, size) {
     const [x2, y2] = pt(R, a).split(',');
     svg.append(s('line', { x1, y1, x2, y2, class: 'ring-line' }));
     const sin = Math.sin(a);
-    svg.append(text('ring-hour', (R + 4) * sin, -(R + 4) * Math.cos(a) + (Math.abs(sin) < 0.2 ? 0 : 4),
+    const out = R + z.label;
+    svg.append(text('ring-hour', out * sin, -out * Math.cos(a) + (Math.abs(sin) < 0.2 ? -2 : 4),
       t.label, Math.abs(sin) < 0.2 ? 'middle' : sin < 0 ? 'end' : 'start'));
   });
 
@@ -91,35 +120,90 @@ function draw(ring, size) {
     svg.append(s('path', { d: sector(z.sommeil, a0, a1, z.corner), class: 'ring-sleep chart-fill-nuit', 'data-ring': 'sommeil' }));
   });
 
+  svg.append(s('g', { 'data-ring': 'curseur' })); // vide hors lecture ; sous les repères, qui restent visibles
   for (const [kind, list] of [['repas', ring.meals], ['pipi', ring.pipis], ['caca', ring.cacas]]) {
     for (const m of list) {
-      const g = s('g', { transform: `rotate(${(m.at * SWEEP - SWEEP / 2).toFixed(2)})`, 'data-ring': kind });
+      const g = s('g', { transform: turn(m.at), 'data-ring': kind, 'data-id': m.event.id });
       g.append(MARKS[kind](z));
       svg.append(g);
     }
   }
 
   if (ring.now != null) {
-    const g = s('g', { transform: `rotate(${(ring.now * SWEEP - SWEEP / 2).toFixed(2)})`, 'data-ring': 'maintenant' });
-    const l = { x1: 0, x2: 0, y1: -z.center - 1, y2: -R - 1 };
-    g.append(
-      s('line', { ...l, class: 'ring-now-halo', 'stroke-width': z.now + 3 }),
-      s('line', { ...l, class: 'ring-now', 'stroke-width': z.now }),
-      s('circle', { cx: 0, cy: -R - 1, r: z.now + 1.2, class: 'ring-now-dot' }));
+    const g = s('g', { transform: turn(ring.now), 'data-ring': 'maintenant' });
+    g.append(...hand(z, 'ring-now', z.now, z.now + 1.2));
     svg.append(g);
   }
 
   // Au centre : la dernière saisie de la période.
   const big = size === 'grand';
+  const centre = s('g', { 'data-ring': 'centre' });
   if (ring.last) {
-    svg.append(
+    centre.append(
       text('ring-k', 0, big ? -20 : -12, 'Dernier'),
       text('ring-v', 0, big ? 7 : 5, formatClock(toMs(ring.last.started_at))),
       text('ring-n', 0, big ? 25 : 17, ringName(ring.last)));
   } else {
-    svg.append(text('ring-n', 0, big ? -2 : -2, 'Rien'), text('ring-n', 0, big ? 13 : 10, 'de noté'));
+    centre.append(text('ring-n', 0, -2, 'Rien'), text('ring-n', 0, big ? 13 : 10, 'de noté'));
   }
+  svg.append(centre);
   return svg;
+}
+
+// ---------- lecture au doigt ----------
+
+let touched = null; // l'élément sous le doigt, dès le toucher
+
+/** Un doigt est-il posé sur l'anneau contenu dans cet élément ? */
+export const ringIsRead = (el) => Boolean(touched && el?.contains(touched));
+
+/**
+ * Le doigt lit les heures en glissant sur el, qui contient le dessin.
+ * @param {HTMLElement} el
+ * @param {SVGElement} svg
+ * @param {object} ring
+ * @param {object} o
+ * @param {number} [o.slop] 0 : la lecture commence dès que le doigt se pose
+ * @param {(lines: object[]|null) => void} [o.show] détail de ce qui est lu ; null : fin de la lecture
+ * @param {() => void} [o.onEnd] doigt levé : l'anneau peut être refait
+ */
+function readable(el, svg, ring, { size, events, nowMs, slop, show, onEnd }) {
+  const z = SIZES[size];
+  const find = (name) => svg.querySelector(`[data-ring=${name}]`);
+  const centre = find('centre');
+  const cursor = find('curseur');
+  const rest = [...centre.childNodes];
+  const snap = SNAP / ((z.sommeil[1] * SWEEP * Math.PI) / 180);
+  let at = null;
+
+  onGlide(el, {
+    slop,
+    down: () => { touched = el; },
+    up: () => { touched = null; onEnd?.(); },
+    start: () => {
+      at = null;
+      svg.dataset.lecture = 'true';
+      cursor.append(...hand(z, 'ring-cursor', z.now + 0.6, z.knob));
+    },
+    move: (x, y) => {
+      const box = svg.getBoundingClientRect(); // relu à chaque fois : la carte a pu bouger entre-temps
+      const px = z.box[2] / box.width;
+      at = ringAt((x - box.left) * px + z.box[0], (y - box.top) * px + z.box[1], at);
+      const r = ringRead(ring, at, events, nowMs, snap);
+      cursor.setAttribute('transform', turn(r.at));
+      for (const m of svg.querySelectorAll('[data-id]')) m.toggleAttribute('data-lu', r.ids.includes(m.dataset.id));
+      centre.replaceChildren(
+        text('ring-v', 0, z.read[0], r.clock), text('ring-n', 0, z.read[1], r.name), text('ring-n', 0, z.read[2], r.sub));
+      show?.(r.lines);
+    },
+    end: () => {
+      delete svg.dataset.lecture;
+      cursor.replaceChildren();
+      for (const m of svg.querySelectorAll('[data-lu]')) m.removeAttribute('data-lu');
+      centre.replaceChildren(...rest);
+      show?.(null);
+    },
+  });
 }
 
 /** Tableau équivalent (lecteurs d'écran) : sommeils, repas et couches, dans l'ordre. */
@@ -164,21 +248,34 @@ function summaryLabel(title, ring, sommeilMs) {
   return `${title} : ${formatDuration(sommeilMs)} de sommeil, ${ring.meals.length} repas, ${plural(ring.pipis.length, 'pipi')}, ${plural(ring.cacas.length, 'caca')}.${last}`;
 }
 
-/** Anneau de l'accueil : un bouton (l'appelant gère le tap) et son tableau ; les compteurs servent de légende. */
-export function ringButton(ring, { title, sommeilMs, nowMs, events }) {
-  return [
-    h('button', {
-      type: 'button', class: 'ring-btn', 'data-testid': 'anneau', 'aria-label': `${summaryLabel(title, ring, sommeilMs)} Ouvrir la journée.`,
-    }, draw(ring, 'petit')),
-    table(ring, title, nowMs, events),
-  ];
+/**
+ * Anneau de l'accueil : un bouton (l'appelant gère le tap) et son tableau ; les compteurs servent
+ * de légende. Un glissement lit les heures ; onEnd : lecture finie.
+ */
+export function ringButton(ring, { title, sommeilMs, nowMs, events, onEnd }) {
+  const svg = draw(ring, 'petit');
+  const btn = h('button', {
+    type: 'button', class: 'ring-btn', 'data-testid': 'anneau', 'aria-label': `${summaryLabel(title, ring, sommeilMs)} Ouvrir la journée.`,
+  }, svg);
+  readable(btn, svg, ring, { size: 'petit', events, nowMs, onEnd });
+  return [btn, table(ring, title, nowMs, events)];
 }
 
-/** Anneau de l'écran Journée, avec sa légende. */
-export function ringFigure(ring, { title, sommeilMs, nowMs, events }) {
+/** Anneau de l'écran Journée : la lecture commence dès le toucher, son détail s'écrit dessous. */
+export function ringFigure(ring, { title, sommeilMs, nowMs, events, onEnd }) {
   const item = (kind, label) => h('span', { class: 'chart-legend-item' }, ringKey(kind), label);
+  const svg = draw(ring, 'grand');
+  const touch = h('div', { class: 'ring-touch', role: 'img', 'aria-label': summaryLabel(title, ring, sommeilMs) }, svg);
+  // Pour l'œil seulement : le tableau, dessous, dit déjà tout aux lecteurs d'écran.
+  const detail = h('div', { class: 'ring-read', 'aria-hidden': 'true', 'data-testid': 'anneau-detail' });
+  const show = (lines) => detail.replaceChildren(...(lines
+    ? lines.map((l) => h('p', {}, h('span', { class: 'ring-read-when' }, l.when), ` · ${[l.title, l.detail].filter(Boolean).join(' · ')}`))
+    : [h('p', { class: 'ring-read-hint' }, "Glisse le doigt sur l'anneau pour lire les heures")]));
+  show(null);
+  readable(touch, svg, ring, { size: 'grand', events, nowMs, slop: 0, show, onEnd });
   return h('figure', { class: 'chart ring-figure', 'data-testid': 'anneau' },
-    h('div', { role: 'img', 'aria-label': summaryLabel(title, ring, sommeilMs) }, draw(ring, 'grand')),
+    touch,
+    detail,
     h('div', { class: 'chart-legend ring-legend' },
       item('sommeil', 'Sommeil'), item('repas', 'Repas'), item('pipi', 'Pipi'), item('caca', 'Caca'),
       ring.now != null ? item('maintenant', 'Maintenant') : null),

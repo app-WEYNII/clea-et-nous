@@ -205,6 +205,8 @@ alter table public.events add constraint events_croissance_check check (
 --      VALIDES, leur nombre doit être celui du tableau (un élément douteux n'est pas compté, donc
 --      refusé). jsonb_path_exists strict : un tableau imbriqué serait sinon déplié et accepté.
 --    photo_path, photo_v : ancienne photo unique, inchangée ; photo_legende : sa légende (≤ 100).
+--    Non contrôlées ici (l'app ignore une valeur inconnue) : couverture (photo choisie), photo_rang
+--    (place de l'ancienne photo parmi les autres).
 alter table public.events drop constraint if exists events_souvenir_check;
 alter table public.events add constraint events_souvenir_check check (
   type <> 'souvenir' or coalesce(

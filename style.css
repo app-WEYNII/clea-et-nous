@@ -522,6 +522,19 @@ button.card { width: 100%; font: inherit; }
 /* Anneau de la journée (js/ui/anneau.js) : couleurs --chart-*, textes toujours en encre */
 .ring { display: block; flex: none; overflow: visible; font-family: inherit; }
 .ring-btn { flex: none; margin: -4px 0 0 -4px; padding: 0; border: none; background: none; color: inherit; font: inherit; }
+/* Lire les heures en glissant (js/ui/glisser.js) : le geste ne fait pas défiler, rien ne se
+   sélectionne. Le dessin ne capte pas le doigt : son centre est réécrit pendant la lecture. */
+.ring-btn, .ring-touch { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.ring-btn .ring, .ring-touch .ring { pointer-events: none; }
+.ring-tick { stroke: var(--ink-2); stroke-width: 1; stroke-linecap: round; opacity: 0.55; }
+.ring-tick-3 { stroke-width: 1.8; opacity: 1; }
+.ring-cursor { stroke: var(--ink); stroke-linecap: round; }
+.ring-cursor-dot { fill: var(--surface); stroke: var(--ink); stroke-width: 2.4; }
+.ring[data-lecture] [data-ring="maintenant"] { opacity: 0.35; }
+.ring [data-lu] .ring-mark { stroke: var(--ink); stroke-width: 3.5; } /* le repère lu, cerné d'encre */
+.ring-read { display: flex; flex-direction: column; justify-content: center; min-height: 40px; font-size: 14px; line-height: 20px; color: var(--ink); text-align: center; text-wrap: balance; }
+.ring-read-when { font-weight: 700; white-space: nowrap; }
+.ring-read-hint { color: var(--ink-2); }
 .ring-track { fill: var(--line); }
 .ring-line { fill: none; stroke: var(--chart-base); stroke-width: 1; }
 .ring-mark { stroke: var(--surface); stroke-width: 1.5; paint-order: stroke; }
@@ -533,6 +546,7 @@ button.card { width: 100%; font: inherit; }
 .ring-hour { font-size: 11px; fill: var(--ink-2); }
 .ring-k, .ring-n { font-size: 10.5px; fill: var(--ink-2); }
 .ring-n { font-weight: 600; fill: var(--ink); }
+.ring[data-lecture] [data-ring="centre"] text { stroke: var(--surface); stroke-width: 3; paint-order: stroke; } /* lisible même sur le curseur */
 .ring-v { font-size: 15px; font-weight: 700; fill: var(--ink); }
 .ring-grand .ring-hour { font-size: 13px; }
 .ring-grand :is(.ring-k, .ring-n) { font-size: 13px; }
@@ -1864,11 +1878,58 @@ button.reply-quote { text-decoration: underline; text-decoration-color: var(--li
 
 /* Saisie : premières fois en un tap, photo choisie */
 .souvenir-chips { gap: 6px; }
-.souvenir-photo-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.souvenir-photo-list { position: relative; display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; } /* relative : offsetTop des lignes (ranger.js) */
 .souvenir-photo-list:empty { display: none; }
-.souvenir-photo-row { display: flex; align-items: center; gap: 10px; }
-.souvenir-photo-row > .input { flex: 1; min-width: 0; }
+/* Une photo de la saisie : poignée, vignette, puis la légende au-dessus de ses deux actions. */
+.souvenir-photo-row { display: flex; flex-wrap: wrap; gap: 0 10px; padding: 8px; border-radius: 18px; background: var(--surface-2); }
+.souvenir-photo-row[data-glisse] { position: relative; z-index: 2; box-shadow: var(--shadow-bar); outline: 2px solid var(--ink-2); }
+.souvenir-photo-row .souvenir-thumb { width: 72px; height: auto; min-height: 72px; border-radius: 12px; }
+.souvenir-photo-row .souvenir-thumb .souvenir-img { height: 100%; max-height: 98px; }
+.souvenir-photo-fields { display: flex; flex: 1; flex-direction: column; gap: 6px; min-width: 0; }
+.souvenir-photo-fields .input { min-height: 46px; padding: 0 12px; }
+.souvenir-photo-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .souvenir-photo-off { box-shadow: none; background: var(--neutral); }
+.souvenir-poignee {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  margin: -8px -10px -8px -8px; /* toute la hauteur de la ligne, jusqu'à la vignette */
+  padding: 0;
+  border: none;
+  border-radius: 18px;
+  background: none;
+  color: var(--ink-2);
+  cursor: grab;
+  touch-action: none; /* glisser range, sans faire défiler (js/ui/glisser.js) */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.souvenir-poignee .icon { pointer-events: none; }
+/* « Couverture » : une action discrète ; sur la photo choisie, un badge plein avec une coche. */
+.souvenir-couverture {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  margin-right: auto;
+  padding: 0 10px;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+}
+.souvenir-couverture .icon { display: none; }
+.souvenir-couverture[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+:root[data-theme="nuit"] .souvenir-couverture[aria-pressed="true"] { background: var(--line-strong); color: var(--ink); }
+.souvenir-couverture[aria-pressed="true"] .icon { display: inline-flex; }
+.souvenir-photo-moves { display: flex; flex: 1 0 100%; gap: 8px; margin-top: 8px; }
+.souvenir-photo-moves .btn { flex: 1; min-height: 44px; }
 
 /* Souvenir ouvert, plusieurs photos : grille de vignettes, légende dessous */
 .souvenir-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 10px; align-items: start; }

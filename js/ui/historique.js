@@ -14,7 +14,7 @@ import { showToast } from './toast.js';
 import { segmented, COULEURS, CONSISTANCES } from './entries.js';
 import { socialBlock, onLongPress, openReactionPicker, openThread } from './social.js';
 import { openSouvenirView } from './journal.js';
-import { ringFigure } from './anneau.js';
+import { ringFigure, ringIsRead } from './anneau.js';
 import * as store from '../store.js';
 import * as sync from '../sync.js';
 import {
@@ -60,9 +60,12 @@ export function openHistorique(ctx) {
     next.disabled = dayIndex(day) >= dayIndex(parisDay(now)); // pas de jour futur
 
     const s = daySummary(events, day, now);
-    ringCard.replaceChildren(ringFigure(ringData(events, dayBounds(day), now), {
-      title: dayLabel(day, now), sommeilMs: s.sommeilMs, nowMs: now, events,
-    }));
+    // Une saisie arrivée d'un autre téléphone pendant une lecture : l'anneau se refait à la fin.
+    if (!ringIsRead(ringCard)) {
+      ringCard.replaceChildren(ringFigure(ringData(events, dayBounds(day), now), {
+        title: dayLabel(day, now), sommeilMs: s.sommeilMs, nowMs: now, events, onEnd: render,
+      }));
+    }
     const pill = (theme, n, label, wide) => h('span', { class: `pill pill-${theme}${wide ? ' pill-wide' : ''}` }, `${n} ${label}`);
     pills.replaceChildren(
       pill('repas', s.repas, 'repas'),

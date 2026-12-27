@@ -164,6 +164,8 @@ Ce qui est fait :
 - les souvenirs n'entrent dans aucun total, ni dans la page du pédiatre ; l'export JSON les garde, sans photo.
 
 Suite du 26 déc. 2026 (migration `20261226_souvenirs_photos` appliquée le même jour) : **jusqu'à 20 photos légendées** par souvenir, anciens souvenirs inchangés. Voir CLAUDE.md, « Journal et souvenirs ».
+
+Suite du 27 déc. 2026 (sans migration) : photos rangées en les glissant, couverture au choix.
 Migration appliquée le 12 déc. 2026, reprise dans `schema.sql` ; `verif_rls` 137/137 (avec la cascade, appliquée le même jour). Reste : test sur les vrais téléphones (choix de la photo dans la galerie et à l'appareil, iPhone et Android).
 
 ### Bloc F : notifications push — REPORTÉ (décision du 12 déc. 2026)

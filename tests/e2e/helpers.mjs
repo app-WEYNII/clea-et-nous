@@ -117,6 +117,37 @@ export async function stopTetee(page) {
   await page.waitForSelector('[data-testid=screen-tetee]', { state: 'detached', timeout: TIMEOUT });
 }
 
+/**
+ * Un doigt sur l'écran : vrais événements tactiles (le navigateur décide lui-même de faire défiler,
+ * d'annuler le geste ou de produire un click), contrairement à page.mouse.
+ */
+export async function finger(page) {
+  const cdp = await page.context().newCDPSession(page);
+  const send = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points });
+  let at = { x: 0, y: 0 };
+  return {
+    async down(x, y) { at = { x, y }; await send('touchStart', [at]); },
+    async to(x, y, steps = 8) {
+      const from = at;
+      for (let k = 1; k <= steps; k++) {
+        at = { x: from.x + ((x - from.x) * k) / steps, y: from.y + ((y - from.y) * k) / steps };
+        await send('touchMove', [at]);
+      }
+    },
+    async up() { await send('touchEnd', []); },
+    async cancel() { await send('touchCancel', []); },
+  };
+}
+
+/** Point de l'écran où se lit la position k (0 à 1) d'un anneau, à r px de son centre. */
+export const ringPoint = (page, root, k, r) => page.evaluate(([sel, at, radius]) => {
+  const svg = document.querySelector(`${sel} svg.ring`);
+  const box = svg.getBoundingClientRect();
+  const [x0, y0] = svg.getAttribute('viewBox').split(' ').map(Number);
+  const a = ((at * 270 - 135) * Math.PI) / 180;
+  return [box.left - x0 + radius * Math.sin(a), box.top - y0 - radius * Math.cos(a)];
+}, [root, k, r]);
+
 export const waitRealtime = (page) =>
   page.waitForSelector('#sync-status[data-realtime="on"]', { timeout: TIMEOUT });
 

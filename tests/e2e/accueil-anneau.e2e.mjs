@@ -3,6 +3,10 @@
 //   (« Synchronisé », « Hors ligne », « 3 en attente »), sur iPhone 13 et sur un Android de 360 px ;
 // - l'anneau et les compteurs couvrent la même période : depuis minuit, ou la nuit en cours ;
 // - une tétée et une couche à la même heure restent visibles toutes les deux ;
+// - l'âge change à l'heure de naissance, pas à minuit ;
+// - le doigt qui glisse sur l'anneau lit les heures (vrais événements tactiles) : accroche aux
+//   repères, détail dans la Journée, aucune page qui défile, lecture non coupée par un nouveau
+//   rendu ; un tap ouvre toujours la Journée ;
 // - un tap ouvre la Journée, qui a son anneau, sa légende et son tableau ; jour passé : pas de
 //   « maintenant ». La carte « Aujourd'hui » ne prend presque pas plus de place qu'avant ;
 // - une journée remplie de saisies longues : aucun écran ne déborde ni ne glisse de côté.
@@ -11,7 +15,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitStatus, recordPipi, checkLayout, checkNoWhite,
+  setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitStatus, waitRealtime, recordPipi, checkLayout, checkNoWhite, finger, ringPoint,
   TEST_HOUSEHOLD, TIMEOUT,
 } from './helpers.mjs';
 
@@ -20,15 +24,18 @@ const iso = (ms) => new Date(ms).toISOString();
 const paris = (ms) => new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
 let env, A, baby, original;
 
-/** Minuit de Paris, aujourd'hui (essaie les deux décalages : heure d'hiver, heure d'été). */
-function midnight() {
-  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date());
+/** Minuit de Paris, aujourd'hui ou n jours plus tard (essaie les deux décalages : heure d'hiver, heure d'été). */
+function midnight(n = 0) {
+  const [y, mo, d] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date()).split('-').map(Number);
+  const day = new Date(Date.UTC(y, mo - 1, d + n)).toISOString().slice(0, 10);
   for (const off of ['+01:00', '+02:00']) {
     const ms = Date.parse(`${day}T00:00:00${off}`);
     if (paris(ms) === '00:00') return ms;
   }
   throw new Error('minuit introuvable');
 }
+/** La même heure de Paris, n jours plus tôt (changements d'heure compris). */
+const daysBefore = (ms, n) => [0, 60, -60].map((k) => ms - n * 1440 * MIN + k * MIN).find((t) => paris(t) === paris(ms));
 const setNight = (start, end) => restWrite(env.parent, 'PATCH', `households?id=eq.${TEST_HOUSEHOLD}`, { night_start: paris(start), night_end: paris(end) });
 const ev = (type, start, end, data) => restWrite(env.parent, 'POST', 'events', {
   id: crypto.randomUUID(), household_id: TEST_HOUSEHOLD, baby_id: baby.id, type, started_at: iso(start), ended_at: end == null ? null : iso(end), data,
@@ -43,8 +50,9 @@ before(async () => {
   [original] = await rest(env.parent, `households?select=night_start,night_end&id=eq.${TEST_HOUSEHOLD}`);
   [baby] = await rest(env.parent, `babies?household_id=eq.${TEST_HOUSEHOLD}&select=id,birth_at&order=created_at`);
   // Née il y a un an moins un jour : « 11 mois et 30 jours », l'âge le plus long de l'en-tête.
+  // À minuit : ce jour-là est complet à toute heure du test.
   const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date()).split('-').map(Number);
-  await restWrite(env.parent, 'PATCH', `babies?id=eq.${baby.id}`, { birth_at: iso(Date.UTC(p[0] - 1, p[1] - 1, p[2] + 1, 11)) });
+  await restWrite(env.parent, 'PATCH', `babies?id=eq.${baby.id}`, { birth_at: iso(midnight((Date.UTC(p[0] - 1, p[1] - 1, p[2] + 1) - Date.UTC(p[0], p[1] - 1, p[2])) / (1440 * MIN))) });
   const now = Date.now();
   await setNight(now + 60 * MIN, now + 120 * MIN); // il fait jour
 });
@@ -91,6 +99,21 @@ test("l'âge tient en entier, sur une ligne, sans toucher la pastille de synchro
     await X.ctx.close();
   }
   await cleanTestHousehold(env.parent, env.garde);
+});
+
+test("l'âge change à l'heure de naissance : 5 jours jusque-là, 6 jours ensuite", async () => {
+  const [{ birth_at }] = await rest(env.parent, `babies?id=eq.${baby.id}&select=birth_at`);
+  const birth = (ms) => restWrite(env.parent, 'PATCH', `babies?id=eq.${baby.id}`, { birth_at: iso(ms) });
+  const now = Date.now();
+  await birth(daysBefore(now + 3 * MIN, 6)); // dans 3 minutes, elle aura 6 jours
+  const X = await openApp(env, env.parent, 'âge', { device: devices['iPhone 13'] });
+  const waitAge = (want) => X.page.waitForFunction((w) => document.querySelector('.home-age')?.textContent.replace(/\u00a0/g, ' ') === w, want, { timeout: TIMEOUT });
+  await waitAge('5 jours');
+  await waitRealtime(X.page);
+  await birth(daysBefore(now - MIN, 6)); // il y a une minute, elle a eu 6 jours
+  await waitAge('6 jours');
+  await X.ctx.close();
+  await restWrite(env.parent, 'PATCH', `babies?id=eq.${baby.id}`, { birth_at });
 });
 
 test("le jour : anneau et compteurs depuis minuit ; une tétée et une couche à la même heure, toutes deux visibles", async () => {
@@ -149,6 +172,190 @@ test("un tap sur l'anneau ouvre la Journée : anneau, légende, tableau ; un jou
   assert.equal(await A.page.locator('.screen').count(), 1);
   await A.page.click('[data-testid=screen-back]');
   await A.ctx.close();
+});
+
+// ---------- lire l'anneau au doigt ----------
+
+const clean = (t) => (t || '').replace(/\u00a0/g, ' ');
+/** Les trois lignes au centre d'un anneau : « 14:05 · Tétée · 22 min ». */
+const centre = (page, root) => page.evaluate((r) => [...document.querySelectorAll(`${r} [data-ring=centre] text`)].map((t) => t.textContent).filter(Boolean).join(' · '), root).then(clean);
+const minutes = (hhmm) => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; };
+/** L'heure lue est à 5 min près celle visée (un pixel vaut 2 à 5 min). */
+const nearClock = (text, ms) => {
+  const d = Math.abs(minutes(text.slice(0, 5)) - minutes(paris(ms)));
+  assert.ok(Math.min(d, 1440 - d) <= 5, `${text} lu, ${paris(ms)} visé`);
+};
+const scrollOf = (page, sel) => page.evaluate((s) => document.querySelector(s).scrollTop, sel);
+
+test("accueil : glisser lit les heures sans défiler ni être coupé par un nouveau rendu ; un tap ouvre la Journée", async () => {
+  await cleanTestHousehold(env.parent, env.garde);
+  // La nuit en cours, commencée il y a 3 h : des saisies connues à toute heure du test.
+  const S = Math.floor(Date.now() / MIN) * MIN - 180 * MIN;
+  const E = S + 480 * MIN;
+  await setNight(S, E);
+  const seg = (sein, a, b) => ({ sein, start: iso(S + a * MIN), end: iso(S + b * MIN) });
+  await ev('sommeil', S + 10 * MIN, S + 75 * MIN, { kind: 'nuit', kind_manuel: true });
+  await ev('tetee', S + 100 * MIN, S + 122 * MIN, { segments: [seg('G', 100, 112), seg('D', 112, 122)] });
+  await ev('couche', S + 160 * MIN, null, { pipi: true, caca: true });
+  const X = await openApp(env, env.parent, 'doigt', { device: devices['iPhone 13'] });
+  const p = X.page;
+  const R = '[data-testid=anneau]';
+  await p.waitForSelector(`${R} [data-ring=caca]`, { timeout: TIMEOUT });
+  await waitRealtime(p);
+  await p.evaluate(() => {
+    document.querySelector('.card-today').scrollIntoView({ block: 'center' });
+    window.__annule = [];
+    document.addEventListener('touchstart', (e) => window.__annule.push(e.defaultPrevented)); // après l'anneau
+  });
+  const rest0 = await centre(p, R);
+  assert.equal(rest0, `Dernier · ${paris(S + 160 * MIN)} · Couche`);
+  const top = await scrollOf(p, '#app');
+  const f = await finger(p);
+  const go = async (min, r = 58) => f.to(...await ringPoint(p, R, min / 480, r));
+
+  // Posé, pas encore glissé : rien ne change, mais un nouveau rendu à ce moment ne perd pas le doigt.
+  await f.down(...await ringPoint(p, R, 25 / 480, 58));
+  await p.evaluate((r) => { document.querySelector(r).__lu = true; document.querySelector('[data-testid=health-card]').__vieille = true; }, R);
+  await ev('temperature', S + 130 * MIN, null, { celsius: 37.2 });
+  await p.waitForFunction(() => !document.querySelector('[data-testid=health-card]').__vieille, null, { timeout: TIMEOUT });
+  assert.equal(await centre(p, R), rest0);
+  await go(45);
+  const dodo = await centre(p, R);
+  assert.match(dodo, /^\d\d:\d\d · Dodo$/);
+  nearClock(dodo, S + 45 * MIN);
+  await go(97); // à 3 min du repère : il s'y accroche
+  assert.equal(await centre(p, R), `${paris(S + 100 * MIN)} · Tétée · 22 min`);
+  assert.equal(await p.locator(`${R} [data-lu]`).count(), 1);
+  assert.equal(await p.locator(`${R} [data-ring=curseur] line`).count(), 2);
+
+  // Un nouveau rendu pendant la lecture (une couche arrive d'un autre téléphone) : les autres
+  // cartes changent, l'anneau reste le même et suit toujours le doigt.
+  await ev('couche', S + 178 * MIN, null, { pipi: true, caca: false });
+  await p.waitForFunction(() => /pipi$/.test(document.querySelector('[data-testid=last-couche]').textContent), null, { timeout: TIMEOUT });
+  assert.equal(await p.evaluate((r) => document.querySelector(r).__lu, R), true);
+  assert.equal(await centre(p, R), `${paris(S + 100 * MIN)} · Tétée · 22 min`);
+  await go(161);
+  assert.equal(await centre(p, R), `${paris(S + 160 * MIN)} · Couche · pipi + caca`);
+  await go(140);
+  assert.match(await centre(p, R), /^\d\d:\d\d · Rien · de noté$/);
+  await go(300);
+  assert.match(await centre(p, R), /^\d\d:\d\d · À venir$/);
+
+  // Le doigt sort de l'anneau, vers le haut puis vers le bas : ni défilement, ni sélection.
+  const [x, y] = await ringPoint(p, R, 0.5, 58);
+  await f.to(x, y - 150);
+  await f.to(x, y + 170);
+  assert.equal(await scrollOf(p, '#app'), top, "la page n'a pas défilé");
+  assert.equal(await p.evaluate(() => String(getSelection())), '');
+  assert.deepEqual(await p.evaluate(() => window.__annule), [true]); // iOS : ni loupe, ni menu
+  await f.up();
+
+  // Relâché : « Dernier », la Journée ne s'ouvre pas, et l'anneau a rattrapé la nouvelle couche.
+  await p.waitForFunction((r) => !document.querySelector(r).__lu, R, { timeout: TIMEOUT });
+  assert.equal(await centre(p, R), `Dernier · ${paris(S + 178 * MIN)} · Couche`);
+  assert.equal(await count(p, 'stat-pipis'), '2 pipis');
+  assert.equal(await p.locator('.screen').count(), 0);
+
+  // Geste interrompu par le système (appel, geste retour) : même fin.
+  await f.down(...await ringPoint(p, R, 0.1, 58));
+  await go(97);
+  assert.match(await centre(p, R), /Tétée/);
+  await f.cancel();
+  await p.waitForFunction((r) => /^Dernier/.test(document.querySelector(`${r} [data-ring=centre]`).textContent), R, { timeout: TIMEOUT });
+  assert.equal(await p.locator('.screen').count(), 0);
+
+  // Un tap : la Journée, une seule fois (un seul retour la referme).
+  const [tx, ty] = await ringPoint(p, R, 0.3, 50);
+  await p.touchscreen.tap(tx, ty);
+  await p.waitForSelector('[data-testid=screen-historique]', { timeout: TIMEOUT });
+  assert.equal(await p.locator('.screen').count(), 1);
+  await p.click('[data-testid=screen-back]');
+  await p.waitForSelector('.screen', { state: 'detached' });
+
+  // À la souris : un glissement n'ouvre rien, un clic ouvre.
+  await p.mouse.move(tx, ty);
+  await p.mouse.down();
+  await p.mouse.move(tx + 30, ty - 30, { steps: 4 });
+  assert.match(await centre(p, R), /^\d\d:\d\d/);
+  await p.mouse.up();
+  await p.waitForFunction((r) => /^Dernier/.test(document.querySelector(`${r} [data-ring=centre]`).textContent), R);
+  assert.equal(await p.locator('.screen').count(), 0);
+  await p.click(R);
+  await p.waitForSelector('[data-testid=screen-historique]', { timeout: TIMEOUT });
+  await p.click('[data-testid=screen-back]');
+  await p.waitForSelector('.screen', { state: 'detached' });
+
+  // Ailleurs que sur l'anneau, dans la même carte : la page défile comme avant.
+  await p.evaluate(() => { document.querySelector('#app').scrollTop = 0; });
+  const side = await p.evaluate(() => { const b = document.querySelector('.ring-counts').getBoundingClientRect(); return [b.left + b.width / 2, Math.min(b.top + b.height / 2, innerHeight - 150)]; });
+  await f.down(...side);
+  await f.to(side[0], side[1] - 120);
+  await f.up();
+  assert.ok(await scrollOf(p, '#app') > 0, 'la page défile à côté de l\'anneau');
+  await X.ctx.close();
+});
+
+test('Journée : le détail complet sous le doigt, dès le toucher ; graduations ; la liste se met à jour dessous', async () => {
+  await cleanTestHousehold(env.parent, env.garde);
+  const m = midnight(-1); // la veille : une journée entière
+  const at = (h, mi = 0) => m + (h * 60 + mi) * MIN;
+  const seg = (sein, a, b) => ({ sein, start: iso(a), end: iso(b) });
+  await ev('sommeil', at(10), at(11, 30), { kind: 'sieste', kind_manuel: true });
+  await ev('tetee', at(14, 5), at(14, 27), { segments: [seg('G', at(14, 5), at(14, 17)), seg('D', at(14, 17), at(14, 27))] });
+  await ev('couche', at(17), null, { pipi: true, caca: true, couleur: 'jaune', consistance: 'molle' });
+  for (let h = 18; h < 24; h++) await ev('biberon', at(h, 30), null, { ml: 90, lait: 'maternel' }); // une liste à faire défiler
+  const X = await openApp(env, env.garde, 'journée', { device: devices['Pixel 7'] }); // la garde aussi
+  const p = X.page;
+  await waitRealtime(p);
+  await p.click('[data-testid=open-historique]');
+  await p.click('[data-testid=jour-precedent]');
+  const S = '[data-testid=screen-historique]';
+  await p.waitForFunction((s) => document.querySelectorAll(`${s} [data-ring=repas]`).length === 7, S, { timeout: TIMEOUT });
+  assert.equal(await p.locator(`${S} [data-ring=heure]`).count(), 25);
+  assert.equal(await p.locator(`${S} .ring-tick-3`).count(), 9);
+  const detail = () => p.locator('[data-testid=anneau-detail] p').allTextContents().then((l) => l.map(clean));
+  const hint = ["Glisse le doigt sur l'anneau pour lire les heures"];
+  assert.deepEqual(await detail(), hint);
+  const height = () => p.evaluate(() => document.querySelector('.card-ring').getBoundingClientRect().height);
+  const h0 = await height();
+
+  const f = await finger(p);
+  const go = async (h, mi = 0) => f.to(...await ringPoint(p, S, (h * 60 + mi) / 1440, 90));
+  await f.down(...await ringPoint(p, S, 10.75 / 24, 90)); // sans glisser
+  assert.match(await centre(p, S), /^10:(40|45|50) · Dodo$/);
+  assert.deepEqual(await detail(), ['10:00 → 11:30 · Sieste · 1 h 30']);
+  await go(14, 12);
+  assert.equal(await centre(p, S), '14:05 · Tétée · 22 min');
+  assert.deepEqual(await detail(), ['14:05 → 14:27 · Tétée · 22 min, gauche 12 min, droit 10 min']);
+  assert.equal(await height(), h0, 'la carte garde sa hauteur : rien ne bouge sous le doigt');
+  await go(16, 55);
+  assert.deepEqual(await detail(), ['17:00 · Couche · pipi + caca, jaune, molle']);
+
+  // Une saisie arrive pendant la lecture : la liste change, l'anneau attend.
+  await ev('biberon', at(8), null, { ml: 60, lait: 'maternel' });
+  await p.waitForFunction((s) => document.querySelectorAll(`${s} [data-testid=tl-item][data-type=biberon]`).length === 7, S, { timeout: TIMEOUT });
+  assert.equal(await p.locator(`${S} [data-ring=repas]`).count(), 7);
+  await go(14, 5);
+  assert.equal(await centre(p, S), '14:05 · Tétée · 22 min');
+  const [x, y] = await ringPoint(p, S, 0.5, 90);
+  await f.to(x, y + 250);
+  assert.equal(await scrollOf(p, '.screen'), 0, "l'écran n'a pas défilé");
+  await f.up();
+  await p.waitForFunction((s) => document.querySelectorAll(`${s} [data-ring=repas]`).length === 8, S, { timeout: TIMEOUT });
+  assert.deepEqual(await detail(), hint);
+  assert.equal(await centre(p, S), 'Dernier · 23:30 · Biberon');
+  assert.equal(await p.locator('.sheet').count(), 0);
+
+  // Le doigt posé sur la liste, dessous : l'écran défile.
+  const list = await p.evaluate(() => { const b = document.querySelector('.card-list').getBoundingClientRect(); return [b.left + b.width / 2, Math.min(b.top + 120, innerHeight - 40)]; });
+  await f.down(...list);
+  await f.to(list[0], list[1] - 200);
+  await f.up();
+  assert.ok(await scrollOf(p, '.screen') > 0, 'la liste défile');
+  await X.ctx.close();
+  await cleanTestHousehold(env.parent, env.garde);
+  const now = Date.now();
+  await setNight(now + 60 * MIN, now + 120 * MIN); // il fait jour, pour la suite
 });
 
 // Des textes comme on en écrit vraiment, au plus long : phrases entières et adresse collée (un seul mot).
@@ -210,9 +417,12 @@ test('journée remplie de saisies longues : aucun écran ne déborde ni ne gliss
     const p = X.page;
     const cdp = await X.ctx.newCDPSession(p);
     const note = (ok, message) => { if (!ok) problems.push(`${name}, ${message}`); };
-    /** Glisse le doigt depuis le milieu de l'écran (vrais événements tactiles) ; rend le défilement du cadre. */
+    /**
+     * Glisse le doigt depuis le milieu de l'écran (vrais événements tactiles) ; rend le défilement du
+     * cadre. Le milieu tombe sur l'anneau, qui garde le doigt pour lui (Journée) : juste à côté.
+     */
     const drag = async (frame, dx, dy, y0 = Math.round(p.viewportSize().height / 2)) => {
-      const x0 = Math.round(p.viewportSize().width / 2);
+      const x0 = await p.evaluate((y) => (document.elementFromPoint(innerWidth / 2, y)?.closest('.ring-touch, .ring-btn') ? innerWidth - 30 : Math.round(innerWidth / 2)), y0);
       const at = (k) => [{ x: x0 + dx * k, y: y0 + dy * k }];
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) });
       for (let k = 1; k <= 10; k++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(k / 10) });
