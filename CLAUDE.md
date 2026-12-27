@@ -61,15 +61,15 @@ package.json         # dépendances de DÉVELOPPEMENT (playwright, bcryptjs) ; l
 - `captures.e2e.mjs` : capture de chaque écran en iPhone 13 et Pixel 7, de jour et de nuit (plein écran, comme l'app installée), dans `test-results/`, à comparer aux maquettes.
 
 ## Utilisateurs et rôles
-- Inscription **fermée**. Les comptes sont créés à la main dans Supabase et rattachés au foyer par le seed. Aujourd'hui 3 comptes : Papa et Maman (`parent`), et **un compte partagé par les grands-parents paternels** (`garde`, affiché « Papi & Mamie »). Un 4e compte est prévu pour la belle-mère (`garde`, procédure ci-dessous).
+- Inscription **fermée**. Les comptes sont créés à la main dans Supabase et rattachés au foyer par le seed. Aujourd'hui 4 comptes : Papa et Maman (`parent`), **un compte partagé par les grands-parents paternels** (`garde`, affiché « Papi & Mamie ») et celui de la belle-mère (`garde`, affiché « Mamie » suivi de son prénom, ajouté le 27 déc. 2026 par la procédure ci-dessous). **Jamais d'e-mail d'un membre dans un fichier suivi ni dans un message de commit : le dépôt est public.**
 - Connexion par **code à 6 chiffres reçu par e-mail** (`signInWithOtp` avec `shouldCreateUser: false`, puis `verifyOtp` type `email`). **Pas de lien magique** : sur iPhone, il ouvrirait Safari et non la PWA installée.
 - Session persistante et rafraîchie automatiquement : on ne revoit **jamais** l'écran de connexion après la première fois. Appeler `navigator.storage.persist()`.
 - Rôles (`household_members.role`) :
   - `parent` : accès complet.
   - `garde` (grands-parents) : saisit tout, notes libres comprises ; modifie ou supprime **uniquement ses propres saisies** ; peut **commenter**, **répondre** et **réagir** sur toutes les saisies ; pas d'accès aux réglages du foyer ni à l'export. Interface simplifiée (voir « Mode garde »).
-- Chaque membre a un `display_name` (« Papa », « Maman », « Papi & Mamie ») affiché sur chaque saisie : « par Papi & Mamie ». Deux membres n'ont **jamais** le même nom affiché (sinon « par Mamie » devient ambigu) : la belle-mère sera « Mamie <prénom> ».
+- Chaque membre a un `display_name` (« Papa », « Maman », « Papi & Mamie ») affiché sur chaque saisie : « par Papi & Mamie ». Deux membres n'ont **jamais** le même nom affiché (sinon « par Mamie » devient ambigu) : d'où « Mamie <prénom> » pour la belle-mère.
 
-### Ajouter un compte (ex. la belle-mère, rôle `garde`)
+### Ajouter un compte (ex. une grand-mère, rôle `garde`)
 Écritures sur la prod : montrer le SQL et attendre l'accord avant chaque étape.
 1. **Créer le compte** : tableau de bord › Authentication › Users › *Add user* › *Create new user*, avec son e-mail et « Auto Confirm User » coché. Le mot de passe demandé est provisoire (remplacé à l'étape 3).
 2. **Rattacher au foyer** avec le rôle `garde` et un nom affiché distinct :
@@ -80,7 +80,7 @@ package.json         # dépendances de DÉVELOPPEMENT (playwright, bcryptjs) ; l
     where h.name <> 'TEST e2e' and u.email = '<e-mail>'
    returning household_id, role, display_name;   -- exactement 1 ligne
    ```
-3. **Mot de passe aléatoire que personne ne connaît**, comme les 3 autres :
+3. **Mot de passe aléatoire que personne ne connaît**, comme tous les comptes réels :
    ```sql
    update auth.users
       set encrypted_password = extensions.crypt(encode(extensions.gen_random_bytes(48), 'base64'), extensions.gen_salt('bf'))
@@ -154,7 +154,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 
 ### Alertes de sécurité Supabase
 - `auth_leaked_password_protection` (WARN) : **acceptée**. La protection contre les mots de passe divulgués (HaveIBeenPwned) n'existe qu'à partir du plan Pro ; l'organisation est sur le plan gratuit. Compensations : l'app ne se connecte que par code ; minimum de 16 caractères (minuscules, majuscules, chiffres) réglé dans le tableau de bord (Auth › Providers › Email) ; les comptes réels n'ont pas de mot de passe connu (voir ci-dessous).
-- Comptes réels : leur mot de passe (posé à la création dans le tableau de bord) a été remplacé le 10 déc. 2026 par un mot de passe aléatoire que personne ne connaît (3 comptes). Tout nouveau compte suit la même règle (procédure « Ajouter un compte »). Les seuls mots de passe connus sont ceux des comptes de test (`@clea-test.invalid`, foyer « TEST e2e », dans `.env.test`).
+- Comptes réels : leur mot de passe (posé à la création dans le tableau de bord) a été remplacé par un mot de passe aléatoire que personne ne connaît (les 3 premiers le 10 déc. 2026, le 4e le 27 déc. 2026). Tout nouveau compte suit la même règle (procédure « Ajouter un compte »). Les seuls mots de passe connus sont ceux des comptes de test (`@clea-test.invalid`, foyer « TEST e2e », dans `.env.test`).
 - Toute migration sur la prod : plan validé **et** accord explicite pour la migration, SQL montré avant.
 
 ## Synchronisation (le cœur technique)
