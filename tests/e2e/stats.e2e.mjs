@@ -8,6 +8,7 @@ import {
   setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitRealtime, checkLayout, checkNoWhite, checkNoDisclaimer,
   TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
+import { parisDay, parisWallToMs, shiftDay } from '../../js/calc.js';
 
 let env;
 let P;
@@ -50,6 +51,18 @@ after(async () => {
 });
 
 const text = (page, sel) => page.textContent(sel).then((t) => t.replace(/\s+/g, ' ').trim());
+/** Chiffres d'un graphique qui en sortent, ou qui en recouvrent un autre. */
+const textClashes = (page, chart) => page.$$eval(`${chart} svg text`, (els) => {
+  const svg = els[0].ownerSVGElement.getBoundingClientRect();
+  const boxes = els.map((e) => ({ t: e.textContent, r: e.getBoundingClientRect() }));
+  const out = boxes.filter(({ r }) => r.left < svg.left - 1 || r.right > svg.right + 1 || r.top < svg.top - 1 || r.bottom > svg.bottom + 1).map((b) => b.t);
+  boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => {
+    const w = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
+    const hgt = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+    if (w > 1 && hgt > 4) out.push(`${a.t} / ${b.t}`);
+  }));
+  return out;
+});
 const back = async (page) => {
   await page.click('[data-testid=screen-back]');
   await page.waitForSelector('.screen', { state: 'detached' });
@@ -212,19 +225,7 @@ test('courbe et balance d\'une semaine : iPhone 13 et Pixel 7, jour et nuit', as
       await page.click(`${chart} .chart-col[data-i="3"] .chart-hit`);
       const long = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(now - 3 * 24 * HOUR));
       assert.equal(await text(page, '[data-testid=week-chart-repas-valeur]'), `${long} · 9 repas (7 tétées, 2 biberons)`);
-      // Aucun chiffre ne sort du graphique ni n'en recouvre un autre.
-      const clash = await page.$$eval(`${chart} svg text`, (els) => {
-        const svg = els[0].ownerSVGElement.getBoundingClientRect();
-        const boxes = els.map((e) => ({ t: e.textContent, r: e.getBoundingClientRect() }));
-        const out = boxes.filter(({ r }) => r.left < svg.left - 1 || r.right > svg.right + 1 || r.top < svg.top - 1 || r.bottom > svg.bottom + 1).map((b) => b.t);
-        boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => {
-          const w = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
-          const hgt = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
-          if (w > 1 && hgt > 4) out.push(`${a.t} / ${b.t}`);
-        }));
-        return out;
-      });
-      assert.deepEqual(clash, [], `textes du graphique (${label})`);
+      assert.deepEqual(await textClashes(page, chart), [], `textes du graphique (${label})`);
 
       // Balance : sous les tuiles de la semaine, avant la courbe ; repère au milieu de la barre.
       assert.match(await text(page, '[data-testid=week-chart-seins]'),
@@ -251,6 +252,116 @@ test('courbe et balance d\'une semaine : iPhone 13 et Pixel 7, jour et nuit', as
       await ctx.close();
     }
   }
+});
+
+// ---------- une semaine de couches : la courbe, les cases et les répartitions ----------
+
+test('couches d\'une semaine : chaque chiffre, iPhone 13 et Pixel 7, jour et nuit', async () => {
+  await cleanTestHousehold(env.parent);
+  // Horloge du téléphone figée hier à 15 h : les mêmes chiffres à toute heure du test.
+  const ref = shiftDay(parisDay(Date.now()), -1);
+  const at = (n, h) => { const { y, mo, d } = shiftDay(ref, -n); return parisWallToMs(y, mo, d, h, 0); };
+  // Il y a 4, 3, 2, 1 et 0 jours : [mixtes, pipis seuls, cacas seuls], une couche toutes les 2 h dès 2 h.
+  // Rien avant : il y a 6 et 5 jours, pas de point.
+  const details = [{ couleur: 'jaune', consistance: 'molle' }, { couleur: 'jaune' }, { couleur: 'vert', consistance: 'molle' }];
+  const rows = [[4, 3, 3, 1], [3, 2, 3, 3], [2, 0, 8, 0], [1, 2, 2, 5], [0, 1, 2, 0]].flatMap(([n, both, pipi, caca]) =>
+    [...Array(both).fill([true, true]), ...Array(pipi).fill([true, false]), ...Array(caca).fill([false, true])].map(([p, c], i) => ({
+      id: crypto.randomUUID(), household_id: TEST_HOUSEHOLD, baby_id: babyId, type: 'couche', started_at: iso(at(n, 2 + 2 * i)), ended_at: null,
+      data: { pipi: p, caca: c, ...(n === 4 ? details[i] : {}) },
+    })));
+  await restWrite(env.parent, 'POST', 'events', rows);
+  const weekday = (n) => new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', weekday: 'long' }).format(new Date(at(n, 12)));
+  const dayMonth = (n) => new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit' }).format(new Date(at(n, 12)));
+
+  await Promise.all(['iPhone 13', 'Pixel 7'].flatMap((name) => ['jour', 'nuit'].map(async (theme) => {
+    const label = `${name} ${theme}`;
+    const { defaultBrowserType, ...profile } = devices[name];
+    const { page, ctx } = await openApp(env, env.parent, label, {
+      device: { ...profile, viewport: profile.screen }, theme, prepare: (c) => c.clock.setFixedTime(at(0, 15)),
+    });
+    await waitRealtime(page);
+    const file = `${SHOTS}${name.replace(/\s/g, '-').toLowerCase()}-${theme}-semaine`;
+    const shot = async (n) => {
+      await page.waitForTimeout(350);
+      await page.screenshot({ path: `${file}-${n}.png`, animations: 'disabled' });
+      await checkLayout(page, `${n} ${label}`);
+      if (theme === 'nuit') await checkNoWhite(page, `${n} ${label}`);
+    };
+
+    /** La même courbe dans l'onglet Stats et sur la page Couches. */
+    const checkCurve = async (id) => {
+      const chart = `[data-testid=${id}]`;
+      const dots = (shape) => page.$$eval(`${chart} .chart-col ${shape}.chart-dot`, (els) => els.map((e) => [Number(e.closest('.chart-col').dataset.i), e.classList.contains('chart-dot-ongoing')]));
+      const days = [[2, false], [3, false], [4, false], [5, false], [6, true]];
+      assert.deepEqual([await dots('circle.chart-dot-pipi'), await dots('polygon.chart-dot-caca')], [days, days], 'ronds pour pipi, losanges pour caca, aujourd\'hui en creux');
+      assert.equal(await page.locator(`${chart} .chart-dot`).count(), 10);
+      assert.deepEqual(await page.$$eval(`${chart} .chart-value`, (els) => els.map((e) => e.textContent)), ['6', '4', '5', '5', '8', '0', '4', '7', '3', '1']);
+      assert.deepEqual([await page.textContent(`[data-testid=${id}-moyenne-pipis]`), await page.textContent(`[data-testid=${id}-moyenne-cacas]`)], ['5,8', '4']);
+      assert.deepEqual([await page.locator(`${chart} .chart-line`).count(), await page.locator(`${chart} .chart-line-ongoing`).count()], [8, 2]);
+      assert.match(await text(page, `${chart} .chart-col[data-i="6"]`), /en cours/);
+      assert.match(await text(page, `${chart} .chart-legend`), /^Pipis\s?Cacas$/);
+      assert.equal((await text(page, `[data-testid=${id}-valeur]`)).replace(/^a/, 'A'), 'Aujourd\'hui, en cours · 3 pipis, 1 caca, 3 couches');
+      const zones = await page.$$eval(`${chart} .chart-hit`, (els) => els.map((e) => e.getBoundingClientRect().width));
+      assert.ok(zones.length === 7 && Math.min(...zones) >= 44, `zones de tap (${label}) : ${zones.map(Math.round)}`);
+      await page.click(`${chart} .chart-col[data-i="2"] .chart-hit`);
+      assert.equal((await text(page, `[data-testid=${id}-valeur]`)).toLowerCase(), `${weekday(4)} · 6 pipis, 4 cacas, 7 couches`);
+      assert.equal(await page.locator(`${chart} .sr-only table tr`).count(), 8, 'tableau équivalent');
+      assert.deepEqual(await textClashes(page, chart), [], `textes du graphique (${label})`);
+    };
+
+    await page.click('[data-testid=open-stats]');
+    await page.waitForSelector('[data-testid=week-chart-couches] svg', { timeout: TIMEOUT });
+    const tops = await page.evaluate(() => ['week-chart-repas', 'week-chart-couches', 'qui'].map((id) => document.querySelector(`[data-testid=${id}]`).getBoundingClientRect().top));
+    assert.deepEqual(tops, [...tops].sort((a, b) => a - b), 'sous « Repas par jour »');
+    assert.match(await text(page, '[data-testid=week-couches]'), /Couches\s?8\s?changées par jour/);
+    await checkCurve('week-chart-couches');
+    await page.evaluate(() => document.querySelector('[data-testid=week-chart-couches]').scrollIntoView({ block: 'center' }));
+    await shot('stats-couches');
+    await back(page);
+
+    await page.click('[data-testid=last-couche]');
+    await page.waitForSelector('[data-testid=chart-couches] svg', { timeout: TIMEOUT });
+    await checkCurve('chart-couches');
+    const tile = (id) => text(page, `.screen [data-testid=${id}]`); // l'accueil, derrière, a aussi un « stat-pipis »
+    assert.match(await tile('stat-pipis'), /^Pipis\s?5,8/);
+    assert.match(await tile('stat-cacas'), /^Cacas\s?4\s?par jour/);
+    assert.match(await tile('stat-couches-jour'), /^Couches\s?8\s?changées par jour en moyenne$/, 'une couche mixte compte pour 1');
+    assert.match(await tile('stat-couches-intervalle'), /^Intervalle\s?2 h 56/); // 100 h, 34 intervalles
+    assert.match(await tile('stat-sans-pipi'), /^Sans pipi\s?18 h\s?plus long moment, commencé hier à 08:00$/);
+    assert.match(await tile('stat-sans-caca'), new RegExp(`^Sans caca\\s?1 j 10 h\\s?plus long moment, commencé le ${dayMonth(3)} à 16:00$`));
+    const shares = (id) => page.$$eval(`[data-testid=${id}] .share`, (els) => els.map((e) => ['.share-k', '.share-n', '.share-pct'].map((s) => e.querySelector(s).textContent.replace(/\s/g, ' ')).join(' ')));
+    assert.deepEqual(await shares('stat-tranches'), ['0-6 h 10 29 %', '6-12 h 13 37 %', '12-18 h 11 31 %', '18-24 h 1 3 %']);
+    assert.deepEqual(await shares('stat-couleurs'), ['Jaune 2 67 %', 'Vert 1 33 %']);
+    assert.deepEqual(await shares('stat-consistances'), ['Molle 2 100 %']);
+    assert.match(await tile('stat-couleurs'), /précisée 3 fois sur 17 cacas/);
+    await checkNoDisclaimer(page, 'page Couches');
+    await shot('couches');
+    await page.evaluate(() => document.querySelector('.screen').scrollTo(0, 1e4));
+    await shot('couches-bas');
+    await ctx.close();
+  })));
+});
+
+test('page Couches sans assez de données : des « – », jamais un faux zéro', async () => {
+  await cleanTestHousehold(env.parent);
+  const { page, ctx } = await openApp(env, env.parent, 'vide', { device: devices['iPhone 13'] });
+  const VALUES = ['stat-pipis', 'stat-cacas', 'stat-couches-jour', 'stat-couches-intervalle', 'stat-sans-pipi', 'stat-sans-caca', 'stat-tranches', 'stat-couleurs', 'stat-consistances'];
+  const values = () => page.evaluate((ids) => ids.map((id) => document.querySelector(`[data-testid=${id}] .stat-value`)?.textContent ?? null), VALUES);
+  await page.click('[data-testid=last-couche]');
+  await page.waitForSelector('[data-testid=stat-consistances]', { timeout: TIMEOUT });
+  assert.deepEqual(await values(), Array(9).fill('–'));
+  assert.match(await text(page, '[data-testid=chart-couches]'), /Rien de noté/);
+  await checkLayout(page, 'page Couches vide');
+  // Une seule couche, un pipi : pas d'intervalle, rien sur les cacas.
+  await restWrite(env.parent, 'POST', 'events', {
+    id: crypto.randomUUID(), household_id: TEST_HOUSEHOLD, baby_id: babyId, type: 'couche', started_at: iso(Date.now() - 5 * MIN), ended_at: null, data: { pipi: true, caca: false },
+  });
+  await page.waitForSelector('[data-testid=chart-couches] svg', { timeout: TIMEOUT });
+  const v = await values();
+  assert.deepEqual([v[0], v[2], v[3], v[5], v[6], v[7], v[8]], ['1', '1', '–', '–', null, '–', '–']);
+  assert.match(v[4], /min$/);
+  assert.match(await text(page, '[data-testid=stat-sans-pipi]'), /plus long moment, en cours, commencé/);
+  await ctx.close();
 });
 
 test('biberons seuls : pas de balance', async () => {

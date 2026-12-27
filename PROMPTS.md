@@ -167,6 +167,8 @@ Suite du 26 déc. 2026 (migration `20261226_souvenirs_photos` appliquée le mêm
 
 Suite du 27 déc. 2026 (migration `20261227_souvenirs_videos`) : **courtes vidéos** (10 s, 5 par souvenir), compressées sur le téléphone. Essayé sur iPhone (iOS 26.6.1) par une page d'essai ; Android vérifié dans Google Chrome seulement, pas sur un vrai téléphone. Mise en ligne en deux temps : v30 (lire et conserver), puis v31 (ajouter).
 
+Suite du 27 déc. 2026, v32 (sans migration) : anneau de l'accueil toujours de 0 h à 24 h, « Changée par / Donné par / Couchée par » (`data.fait_par`), courbe et statistiques des couches, numéro de version en bas des Réglages.
+
 Suite du 27 déc. 2026 (sans migration) : photos rangées en les glissant, couverture au choix.
 Migration appliquée le 12 déc. 2026, reprise dans `schema.sql` ; `verif_rls` 137/137 (avec la cascade, appliquée le même jour). Reste : test sur les vrais téléphones (choix de la photo dans la galerie et à l'appareil, iPhone et Android).
 

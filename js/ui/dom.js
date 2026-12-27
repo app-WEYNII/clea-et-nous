@@ -1,5 +1,7 @@
 // Clea & Nous — petits utilitaires DOM partagés par les écrans.
 
+import { doneBy } from '../calc.js';
+
 /**
  * Crée un élément : h('button', { class: 'btn', onclick }, 'Texte').
  * Les attributs commençant par "on" deviennent des écouteurs.
@@ -40,5 +42,14 @@ export const canEdit = (ctx, e) => (e.type === 'reponse' || e.type === 'reaction
 /** Prénom affiché d'un membre du foyer (« Maman »), ou undefined. */
 export const memberName = (ctx, userId) => ctx.members?.find((m) => m.user_id === userId)?.display_name;
 
-/** Prénom affiché de l'auteur d'une saisie. */
+/** Prénom affiché de l'auteur d'une saisie : celui qui l'a notée, et qui en garde les droits. */
 export const authorName = (ctx, e) => memberName(ctx, authorOf(ctx, e));
+
+/** Prénom affiché de celui qui l'a fait (data.fait_par), sinon de l'auteur : le « par … » des écrans. */
+export const doerName = (ctx, e) => memberName(ctx, doneBy(e, ctx.members, ctx.userId));
+
+/** « Notée par Papa », seulement si celui qui l'a fait est quelqu'un d'autre ; sinon null. */
+export function notedBy(ctx, e) {
+  const author = authorOf(ctx, e);
+  return doneBy(e, ctx.members, ctx.userId) === author ? null : `Notée par ${memberName(ctx, author) || 'un ancien membre'}`;
+}

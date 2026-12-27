@@ -6,7 +6,7 @@
 // Le fil reste à plat sous la saisie ; on peut répondre à une réponse (data.reponse_a) :
 // elle porte alors une ligne « ↳ en réponse à Mamie » qui ramène au message cité.
 
-import { h, canEdit, authorOf, memberName, formatDateTime } from './dom.js';
+import { h, canEdit, authorOf, memberName, doerName, notedBy, formatDateTime } from './dom.js';
 import { icon } from './icons.js';
 import { openSheet } from './sheet.js';
 import * as store from '../store.js';
@@ -215,10 +215,10 @@ export async function openThread(ctx, target, {
 } = {}) {
   const now = Date.now();
   const { title, detail } = describeEvent(target, now);
-  const by = nameOf(ctx, authorOf(ctx, target));
+  const by = doerName(ctx, target) || 'Ancien membre';
   const sheet = openSheet({
     title: ownTitle || `${title} de ${formatClock(toMs(target.started_at))}`,
-    subtitle: subtitle || `par ${by} · ${when(target.started_at, now)}`,
+    subtitle: subtitle || [`par ${by}`, when(target.started_at, now), notedBy(ctx, target)].filter(Boolean).join(' · '),
     testid: 'sheet-fil',
     onClose: () => stop(),
   });

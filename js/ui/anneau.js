@@ -1,4 +1,4 @@
-// Clea & Nous — anneau de la journée : un jour (ou une nuit) d'un coup d'œil, en SVG fait main.
+// Clea & Nous — anneau de la journée : un jour de Paris d'un coup d'œil, en SVG fait main.
 // Ouvert en bas, de gauche (0h) à droite (24h). Quatre pistes concentriques, pour qu'une tétée
 // et une couche notées à la même heure restent visibles toutes les deux :
 //   sommeil (arcs) · repas (traits) · pipi (ronds) · caca (losanges).
@@ -135,7 +135,7 @@ function draw(ring, size) {
     svg.append(g);
   }
 
-  // Au centre : la dernière saisie de la période.
+  // Au centre : la dernière saisie du jour.
   const big = size === 'grand';
   const centre = s('g', { 'data-ring': 'centre' });
   if (ring.last) {

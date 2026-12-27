@@ -5,13 +5,13 @@
 // Un tap sur une note l'ouvre en lecture (texte complet, échanges, Modifier / Supprimer).
 // Sous chaque élément : réactions et fil de réponses (voir social.js) ; appui long = réagir.
 
-import { h, canEdit, authorName } from './dom.js';
+import { h, canEdit, authorName, authorOf, doerName, notedBy } from './dom.js';
 import { icon } from './icons.js';
 import { openScreen } from './screen.js';
 import { openSheet } from './sheet.js';
 import { measureFields } from './croissance.js';
 import { showToast } from './toast.js';
-import { segmented, COULEURS, CONSISTANCES } from './entries.js';
+import { segmented, doerField, COULEURS, CONSISTANCES } from './entries.js';
 import { socialBlock, onLongPress, openReactionPicker, openThread } from './social.js';
 import { openSouvenirView } from './journal.js';
 import { ringFigure, ringIsRead } from './anneau.js';
@@ -20,7 +20,7 @@ import * as sync from '../sync.js';
 import {
   parisDay, shiftDay, dayLabel, eventsOnDay, daySummary, describeEvent, formatClock, formatDuration,
   toMs, wallTimeOnDay, teteeSetStart, teteeSetEnd, describeCouche, sleepWakings, wakingError, MINUTE,
-  isFever, parseCelsius, temperatureError, parisParts, parisWallToMs, dayBounds, ringData,
+  isFever, parseCelsius, temperatureError, parisParts, parisWallToMs, dayBounds, ringData, doneBy, withDoer, DOER_LABEL,
 } from '../calc.js';
 
 const iso = (ms) => new Date(ms).toISOString();
@@ -89,7 +89,7 @@ function item(ctx, e, now, events) {
   const isNote = e.type === 'note';
   const isMemory = e.type === 'souvenir'; // un tap l'ouvre (photo, texte, échanges)
   const comment = e.data?.commentaire;
-  const by = authorName(ctx, e);
+  const by = doerName(ctx, e);
   const editable = canEdit(ctx, e);
   const time = formatClock(toMs(e.started_at));
   const btn = h('button', {
@@ -308,7 +308,7 @@ async function openEdit(ctx, event) {
   const by = authorName(ctx, e);
   const sheet = openSheet({
     title: e.type === 'rappel_saute' ? title : `${title} de ${formatClock(toMs(e.started_at))}`,
-    subtitle: by ? `Saisie de ${by}` : null,
+    subtitle: notedBy(ctx, e) || (by ? `Saisie de ${by}` : null),
     testid: 'sheet-edit',
   });
 
@@ -322,7 +322,7 @@ async function openEdit(ctx, event) {
     };
     sheet.body.append(
       h('p', { class: 'sheet-note', 'data-testid': 'edit-readonly' },
-        `${detail || title}. Saisie de ${by || 'un parent'} : seuls les parents peuvent la modifier, mais tu peux la commenter.`),
+        `${detail || title}. ${notedBy(ctx, e) && DOER_LABEL[e.type] ? `${DOER_LABEL[e.type]} ${doerName(ctx, e)}. ` : ''}Saisie de ${by || 'un parent'} : seuls les parents peuvent la modifier, mais tu peux la commenter.`),
       e.type === 'sommeil' ? wakingsField(ctx, e, events, () => sheet.close()) : null,
       comment.field,
       h('button', {
@@ -352,6 +352,7 @@ async function openEdit(ctx, event) {
   let medDose = null;
   let rdvNotes = null;
   let measure = null;
+  let doer = null; // choisi ici ; sinon la clé reste telle quelle (membre que ce téléphone ne connaît pas encore)
   const textInput = (label, value, testid, max = 100) => {
     const input = h('input', { type: 'text', class: 'input', maxlength: String(max), autocomplete: 'off', 'aria-label': label, 'data-testid': testid });
     input.value = value ?? '';
@@ -410,6 +411,8 @@ async function openEdit(ctx, event) {
       break;
     default: break;
   }
+  const who = DOER_LABEL[e.type] ? doerField(ctx, e.type, doneBy(e, ctx.members, ctx.userId), (id) => { doer = id; }) : null;
+  if (who) fields.push(who);
   fields.push(comment.field);
 
   const error = h('p', { class: 'form-error', role: 'alert' });
@@ -467,7 +470,8 @@ async function openEdit(ctx, event) {
         for (const k of ['poids_g', 'taille_cm', 'perimetre_cm']) d[k] = r.data[k];
       }
       if (e.type === 'couche' && !d.caca) { delete d.couleur; delete d.consistance; }
-      patch.data = withComment(Object.fromEntries(Object.entries(d).filter(([, v]) => v !== undefined)), comment.input.value);
+      const data = doer ? withDoer(d, doer, authorOf(ctx, e)) : d;
+      patch.data = withComment(Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined)), comment.input.value);
     }
     sheet.close();
     await sync.save(patch);

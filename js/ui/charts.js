@@ -17,16 +17,17 @@ export const s = (tag, attrs = {}) => {
 };
 
 const weekday = new Intl.DateTimeFormat('fr-FR', { timeZone: 'UTC', weekday: 'short' });
+const weekdayLong = new Intl.DateTimeFormat('fr-FR', { timeZone: 'UTC', weekday: 'long' });
 const longDay = new Intl.DateTimeFormat('fr-FR', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' });
 const asDate = (day) => new Date(Date.UTC(day.y, day.mo - 1, day.d, 12));
 /** « lun », « mar »… */
 export const shortDay = (day) => weekday.format(asDate(day)).replace('.', '');
 const dayName = (day, isToday) => (isToday ? "aujourd'hui" : longDay.format(asDate(day)));
 
-/** Légende (≥ 2 séries) : pastille de couleur + libellé, jamais la couleur seule. */
+/** Légende (≥ 2 séries) : pastille de couleur (ou le signe de la série) + libellé, jamais la couleur seule. */
 function legend(series) {
   return h('div', { class: 'chart-legend' }, ...series.map((x) => h('span', { class: 'chart-legend-item' },
-    h('span', { class: `chart-swatch chart-fill-${x.color}`, 'aria-hidden': 'true' }), x.label)));
+    x.sign || h('span', { class: `chart-swatch chart-fill-${x.color}`, 'aria-hidden': 'true' }), x.label)));
 }
 
 /** Rectangle au bout du haut arrondi (4 px), ancré sur la ligne de base. */
@@ -125,42 +126,63 @@ export function barChart({ rows, series, format, average = null, title, testid }
     table);
 }
 
+/** Point d'une courbe par jour : rond ou losange. Même encombrement ; grandit quand son jour est choisi. */
+const DOTS = {
+  rond: (x, y) => s('circle', { cx: x, cy: y, r: 4 }),
+  losange: (x, y) => s('polygon', { 'data-x': x, 'data-y': y, points: diamond(x, y, 5.4) }),
+};
+const diamond = (x, y, r) => `${x},${y - r} ${x + r},${y} ${x},${y + r} ${x - r},${y}`;
+function growDot(el, on) {
+  if (el.tagName === 'circle') el.setAttribute('r', on ? 6 : 4);
+  else el.setAttribute('points', diamond(Number(el.dataset.x), Number(el.dataset.y), on ? 8 : 5.4));
+}
+
 /**
- * Courbe d'un nombre par jour (7 jours), axe à partir de 0, valeur écrite au-dessus de chaque
- * point. Le jour en cours a un point creux, relié en pointillé et marqué « en cours » : la
- * journée n'est pas finie, ce n'est pas une baisse. Un jour sans valeur (null : avant la
- * première saisie) n'a pas de point. La moyenne est écrite au bout de sa ligne, dans une marge
- * à droite des points. Un tap sur un jour (7 zones) donne le détail au-dessus du graphique.
+ * Courbe d'un ou deux nombres par jour (7 jours), axe à partir de 0, valeur écrite à côté de chaque
+ * point : au-dessus ; à deux courbes, le plus grand au-dessus et le plus petit en dessous, pour
+ * qu'ils ne se touchent jamais (à égalité, les deux points se décalent un peu). Le jour en cours a
+ * des points creux, reliés en pointillé et marqués « en cours » : la journée n'est pas finie, ce
+ * n'est pas une baisse. Un jour sans valeur (null : avant la première saisie) n'a pas de point.
+ * Chaque moyenne est écrite au bout de sa ligne, dans une marge à droite des points. Un tap sur un
+ * jour (7 zones) donne le détail au-dessus du graphique.
  * @param {object} o
- * @param {{ day: object, value: number|null, detail: string, ongoing: boolean }[]} o.points
- * @param {number|null} o.average moyenne par jour complet, ou null (pas de ligne)
+ * @param {{ day: object, detail: string, ongoing: boolean }[]} o.points avec, pour chaque série, sa
+ *   valeur (nombre ou null) sous sa clé
+ * @param {{ key: string, label: string, color: string, shape?: 'rond'|'losange', sign?: Node,
+ *           average: number|null }[]} o.series une ou deux ; average : par jour complet, ou null
  * @param {(v: number) => string} o.format nombre lisible (« 8,5 »)
- * @param {string} o.unit ce qui est compté (« repas »), pour les lecteurs d'écran
  * @param {string} o.title
  * @param {string} o.testid
+ * @param {boolean} [o.weekdayOnly] jour touché : « mardi » au lieu de « mardi 22 décembre »
  */
-export function dayCurve({ points, average = null, format, unit, title, testid }) {
+export function dayCurve({ points, series, format, title, testid, weekdayOnly = false }) {
+  const two = series.length > 1;
   const W = 320;
-  const H = 172;
-  const top = 34;      // place de la valeur au-dessus du point le plus haut
-  const base = H - 36; // sous l'axe : le jour, puis « en cours »
-  const step = 43;     // ≥ 44 px par zone de tap une fois la carte à la largeur d'un iPhone 13
-  const x = (i) => step / 2 + step * i;
-  const values = points.map((p) => p.value ?? 0);
-  const max = Math.max(...values, average || 0);
+  const H = two ? 204 : 172;
+  const top = 34;                   // place de la valeur au-dessus du point le plus haut
+  const base = H - (two ? 56 : 36); // sous l'axe : (à deux) la valeur d'un point à zéro, le jour, « en cours »
+  const xLabel = base + (two ? 36 : 16);
+  const step = 43;                  // ≥ 44 px par zone de tap une fois la carte à la largeur d'un iPhone 13
+  const max = Math.max(...points.flatMap((p) => series.map((x) => p[x.key] ?? 0)), ...series.map((x) => x.average || 0));
   const y = (v) => base - (max > 0 ? (v / max) * (base - top) : 0);
+  const known = (p) => p[series[0].key] != null;
+  const tie = (p) => two && known(p) && p[series[0].key] === p[series[1].key];
+  const x = (i, k = 0) => step / 2 + step * i + (tie(points[i]) ? (k ? 5 : -5) : 0);
+  /** La série k est-elle au-dessus de l'autre ce jour-là (ou en moyenne) ? À égalité : la première. */
+  const above = (k, value) => !two || (k === 0 ? value(series[0]) >= value(series[1]) : value(series[1]) > value(series[0]));
   const today = points.length - 1;
   const BEFORE = 'avant la première saisie';
-  const label = (p, i) => `${dayName(p.day, i === today)}${p.ongoing ? ', en cours' : ''}`;
-  const avgText = average != null && average > 0 ? format(average) : null;
+  const label = (p, i) => `${weekdayOnly && i !== today ? weekdayLong.format(asDate(p.day)) : dayName(p.day, i === today)}${p.ongoing ? ', en cours' : ''}`;
+  const averages = series.filter((v) => v.average != null && v.average > 0);
+  const avgText = averages.map((v) => `${format(v.average)} ${v.label.toLowerCase()}`).join(', ');
 
   const readout = h('p', { class: 'chart-readout', 'aria-live': 'polite', 'data-testid': `${testid}-valeur` });
   const table = h('div', { class: 'sr-only' }, h('table', {},
-    h('caption', {}, avgText ? `${title} (moyenne : ${avgText} ${unit})` : title),
+    h('caption', {}, avgText ? `${title} (moyenne : ${avgText})` : title),
     h('tr', {}, h('th', {}, 'Jour'), h('th', {}, title)),
-    ...points.map((p, i) => h('tr', {}, h('td', {}, label(p, i)), h('td', {}, p.value == null ? BEFORE : p.detail)))));
+    ...points.map((p, i) => h('tr', {}, h('td', {}, label(p, i)), h('td', {}, known(p) ? p.detail : BEFORE)))));
   const figure = (...content) => h('figure', { class: 'chart', 'data-testid': testid },
-    h('figcaption', { class: 'chart-title' }, title), ...content, table);
+    h('figcaption', { class: 'chart-title' }, title), ...content.filter(Boolean), table);
   if (!(max > 0)) return figure(h('p', { class: 'chart-empty' }, 'Rien de noté sur ces 7 jours.'));
 
   const svg = s('svg', {
@@ -171,30 +193,40 @@ export function dayCurve({ points, average = null, format, unit, title, testid }
   svg.append(
     s('line', { x1: 0, x2: W, y1: base + 0.5, y2: base + 0.5, class: 'chart-base' }),
     text('0', { x: 0, y: base - 4, class: 'chart-ylabel' }));
-  if (avgText) {
-    const ya = y(average);
-    svg.append(
-      s('line', { x1: 0, x2: W, y1: ya, y2: ya, class: 'chart-avg' }),
-      text('moy.', { x: W, y: ya - 18, 'text-anchor': 'end', class: 'chart-ylabel' }),
-      text(avgText, { x: W, y: ya - 5, 'text-anchor': 'end', class: 'chart-avg-value', 'data-testid': `${testid}-moyenne` }));
-  }
-  for (let i = 1; i < points.length; i++) {
-    const [a, b] = [points[i - 1], points[i]];
-    if (a.value == null || b.value == null) continue;
-    svg.append(s('line', {
-      x1: x(i - 1), y1: y(a.value), x2: x(i), y2: y(b.value),
-      class: `chart-line chart-line-repas${b.ongoing ? ' chart-line-ongoing' : ''}`,
+  averages.forEach((v) => {
+    const k = series.indexOf(v);
+    const ya = y(v.average);
+    const up = above(k, (o) => o.average || 0);
+    svg.append(s('line', { x1: 0, x2: W, y1: ya, y2: ya, class: `chart-avg${two ? ` chart-avg-${v.color}` : ''}` }));
+    if (up) svg.append(text('moy.', { x: W, y: ya - 18, 'text-anchor': 'end', class: 'chart-ylabel' }));
+    svg.append(text(format(v.average), {
+      x: W, y: up ? ya - 5 : ya + 14, 'text-anchor': 'end', class: 'chart-avg-value', 'data-testid': `${testid}-moyenne${two ? `-${v.key}` : ''}`,
     }));
-  }
+  });
+  series.forEach((v, k) => {
+    for (let i = 1; i < points.length; i++) {
+      const [a, b] = [points[i - 1], points[i]];
+      if (a[v.key] == null || b[v.key] == null) continue;
+      svg.append(s('line', {
+        x1: x(i - 1, k), y1: y(a[v.key]), x2: x(i, k), y2: y(b[v.key]),
+        class: `chart-line chart-line-${v.color}${b.ongoing ? ' chart-line-ongoing' : ''}`,
+      }));
+    }
+  });
   const cols = points.map((p, i) => {
     const g = s('g', { class: 'chart-col', 'data-i': i });
-    if (p.value != null) {
-      g.append(
-        s('circle', { cx: x(i), cy: y(p.value), r: 4, class: `chart-dot chart-dot-repas${p.ongoing ? ' chart-dot-ongoing' : ''}` }),
-        text(format(p.value), { x: x(i), y: y(p.value) - 10, 'text-anchor': 'middle', class: 'chart-value' }));
+    if (known(p)) {
+      series.forEach((v, k) => {
+        const dot = DOTS[v.shape || 'rond'](x(i, k), y(p[v.key]));
+        dot.setAttribute('class', `chart-dot chart-dot-${v.color}${p.ongoing ? ' chart-dot-ongoing' : ''}`);
+        g.append(dot);
+      });
+      series.forEach((v, k) => g.append(text(format(p[v.key]), {
+        x: x(i), y: y(p[v.key]) + (above(k, (o) => p[o.key]) ? -10 : 19), 'text-anchor': 'middle', class: 'chart-value',
+      })));
     }
-    g.append(text(shortDay(p.day), { x: x(i), y: base + 16, 'text-anchor': 'middle', class: 'chart-xlabel' }));
-    if (p.ongoing) g.append(text('en cours', { x: x(i), y: base + 30, 'text-anchor': 'middle', class: 'chart-xlabel' }));
+    g.append(text(shortDay(p.day), { x: step / 2 + step * i, y: xLabel, 'text-anchor': 'middle', class: 'chart-xlabel' }));
+    if (p.ongoing) g.append(text('en cours', { x: step / 2 + step * i, y: xLabel + 14, 'text-anchor': 'middle', class: 'chart-xlabel' }));
     // Zone de tap : toute la colonne ; la dernière va jusqu'au bord (marge de la moyenne).
     const from = step * i;
     g.append(s('rect', { x: from, y: 0, width: (i === today ? W : from + step) - from, height: H, class: 'chart-hit' }));
@@ -205,18 +237,40 @@ export function dayCurve({ points, average = null, format, unit, title, testid }
   const select = (i) => {
     cols.forEach((g, j) => {
       g.classList.toggle('is-selected', j === i);
-      g.querySelector('circle')?.setAttribute('r', j === i ? 6 : 4);
+      g.querySelectorAll('.chart-dot').forEach((d) => growDot(d, j === i));
     });
     const p = points[i];
     readout.replaceChildren(
-      h('span', { class: 'chart-readout-day' }, label(p, i)), ` · ${p.value == null ? BEFORE : p.detail}`);
+      h('span', { class: 'chart-readout-day' }, label(p, i)), ` · ${known(p) ? p.detail : BEFORE}`);
   };
   svg.addEventListener('click', (ev) => {
     const g = ev.target.closest?.('.chart-col');
     if (g) select(Number(g.dataset.i));
   });
   select(today);
-  return figure(readout, svg);
+  return figure(two ? legend(series) : null, readout, svg);
+}
+
+/**
+ * Répartition d'un total : une ligne par part, dans l'ordre donné (libellé, barre, nombre et
+ * pourcentage). Rien de noté : « – ».
+ * @param {{ label: string, n: number, swatch?: string }[]} o.rows swatch : pastille de couleur de caca
+ * @param {string} [o.detail] ce qui est compté (« 31 couches »)
+ */
+export function shareBars({ rows, detail, title, color, testid }) {
+  const total = rows.reduce((a, r) => a + r.n, 0);
+  const max = Math.max(...rows.map((r) => r.n), 1);
+  return h('figure', { class: 'chart', 'data-testid': testid },
+    h('figcaption', { class: 'chart-title' }, title),
+    total ? h('p', { class: 'chart-readout' }, detail) : null,
+    total
+      ? h('ul', { class: 'shares' }, ...rows.map((r) => h('li', { class: 'share' },
+        h('span', { class: 'share-k' }, r.swatch ? h('span', { class: `swatch swatch-${r.swatch}`, 'aria-hidden': 'true' }) : null, r.label),
+        h('span', { class: 'share-bar', 'aria-hidden': 'true' },
+          r.n ? h('span', { class: `chart-bg-${color}`, style: `width: ${((r.n / max) * 100).toFixed(1)}%` }) : null),
+        ' ', h('span', { class: 'share-n' }, String(r.n)), ' ',
+        h('span', { class: 'share-pct' }, `${Math.round((r.n / total) * 100)}\u00a0%`))))
+      : h('p', { class: 'stat-value' }, '–'));
 }
 
 /**

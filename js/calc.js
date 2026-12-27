@@ -29,6 +29,34 @@ export const isEntry = (e) => !isSocial(e) && !isWaking(e);
 /** Saisie qui compte (ni supprimée, ni réponse, ni réaction, ni réveil). */
 const isData = (e) => isLive(e) && isEntry(e);
 
+// ---------- qui l'a noté, qui l'a fait ----------
+
+/** Saisies où l'on peut dire qui l'a fait (data.fait_par), et comment on le dit. */
+export const DOER_LABEL = { couche: 'Changée par', biberon: 'Donné par', sommeil: 'Couchée par' };
+
+/**
+ * Qui l'a fait : data.fait_par si c'est un membre du foyer, sinon l'auteur de la saisie
+ * (created_by). Une saisie encore sans created_by (en attente d'envoi) revient à fallbackUserId.
+ * Pour l'affichage seulement : les droits suivent toujours created_by.
+ */
+export function doneBy(e, members = [], fallbackUserId = null) {
+  const id = e?.data?.fait_par;
+  if (id && members?.some((m) => m.user_id === id)) return id;
+  return e?.created_by ?? fallbackUserId;
+}
+
+/** data qui dit « fait par userId » : la clé n'est écrite que si ce n'est pas l'auteur de la saisie. */
+export function withDoer(data, userId, authorId) {
+  const { fait_par: _before, ...rest } = data || {};
+  return userId && userId !== authorId ? { ...rest, fait_par: userId } : rest;
+}
+
+/** Membres dans un ordre fixe (la base n'en garantit aucun) : les parents, puis par nom affiché. */
+export const orderedMembers = (members) => [...(members || [])].sort((a, b) =>
+  Number(b.role === 'parent') - Number(a.role === 'parent')
+  || String(a.display_name || '').localeCompare(String(b.display_name || ''), 'fr')
+  || String(a.user_id).localeCompare(String(b.user_id)));
+
 // ---------- sélection d'events ----------
 
 /**
@@ -677,7 +705,7 @@ export function eventsOnDay(events, day, nowMs = Infinity) {
 /**
  * Totaux d'une période [start, end[ : repas, pipis, cacas, temps dormi (au prorata de la période,
  * réveils déduits).
- * @param {{ start: number, end: number }} period un jour (dayBounds) ou une nuit (nightBounds)
+ * @param {{ start: number, end: number }} period par exemple un jour (dayBounds)
  */
 export function periodSummary(events, { start, end }, nowMs) {
   const s = { repas: 0, tetees: 0, biberons: 0, biberonMl: 0, pipis: 0, cacas: 0, sommeilMs: 0 };
@@ -699,40 +727,23 @@ export function periodSummary(events, { start, end }, nowMs) {
 export const daySummary = (events, day, nowMs) => periodSummary(events, dayBounds(day), nowMs);
 
 // ---------- anneau de la journée ----------
-// Une période (jour de Paris, ou nuit du foyer) posée sur un anneau : 0 = début, 1 = fin. La
+// Un jour de Paris posé sur un anneau : 0 = minuit, 1 = le minuit suivant, à toute heure. La
 // position suit le temps ÉCOULÉ et les repères d'heure sont calculés : les jours de 23 h ou de
 // 25 h, 12h reste à sa vraie place et un sommeil n'est ni étiré, ni dessiné à l'envers.
 
-/** Heure courte d'un repère : « 6h », « 20h30 » ; minuit en fin de période : « 24h ». */
-function ringHour(ms, isEnd = false) {
-  const p = parisParts(ms);
-  if (isEnd && p.h === 0 && p.mi === 0) return '24h';
-  return `${p.h}h${p.mi ? pad2(p.mi) : ''}`;
-}
-
 /**
- * Repères d'heure : les deux bouts, et entre les deux toutes les 6 h (un jour) ou 3 h (une
- * nuit), sauf ceux qui toucheraient l'étiquette d'un bout.
+ * Repères d'heure du jour : 0h, 6h, 12h, 18h, 24h.
  * @returns {{ at: number, label: string }[]}
  */
 export function ringTicks({ start, end }) {
-  const span = end - start;
-  const step = span > 16 * HOUR ? 6 : 3;
-  const ticks = [{ at: 0, label: ringHour(start) }];
-  let day = parisDay(start);
-  for (let i = 0; i < 2; i++, day = addDays(day, 1)) {
-    for (let hour = 0; hour < 24; hour += step) {
-      const ms = parisWallToMs(day.y, day.mo, day.d, hour, 0);
-      const at = (ms - start) / span;
-      if (at > 0.12 && at < 0.88) ticks.push({ at, label: ringHour(ms) });
-    }
-  }
-  ticks.push({ at: 1, label: ringHour(end, true) });
-  return ticks;
+  const { y, mo, d } = parisDay(start);
+  return [0, 6, 12, 18, 24].map((hour) => ({
+    at: hour === 24 ? 1 : (parisWallToMs(y, mo, d, hour, 0) - start) / (end - start), label: `${hour}h`,
+  }));
 }
 
 /**
- * Graduations : chaque heure ronde de la période, bouts compris ; strong toutes les 3 h (0h, 3h,
+ * Graduations : chaque heure ronde du jour, bouts compris ; strong toutes les 3 h (0h, 3h,
  * 6h…). On avance d'une heure écoulée à la fois : 23 ou 25 intervalles aux changements d'heure.
  * @returns {{ at: number, strong: boolean }[]}
  */
@@ -745,13 +756,13 @@ export function ringHours({ start, end }) {
 }
 
 /**
- * Contenu de l'anneau pour une période.
- * - sleeps : morceaux réellement dormis (réveils retirés, bornés à la période ; un sommeil en
+ * Contenu de l'anneau pour un jour.
+ * - sleeps : morceaux réellement dormis (réveils retirés, bornés au jour ; un sommeil en
  *   cours va jusqu'à maintenant) ;
  * - meals, pipis, cacas : un repère à l'heure de début ; une couche mixte est dans les deux ;
- * - now : maintenant, ou null si la période est passée ; last : la dernière saisie de la période ;
+ * - now : maintenant, ou null si le jour est passé ; last : la dernière saisie du jour ;
  * - feeds, wakings : tétées et réveils avec leur durée, pour la lecture au doigt (ringRead).
- * @param {{ start: number, end: number }} period
+ * @param {{ start: number, end: number }} period un jour (dayBounds)
  */
 export function ringData(events, { start, end }, nowMs) {
   const at = (ms) => (ms - start) / (end - start);
@@ -1100,6 +1111,9 @@ export function describeMeals({ repas = 0, tetees = 0, biberons = 0 } = {}) {
   return `${plural(repas, 'repas', 'repas')}${parts.length ? ` (${parts.join(', ')})` : ''}`;
 }
 
+/** Jour suivi ? Faux avant la première saisie : le jour n'a alors pas de valeur, et non zéro. */
+const knownDay = (firstMs) => (r) => firstMs != null && dayBounds(r.day).end > firstMs;
+
 /**
  * Courbe « Repas par jour ». Un jour d'avant la première saisie n'a pas de valeur (null, et
  * non zéro) ; le dernier jour est « en cours ». La moyenne porte sur les jours complets : null
@@ -1107,7 +1121,7 @@ export function describeMeals({ repas = 0, tetees = 0, biberons = 0 } = {}) {
  * @param {{ rows: object[], firstMs: number|null }} stats résultat de mealStats
  */
 export function mealCurve({ rows, firstMs }) {
-  const known = (r) => firstMs != null && dayBounds(r.day).end > firstMs;
+  const known = knownDay(firstMs);
   return {
     points: rows.map((r, i) => ({
       day: r.day, value: known(r) ? r.repas : null, detail: describeMeals(r), ongoing: i === rows.length - 1,
@@ -1193,27 +1207,102 @@ export function sleepStats(events, nowMs, nightStart, nightEnd) {
   };
 }
 
-/** Couches sur 7 jours : pipis et cacas par jour. */
-export function diaperStats(events, nowMs) {
-  const rows = lastDays(nowMs).map((day) => {
-    const s = daySummary(events, day, nowMs);
-    return { day, pipis: s.pipis, cacas: s.cacas };
+/** Tranches de la journée, en heure de Paris : [début, fin[. */
+export const DAY_SLOTS = [[0, 6], [6, 12], [12, 18], [18, 24]];
+
+/**
+ * Plus long moment entre deux instants qui se suivent, ou depuis le dernier jusqu'à maintenant
+ * (ongoing). Il touche la période mais a pu commencer avant elle, comme une nuit. null sans aucun
+ * instant connu.
+ * @param {number[]} times instants triés
+ */
+function longestGap(times, from, nowMs) {
+  let best = null;
+  times.forEach((startMs, i) => {
+    const ongoing = i === times.length - 1;
+    const endMs = ongoing ? nowMs : times[i + 1];
+    const ms = endMs - startMs;
+    if (endMs > from && (!best || ms > best.ms)) best = { ms, startMs, ongoing };
   });
-  return { rows, firstMs: firstEventMs(events, nowMs) };
+  return best;
 }
 
 /**
- * « Qui a fait quoi » sur 7 jours : couches, biberons et couchers (sommeils commencés) par
- * auteur. Une saisie encore sans created_by (en attente d'envoi) revient à fallbackUserId.
+ * Couches sur 7 jours. Une couche pipi + caca compte pour un pipi, un caca, mais UNE couche.
+ * - rows : pipis, cacas et couches par jour ; couches, cacas : leur nombre sur les 7 jours ;
+ * - intervalMoyenMs : entre deux couches qui se suivent (null avec moins de deux) ;
+ * - sansPipi, sansCaca : plus long moment (voir longestGap) ;
+ * - tranches : couches par tranche de 6 h, en heure de Paris ;
+ * - couleurs, consistances : nombre de cacas pour chaque valeur notée.
+ */
+export function diaperStats(events, nowMs) {
+  const days = lastDays(nowMs);
+  const from = dayBounds(days[0]).start;
+  const all = events
+    .filter((e) => isLive(e) && e.type === 'couche' && toMs(e.started_at) <= nowMs)
+    .map((e) => ({ ms: toMs(e.started_at), data: e.data || {} }))
+    .sort((a, b) => a.ms - b.ms);
+  const recent = all.filter((c) => c.ms >= from);
+  const having = (list, kind) => list.filter((c) => c.data[kind]);
+  const gap = (kind) => longestGap(having(all, kind).map((c) => c.ms), from, nowMs);
+  const cacas = having(recent, 'caca');
+  const tally = (key) => {
+    const counts = {};
+    for (const { data } of having(cacas, key)) counts[data[key]] = (counts[data[key]] || 0) + 1;
+    return counts;
+  };
+  return {
+    rows: days.map((day) => {
+      const { start, end } = dayBounds(day);
+      const own = recent.filter((c) => c.ms >= start && c.ms < end);
+      return { day, pipis: having(own, 'pipi').length, cacas: having(own, 'caca').length, couches: own.length };
+    }),
+    couches: recent.length,
+    cacas: cacas.length,
+    intervalMoyenMs: mean(recent.slice(1).map((c, i) => c.ms - recent[i].ms)),
+    sansPipi: gap('pipi'),
+    sansCaca: gap('caca'),
+    tranches: DAY_SLOTS.map(([de, a]) => ({
+      de, a, couches: recent.filter((c) => { const { h } = parisParts(c.ms); return h >= de && h < a; }).length,
+    })),
+    couleurs: tally('couleur'),
+    consistances: tally('consistance'),
+    firstMs: firstEventMs(events, nowMs),
+  };
+}
+
+/** « 6 pipis, 4 cacas, 7 couches ». */
+export const describeDiapers = ({ pipis = 0, cacas = 0, couches = 0 } = {}) =>
+  [plural(pipis, 'pipi'), plural(cacas, 'caca'), plural(couches, 'couche')].join(', ');
+
+/**
+ * Courbe « Pipis et cacas par jour » : mêmes règles que mealCurve (pas de valeur avant la
+ * première saisie, dernier jour « en cours », moyennes sur les jours complets seulement).
+ * @param {{ rows: object[], firstMs: number|null }} stats résultat de diaperStats
+ */
+export function diaperCurve({ rows, firstMs }) {
+  const known = knownDay(firstMs);
+  const average = (key) => (rows.slice(0, -1).some(known) ? dailyAverage(rows, key, firstMs) : null);
+  return {
+    points: rows.map((r, i) => ({
+      day: r.day, pipis: known(r) ? r.pipis : null, cacas: known(r) ? r.cacas : null, detail: describeDiapers(r), ongoing: i === rows.length - 1,
+    })),
+    averages: { pipis: average('pipis'), cacas: average('cacas') },
+  };
+}
+
+/**
+ * « Qui a fait quoi » sur 7 jours : couches, biberons et couchers (sommeils commencés), à celui
+ * qui l'a fait (doneBy : data.fait_par, sinon l'auteur de la saisie).
  * @returns {{ userId: string, couches: number, biberons: number, couchers: number, total: number }[]}
  */
-export function whoDidWhat(events, nowMs, fallbackUserId = null) {
+export function whoDidWhat(events, nowMs, fallbackUserId = null, members = []) {
   const from = dayBounds(lastDays(nowMs)[0]).start;
   const key = { couche: 'couches', biberon: 'biberons', sommeil: 'couchers' };
   const by = new Map();
   for (const e of events) {
     if (!isLive(e) || !key[e.type] || !inWindow(e, from, nowMs)) continue;
-    const userId = e.created_by ?? fallbackUserId;
+    const userId = doneBy(e, members, fallbackUserId);
     if (!userId) continue;
     if (!by.has(userId)) by.set(userId, { userId, couches: 0, biberons: 0, couchers: 0, total: 0 });
     const row = by.get(userId);
@@ -1846,7 +1935,11 @@ export function buildExport({ household, members = [], babies = [], reminders = 
     .map((e) => {
       // Photos et vidéos d'un souvenir (V3) : leurs légendes seulement (et « video »), jamais de
       // fichier, d'id ni de chemin.
-      const { photo_path: _path, photo_v: _v, photo_legende: _legende, photo_rang: _rang, photos: _photos, couverture: _couverture, ...data } = e.data || {};
+      // fait_par est un identifiant de compte : seul le nom sort, dans « par ».
+      const {
+        photo_path: _path, photo_v: _v, photo_legende: _legende, photo_rang: _rang, photos: _photos, couverture: _couverture, fait_par: _doer, ...data
+      } = e.data || {};
+      const doer = doneBy(e, members);
       const photos = souvenirPhotos(e);
       if (isMemory(e) && photos.length) data.photos = photos.map((p) => ({ ...(isVideo(p) ? { type: 'video' } : {}), legende: p.legende || null }));
       return {
@@ -1855,7 +1948,8 @@ export function buildExport({ household, members = [], babies = [], reminders = 
         bebe: babyName(e.baby_id),
         debut: e.started_at,
         fin: e.ended_at ?? null,
-        par: name(e.created_by),
+        par: name(doer),
+        ...(doer !== e.created_by ? { notee_par: name(e.created_by) } : {}),
         data,
       };
     });

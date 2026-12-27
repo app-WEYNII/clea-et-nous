@@ -5,18 +5,18 @@
 //   et « Qui a fait quoi ».
 // Les calculs sont dans calc.js (fonctions pures, testées) ; ici, seulement l'affichage.
 
-import { h, memberName } from './dom.js';
+import { h, memberName, doerName } from './dom.js';
 import { icon } from './icons.js';
 import { openScreen } from './screen.js';
-import { barChart, dayCurve, balanceBar, statTile, shortDay } from './charts.js';
-import { segmented } from './entries.js';
+import { barChart, dayCurve, balanceBar, shareBars, statTile, shortDay } from './charts.js';
+import { ringKey } from './anneau.js';
+import { segmented, COULEURS, CONSISTANCES } from './entries.js';
 import { endSleep, startWaking, resumeSleep, setSleepKind, babyName } from './sommeil.js';
-import { authorName } from './dom.js';
 import * as store from '../store.js';
 import * as sync from '../sync.js';
 import {
-  mealStats, sleepStats, diaperStats, whoDidWhat, dailyAverage, ongoing, formatDuration, formatClock,
-  toMs, plural, parisDay, sleepState, sleepWakings, breastBalance, mealCurve,
+  mealStats, sleepStats, diaperStats, whoDidWhat, dailyAverage, ongoing, formatDuration, formatElapsed, formatClock, formatWhen,
+  toMs, plural, parisDay, sleepState, sleepWakings, breastBalance, mealCurve, diaperCurve, DAY,
 } from '../calc.js';
 
 const TITLES = { repas: 'Repas', sommeil: 'Sommeil', couches: 'Couches' };
@@ -24,6 +24,8 @@ const TITLES = { repas: 'Repas', sommeil: 'Sommeil', couches: 'Couches' };
 /** « 7,5 » : une décimale au plus, à la française. */
 const dec = (v) => (v == null ? '–' : new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(v));
 const dur = (ms) => (ms == null ? '–' : formatDuration(ms));
+/** Comme dur, mais en jours au-delà de 24 h : « 2 j 4 h » (entre deux cacas, par exemple). */
+const longDur = (ms) => (ms != null && ms >= DAY ? formatElapsed(ms) : dur(ms));
 const countOf = (word) => (v) => `${dec(v)} ${v >= 2 ? `${word}s` : word}`;
 
 /** Écran rafraîchi à chaque changement des données (sync, Realtime). */
@@ -57,9 +59,25 @@ export function openStatDetail(ctx, kind) {
 }
 
 /** « Repas par jour » en courbe : page Repas et onglet Stats. */
-const mealCurveCard = (m, testid) => h('section', { class: 'card card-chart' }, dayCurve({
-  ...mealCurve(m), format: dec, title: 'Repas par jour', testid, unit: 'repas',
-}));
+function mealCurveCard(m, testid) {
+  const { points, average } = mealCurve(m);
+  return h('section', { class: 'card card-chart' }, dayCurve({
+    points, series: [{ key: 'value', label: 'Repas', color: 'repas', average }], format: dec, title: 'Repas par jour', testid,
+  }));
+}
+
+/** « Pipis et cacas par jour » en courbe : page Couches et onglet Stats. Mêmes signes que l'anneau. */
+function diaperCurveCard(d, testid) {
+  const { points, averages } = diaperCurve(d);
+  return h('section', { class: 'card card-chart' }, dayCurve({
+    points,
+    series: [
+      { key: 'pipis', label: 'Pipis', color: 'pipi', shape: 'rond', sign: ringKey('pipi'), average: averages.pipis },
+      { key: 'cacas', label: 'Cacas', color: 'caca', shape: 'losange', sign: ringKey('caca'), average: averages.cacas },
+    ],
+    format: dec, title: 'Pipis et cacas par jour', testid, weekdayOnly: true,
+  }));
+}
 
 /** Balance gauche / droite sur 7 jours : page Repas et onglet Stats. Rien sans tétée. */
 function balanceCard(m, testid) {
@@ -155,7 +173,7 @@ function sleepingCard(ctx, sleeping, events, now) {
   const name = babyName(ctx);
   const since = toMs(sleeping.started_at);
   const st = sleepState(sleeping, events, now);
-  const by = authorName(ctx, sleeping);
+  const by = doerName(ctx, sleeping);
   const wakings = sleepWakings(events, sleeping, now);
   return h('section', { class: 'card card-form', 'data-testid': 'sleep-now', 'data-state': st.open ? 'reveillee' : 'dort' },
     h('span', { class: 'card-label card-label-sommeil' }, icon(st.open ? 'soleil' : 'lune', 18), st.open ? 'Réveillée depuis' : 'Dort depuis'),
@@ -185,19 +203,36 @@ function sleepingCard(ctx, sleeping, events, now) {
 
 function diaperPage(events, now) {
   const d = diaperStats(events, now);
-  const pipis = dailyAverage(d.rows, 'pipis', d.firstMs);
-  const cacas = dailyAverage(d.rows, 'cacas', d.firstMs);
-  const rows = d.rows.map((r) => ({ ...r, couches: r.pipis + r.cacas }));
+  // Aucune couche sur les 7 jours : « – », et non une moyenne de zéro.
+  const perDay = (key) => (d.couches ? dec(dailyAverage(d.rows, key, d.firstMs)) : '–');
+  const gapTile = (label, gap, testid) => statTile({
+    label, value: longDur(gap?.ms), theme: 'couche', testid,
+    detail: gap ? `plus long moment${gap.ongoing ? ', en cours' : ''}, commencé ${formatWhen(gap.startMs, now)}` : 'aucun noté',
+  });
+  const shares = (title, options, counts, testid) => {
+    const n = Object.values(counts).reduce((a, b) => a + b, 0);
+    return h('section', { class: 'card card-chart' }, shareBars({
+      title, testid, color: 'caca', detail: `précisée ${n} fois sur ${plural(d.cacas, 'caca')}`,
+      rows: options.filter(([v]) => counts[v]).map(([v, label]) => ({ label, n: counts[v], swatch: options === COULEURS ? v : null })),
+    }));
+  };
   return [
     sevenDays(),
     h('div', { class: 'stat-grid' },
-      statTile({ label: 'Pipis', value: dec(pipis), detail: 'par jour en moyenne', theme: 'couche', testid: 'stat-pipis' }),
-      statTile({ label: 'Cacas', value: dec(cacas), detail: 'par jour en moyenne', theme: 'couche', testid: 'stat-cacas' })),
-    h('section', { class: 'card card-chart' }, barChart({
-      rows,
-      series: [{ key: 'pipis', label: 'Pipis', color: 'pipi' }, { key: 'cacas', label: 'Cacas', color: 'caca' }],
-      format: (v) => dec(v), title: 'Pipis et cacas par jour', testid: 'chart-couches',
+      statTile({ label: 'Pipis', value: perDay('pipis'), detail: 'par jour en moyenne', theme: 'couche', testid: 'stat-pipis' }),
+      statTile({ label: 'Cacas', value: perDay('cacas'), detail: 'par jour en moyenne', theme: 'couche', testid: 'stat-cacas' })),
+    diaperCurveCard(d, 'chart-couches'),
+    h('div', { class: 'stat-grid' },
+      statTile({ label: 'Couches', value: perDay('couches'), detail: 'changées par jour en moyenne', theme: 'couche', testid: 'stat-couches-jour' }),
+      statTile({ label: 'Intervalle', value: longDur(d.intervalMoyenMs), detail: 'entre deux couches, en moyenne', theme: 'couche', testid: 'stat-couches-intervalle' }),
+      gapTile('Sans pipi', d.sansPipi, 'stat-sans-pipi'),
+      gapTile('Sans caca', d.sansCaca, 'stat-sans-caca')),
+    h('section', { class: 'card card-chart' }, shareBars({
+      title: 'Couches selon l\'heure', testid: 'stat-tranches', color: 'pipi', detail: plural(d.couches, 'couche'),
+      rows: d.tranches.map((t) => ({ label: `${t.de}-${t.a}\u00a0h`, n: t.couches })),
     })),
+    shares('Couleur des cacas', COULEURS, d.couleurs, 'stat-couleurs'),
+    shares('Consistance des cacas', CONSISTANCES, d.consistances, 'stat-consistances'),
   ];
 }
 
@@ -211,8 +246,7 @@ export function openStats(ctx) {
     const m = mealStats(events, now);
     const sl = sleepStats(events, now, ns, ne);
     const dp = diaperStats(events, now);
-    const couchesRows = dp.rows.map((r) => ({ ...r, couches: r.pipis + r.cacas }));
-    const who = whoDidWhat(events, now, ctx.userId);
+    const who = whoDidWhat(events, now, ctx.userId, ctx.members);
 
     return [
       sevenDays(),
@@ -228,7 +262,7 @@ export function openStats(ctx) {
           testid: 'week-sommeil', onclick: () => openStatDetail(ctx, 'sommeil'),
         }),
         statTile({
-          label: 'Couches', value: dec(dailyAverage(couchesRows, 'couches', dp.firstMs)), detail: 'pipis + cacas par jour', theme: 'couche',
+          label: 'Couches', value: dec(dailyAverage(dp.rows, 'couches', dp.firstMs)), detail: 'changées par jour', theme: 'couche',
           testid: 'week-couches', onclick: () => openStatDetail(ctx, 'couches'),
         }),
         statTile({
@@ -237,6 +271,7 @@ export function openStats(ctx) {
         })),
       balanceCard(m, 'week-chart-seins'),
       mealCurveCard(m, 'week-chart-repas'),
+      diaperCurveCard(dp, 'week-chart-couches'),
       h('section', { class: 'card card-chart' }, barChart({
         rows: sl.rows,
         series: [{ key: 'nuitMs', label: 'Nuit', color: 'nuit' }, { key: 'siesteMs', label: 'Siestes', color: 'sieste' }],

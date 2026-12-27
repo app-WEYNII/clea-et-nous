@@ -507,7 +507,7 @@ button.card { width: 100%; font: inherit; }
 .card-pair { display: flex; gap: 12px; }
 .card-pair > .card { flex: 1; }
 
-/* Aujourd'hui / Cette nuit : l'anneau, et à côté les compteurs qui lui servent de légende */
+/* Aujourd'hui : l'anneau, et à côté les compteurs qui lui servent de légende */
 .card-today { gap: 4px; padding-bottom: 10px; cursor: pointer; }
 .card-today .recent-row { padding: 6px 0; }
 .today-main { display: flex; align-items: center; gap: 10px; }
@@ -516,7 +516,6 @@ button.card { width: 100%; font: inherit; }
 .today-title { font-size: 16px; font-weight: 700; white-space: nowrap; }
 .ring-counts { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .ring-count { display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 22px; color: var(--ink-2); white-space: nowrap; }
-.ring-count:nth-last-child(n + 5), .ring-count:nth-last-child(n + 5) ~ .ring-count { line-height: 19px; } /* la nuit : 5 lignes (réveils) */
 .ring-count .stat-n { font-size: 16px; font-weight: 700; color: var(--ink); }
 
 /* Anneau de la journée (js/ui/anneau.js) : couleurs --chart-*, textes toujours en encre */
@@ -977,7 +976,11 @@ body[data-screen="home"] #app::after {
   font-weight: 600;
 }
 .chip[aria-pressed="true"] { border: 2px solid var(--couche); background: var(--couche-soft); color: var(--couche-soft-ink); }
-.swatch { width: 16px; height: 16px; border: 1px solid var(--line-strong); border-radius: 50%; }
+/* Qui l'a fait : comme « C'était », le choix en encre. Même graisse et même largeur (bord compris)
+   choisi ou non : les noms ne changent pas de place sous le doigt. */
+.chips-who .chip[aria-pressed="true"] { padding: 0 15px; border-color: var(--ink); background: var(--surface); color: var(--ink); }
+.chips-who .chip[aria-pressed="false"] { color: var(--ink-2); }
+.swatch { flex: none; width: 16px; height: 16px; border: 1px solid var(--line-strong); border-radius: 50%; }
 .swatch-jaune { background: #D9B526; }
 .swatch-vert { background: #6B8A2A; }
 .swatch-marron { background: #7B4B2A; }
@@ -1249,6 +1252,7 @@ body.has-screen .toast { bottom: calc(max(var(--sheet-h), var(--bar-bottom) + va
 .form-status { font-size: 15px; color: var(--ink-2); }
 .form-status[data-kind="ok"] { color: var(--ok); font-weight: 700; }
 .form-status[data-kind="error"] { color: var(--alert); font-weight: 700; }
+.app-version { font-size: 13px; color: var(--ink-2); text-align: center; }
 .form-status:empty { display: none; }
 .form-error { color: var(--alert); font-size: 15px; }
 .form-error:empty { display: none; }
@@ -1316,6 +1320,8 @@ body.has-screen .toast { bottom: calc(max(var(--sheet-h), var(--bar-bottom) + va
 .chart-svg { display: block; width: 100%; height: auto; overflow: visible; -webkit-tap-highlight-color: transparent; }
 .chart-base { stroke: var(--chart-base); stroke-width: 1; }
 .chart-avg { stroke: var(--chart-avg); stroke-width: 1.5; stroke-dasharray: 4 4; }
+.chart-avg-pipi { stroke: var(--chart-pipi); }
+.chart-avg-caca { stroke: var(--chart-caca); }
 .chart-xlabel { font-size: 11px; fill: var(--ink-2); font-family: inherit; }
 .chart-col.is-selected .chart-xlabel { fill: var(--ink); font-weight: 700; }
 .chart-col:not(.is-selected) :is(path, rect:not(.chart-hit)) { opacity: 0.55; }
@@ -1335,15 +1341,23 @@ body.has-screen .toast { bottom: calc(max(var(--sheet-h), var(--bar-bottom) + va
 .chart-fill-caca { fill: var(--chart-caca); background: var(--chart-caca); }
 .chart-bg-repas { background: var(--chart-repas); }
 .chart-bg-repas-2 { background: var(--chart-repas-2); }
+.chart-bg-pipi { background: var(--chart-pipi); }
+.chart-bg-caca { background: var(--chart-caca); }
 /* Courbe de croissance : trait 2 px, points 8 px, anneau de 2 px couleur carte sur le point choisi */
 .chart-line { fill: none; stroke: var(--chart-croissance); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .chart-dot { fill: var(--chart-croissance); stroke: var(--surface); stroke-width: 2; }
-/* Courbe par jour (repas) : trait et points au thème, jour en cours en pointillé et point creux ;
+/* Courbe par jour (repas ; pipis et cacas) : trait et points au thème, jour en cours en pointillé et point creux ;
    liseré couleur carte autour des chiffres, lisibles quand la courbe ou la moyenne passe derrière. */
 .chart-line-repas { stroke: var(--chart-repas); }
+.chart-line-pipi { stroke: var(--chart-pipi); }
+.chart-line-caca { stroke: var(--chart-caca); }
 .chart-line-ongoing { stroke-dasharray: 2 5; }
 .chart-dot-repas { fill: var(--chart-repas); }
+.chart-dot-pipi { fill: var(--chart-pipi); }
+.chart-dot-caca { fill: var(--chart-caca); }
 .chart-dot-ongoing { fill: var(--surface); stroke: var(--chart-repas); }
+.chart-dot-ongoing.chart-dot-pipi { stroke: var(--chart-pipi); }
+.chart-dot-ongoing.chart-dot-caca { stroke: var(--chart-caca); }
 .chart-value, .chart-avg-value {
   font-family: inherit;
   font-weight: 700;
@@ -1379,6 +1393,15 @@ body.has-screen .toast { bottom: calc(max(var(--sheet-h), var(--bar-bottom) + va
 .split-label { display: flex; flex-direction: column; gap: 2px; }
 .split-label:last-child { align-items: flex-end; text-align: right; }
 .split-name { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); font-weight: 600; }
+
+/* Répartition (couches selon l'heure, couleur et consistance des cacas) */
+.shares { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 14px; font-variant-numeric: tabular-nums; }
+.share { display: grid; grid-template-columns: 104px minmax(0, 1fr) 26px 42px; align-items: center; gap: 6px; min-height: 22px; }
+.share-k { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink); }
+.share-bar { display: block; }
+.share-bar > span { display: block; min-width: 4px; height: 10px; border-radius: 0 4px 4px 0; }
+.share-n { color: var(--ink); font-weight: 700; text-align: right; }
+.share-pct { color: var(--ink-2); text-align: right; }
 
 /* Qui a fait quoi */
 .who { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }

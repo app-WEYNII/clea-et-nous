@@ -37,7 +37,7 @@ after(async () => {
 async function seed(night) {
   await cleanTestHousehold(env.parent, env.garde);
   const now = Date.now();
-  // Plage nuit du foyer : contient l'heure actuelle la nuit (« Cette nuit »), l'exclut le jour.
+  // Plage nuit du foyer : contient l'heure actuelle la nuit (réveils de la carte Sommeil), l'exclut le jour.
   const range = night
     ? { night_start: paris(now - 3 * 60 * MIN), night_end: paris(now + 5 * 60 * MIN) }
     : { night_start: paris(now + 60 * MIN), night_end: paris(now + 120 * MIN) };

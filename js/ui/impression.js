@@ -4,7 +4,7 @@
 // calc.js › weekReport (jour par jour, puis températures, médicaments, croissance, RDV,
 // soins, notes et commentaires avec leurs réponses). Aucune mention médicale.
 
-import { h, authorName } from './dom.js';
+import { h, authorName, doerName } from './dom.js';
 import { icon } from './icons.js';
 import { openScreen } from './screen.js';
 import * as sync from '../sync.js';
@@ -50,7 +50,7 @@ export function openImpression(ctx) {
     const hh = ctx.household;
     const events = await store.listEvents(ctx.householdId);
     const r = weekReport(events, { endMs, nightStart: hh.night_start, nightEnd: hh.night_end, baby });
-    const by = (e) => { const n = authorName(ctx, e); return n ? ` · ${n}` : ''; };
+    const by = (e) => { const n = doerName(ctx, e); return n ? ` · ${n}` : ''; };
     const birthMs = baby?.birth_at ? toMs(baby.birth_at) : null;
     const first = r.days[0].day;
     const last = r.days[r.days.length - 1].day;

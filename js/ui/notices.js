@@ -6,7 +6,7 @@
 import * as sync from '../sync.js';
 import { showNotice } from './toast.js';
 import { memberName } from './dom.js';
-import { formatClock, toMs, neutralizedDetail } from '../calc.js';
+import { formatClock, toMs, neutralizedDetail, doneBy } from '../calc.js';
 
 let stop = null;
 
@@ -19,11 +19,12 @@ const REFUS = {
 
 /** Message d'un avis, ou null s'il n'y a rien à dire. Pur (testé par les e2e). */
 export function noticeMessage(ctx, n) {
-  const by = memberName(ctx, n.row?.created_by);
+  const by = memberName(ctx, n.row?.created_by); // l'auteur : c'est lui qui a les droits
   const name = ctx.babies?.[0]?.first_name || 'Bébé';
   if (n.kind === 'adopted') {
     const since = formatClock(toMs(n.row.started_at));
-    const par = by ? ` · par ${by}` : '';
+    const doer = memberName(ctx, doneBy(n.row, ctx.members));
+    const par = doer ? ` · par ${doer}` : '';
     if (n.row.type === 'sommeil') return { tone: 'info', message: `${name} dort déjà depuis ${since}${par}` };
     if (n.row.type === 'tetee') return { tone: 'info', message: `Une tétée est déjà en cours depuis ${since}${par}` };
     if (n.row.type === 'reveil') return { tone: 'info', message: `Réveil déjà noté à ${since}${par}` };

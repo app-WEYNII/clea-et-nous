@@ -10,7 +10,7 @@ import { showToast } from './toast.js';
 import * as wakePrompt from './wake-prompt.js';
 import * as sync from '../sync.js';
 import * as store from '../store.js';
-import { lastEvent, summary24h, atClockTime, formatClock, MINUTE } from '../calc.js';
+import { lastEvent, summary24h, atClockTime, formatClock, orderedMembers, withDoer, DOER_LABEL, MINUTE } from '../calc.js';
 import { openHistorique } from './historique.js';
 import { healthActions, openSante } from './sante.js';
 import { openMeasure } from './croissance.js';
@@ -87,6 +87,25 @@ export function whenPicker() {
   };
 }
 
+/**
+ * « Changée par », « Donné par », « Couchée par » : les membres du foyer, toujours dans le même
+ * ordre. null s'il n'y a personne d'autre à choisir. onChange(userId) seulement si on y touche.
+ */
+export function doerField(ctx, type, value, onChange) {
+  const members = orderedMembers(ctx.members);
+  if (members.length < 2) return null;
+  const buttons = members.map((m) => h('button', {
+    type: 'button', class: 'chip', 'aria-pressed': String(m.user_id === value), 'data-testid': 'fait-par', 'data-user': m.user_id,
+  }, m.display_name));
+  buttons.forEach((b) => b.addEventListener('click', () => {
+    buttons.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    onChange(b.dataset.user);
+  }));
+  return h('div', { class: 'field', 'data-testid': 'champ-fait-par' },
+    h('p', { class: 'field-label', id: 'lbl-fait-par' }, DOER_LABEL[type]),
+    h('div', { class: 'chips chips-who', role: 'group', 'aria-labelledby': 'lbl-fait-par' }, ...buttons));
+}
+
 /** Grille de quantités : un tap = enregistrer. « Autre » ouvre un réglage fin. */
 function amounts(presets, lastMl, onPick, testid) {
   const grid = h('div', { class: 'amounts' }, ...presets.map((ml) => h('button', {
@@ -141,10 +160,11 @@ export function openCouche(ctx) {
     title: 'Couche', subtitle: 'Un tap enregistre. Les détails viennent après.', testid: 'sheet-couche',
   });
   const when = whenPicker();
+  let doer = ctx.userId; // moi, à chaque ouverture
   const choice = (kind, label, iconName, data, message) => h('button', {
     type: 'button', class: `big-choice big-choice-${kind}`, 'data-testid': `couche-${kind}`,
     onclick: async () => {
-      const row = await record(ctx, { type: 'couche', data }, message, when.atMs());
+      const row = await record(ctx, { type: 'couche', data: withDoer(data, doer, ctx.userId) }, message, when.atMs());
       if (data.caca) cacaDetails(sheet, row);
       else sheet.close();
     },
@@ -153,12 +173,15 @@ export function openCouche(ctx) {
   h('span', { class: 'big-choice-label' }, label),
   kind !== 'deux' ? h('span', { class: 'big-choice-count', 'data-count': kind }) : null);
 
-  sheet.body.append(
+  // En haut de la feuille : les grands boutons et « C'était » ne changent pas de place sous le pouce.
+  sheet.body.append(...[
+    doerField(ctx, 'couche', doer, (id) => { doer = id; }),
     h('div', { class: 'big-choices' },
       choice('pipi', 'Pipi', 'goutte', { pipi: true, caca: false }, 'Pipi enregistré'),
       choice('caca', 'Caca', 'caca', { pipi: false, caca: true }, 'Caca enregistré'),
       choice('deux', 'Les deux', 'couche', { pipi: true, caca: true }, 'Pipi + caca enregistrés')),
-    when.el);
+    when.el,
+  ].filter(Boolean));
 
   // Compteurs sur 24 h glissantes, posés dès que la base locale répond.
   store.listEvents(ctx.householdId).then((events) => {
@@ -205,14 +228,17 @@ export async function openBiberon(ctx) {
   const sheet = openSheet({ title: 'Biberon', subtitle: 'Un tap sur la quantité enregistre.', testid: 'sheet-biberon' });
   const last = lastEvent(await store.listEvents(ctx.householdId), 'biberon');
   let lait = last?.data?.lait || 'infantile';
+  let doer = ctx.userId; // moi, à chaque ouverture
   const when = whenPicker();
-  sheet.body.append(
+  sheet.body.append(...[
+    doerField(ctx, 'biberon', doer, (id) => { doer = id; }),
     segmented('Lait', [['infantile', 'Infantile'], ['maternel', 'Maternel']], lait, (v) => { lait = v; }, 'lait'),
     amounts([30, 60, 90, 120, 150, 180], Number(last?.data?.ml) || null, (ml) => {
       sheet.close();
-      record(ctx, { type: 'biberon', data: { ml, lait } }, `Biberon de ${ml} ml enregistré`, when.atMs());
+      record(ctx, { type: 'biberon', data: withDoer({ ml, lait }, doer, ctx.userId) }, `Biberon de ${ml} ml enregistré`, when.atMs());
     }, 'biberon'),
-    when.el);
+    when.el,
+  ].filter(Boolean));
 }
 
 // ---------- tire-lait ----------

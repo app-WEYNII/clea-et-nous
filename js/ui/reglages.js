@@ -15,6 +15,7 @@ import { getThemeMode, setThemeMode } from '../theme.js';
 import { compressPhoto, uploadPhoto, fillAvatar } from '../photo.js';
 import { exportData } from './export.js';
 import { openImpression } from './impression.js';
+import { VERSION } from '../version.js';
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -63,8 +64,11 @@ export function openReglages(ctx, { onSignOut }) {
       },
     }, icon('sortie', 20), 'Se déconnecter'));
 
+  // Tout en bas, pour tous les rôles : dit quelle version tourne vraiment sur ce téléphone.
+  const version = h('p', { class: 'app-version', 'data-testid': 'reg-version' }, `Version ${VERSION}`);
+
   if (!parent) {
-    screen.body.append(device);
+    screen.body.append(device, version);
     return;
   }
 
@@ -140,7 +144,8 @@ export function openReglages(ctx, { onSignOut }) {
     saveBtn,
     remindersSection(ctx),
     exportSection(ctx),
-    device);
+    device,
+    version);
 }
 
 // ---------- export et impression (parents, bloc C) ----------

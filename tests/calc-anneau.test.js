@@ -1,12 +1,13 @@
 // Clea & Nous — anneau de la journée et âge de l'en-tête.
 // Âge : à l'heure de naissance près, fins de mois, années bissextiles, changement d'heure.
 // Anneau : minuit, jours de 23 h et de 25 h, sommeil à cheval sur deux jours, réveils déduits,
-// nuit du foyer ; la même période pour l'anneau et pour ses compteurs ; graduations ; lecture au
-// doigt (position, accroche à un repère, ce qui se passe à une heure donnée).
+// toujours de 0 h à 24 h, le soir et la nuit compris ; la même période pour l'anneau et pour ses
+// compteurs ; graduations ; lecture au doigt (position, accroche à un repère, ce qui se passe à une
+// heure donnée).
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  HOUR, MINUTE, DAY, parisWallToMs, parisDay, dayBounds, nightBounds, daySummary, periodSummary, summary24h, sleepOnDay,
+  HOUR, MINUTE, DAY, parisWallToMs, parisDay, dayBounds, daySummary, periodSummary, summary24h, sleepOnDay,
   ageParts, ageLong, ageAt, babyAge, ringTicks, ringHours, ringData, ringName, ringAt, ringRead, RING_SWEEP,
 } from '../js/calc.js';
 
@@ -174,15 +175,6 @@ describe('repères et positions', () => {
     const r = ringData([ev('biberon', at(25, 12, 0, 10), { ml: 60 })], dayBounds({ y: 2026, mo: 10, d: 25 }), at(25, 20, 0, 10));
     near(r.meals[0].at, autumn[2].at);
   });
-
-  test('nuit de 20h à 7h : ses deux bouts, et les heures rondes entre les deux', () => {
-    const night = nightBounds(at(27, 2), '20:00', '07:00');
-    const ticks = ringTicks(night);
-    assert.deepEqual(labels(ticks), ['20h', '0h', '3h', '7h']); // 21h et 6h toucheraient les bouts
-    near(ticks[1].at, 4 / 11);
-    assert.deepEqual(labels(ringTicks(nightBounds(at(27, 2), '20:30:00', '06:45:00'))), ['20h30', '0h', '3h', '6h45']);
-    assert.equal(ringTicks(nightBounds(at(26, 22), '19:00', '00:00')).at(-1).label, '24h');
-  });
 });
 
 describe('graduations', () => {
@@ -204,14 +196,6 @@ describe('graduations', () => {
       for (const t of ticks) assert.ok(hs.some((x) => x.strong && Math.abs(x.at - t.at) < 1e-9), t.label);
       assert.equal(hs.filter((x) => x.strong).length, 9);
     }
-  });
-
-  test('une nuit qui ne commence pas à une heure ronde', () => {
-    const night = nightBounds(at(27, 2), '20:30', '06:45');
-    const hs = ringHours(night);
-    assert.equal(hs.length, 10); // 21h … 6h
-    near(hs[0].at, 0.5 / 10.25);
-    assert.deepEqual(hs.map((x) => x.strong), [true, false, false, true, false, false, true, false, false, true]);
   });
 });
 
@@ -469,12 +453,34 @@ describe('anneau et compteurs : la même période', () => {
     assert.deepEqual(s, daySummary(events, parisDay(now), now));
   });
 
-  test('cette nuit : du début à la fin de la nuit', () => {
-    const now = at(26, 6, 30);
-    const night = nightBounds(now, '20:00', '07:00');
-    assert.equal(night.current, true);
-    const s = same(night, now);
-    assert.deepEqual([s.repas, s.pipis, s.cacas, s.sommeilMs], [2, 2, 1, 9 * HOUR]);
+  test('19 h 59, 20 h 01, 23 h 59 : le même jour depuis minuit, sans rupture au début de la nuit', () => {
+    const soir = [...events, ev('sommeil', at(26, 19, 30), { kind: 'nuit' }), ev('couche', at(26, 20), { pipi: true })];
+    const bounds = dayBounds({ y: 2026, mo: 12, d: 26 });
+    const seen = [[19, 59], [20, 1], [23, 59]].map(([h, mi]) => {
+      const now = at(26, h, mi);
+      const period = dayBounds(parisDay(now));
+      assert.deepEqual(period, bounds, `${h}:${mi}`);
+      assert.deepEqual(ringTicks(period).map((t) => t.label), ['0h', '6h', '12h', '18h', '24h']);
+      const s = same(period, now);
+      near(ringData(soir, period, now).now, (h * 60 + mi) / 1440);
+      assert.equal(ringData(soir, period, now).last.type, h === 19 ? 'sommeil' : 'couche');
+      return [s.repas, s.pipis, s.cacas, periodSummary(soir, period, now).sommeilMs];
+    });
+    const dodo = (min) => 6 * HOUR + min * MINUTE; // la fin de la nuit d'avant, plus le coucher de 19:30
+    assert.deepEqual(seen, [[2, 2, 1, dodo(29)], [2, 2, 1, dodo(31)], [2, 2, 1, dodo(269)]]);
+  });
+
+  test('0 h 01 : un nouveau jour, avec la seule minute dormie depuis minuit', () => {
+    const now = at(27, 0, 1);
+    const soir = [...events, ev('sommeil', at(26, 19, 30), { kind: 'nuit' })];
+    const period = dayBounds(parisDay(now));
+    assert.deepEqual(period, dayBounds({ y: 2026, mo: 12, d: 27 }));
+    const s = periodSummary(soir, period, now);
+    assert.deepEqual([s.repas, s.pipis, s.cacas, s.sommeilMs], [0, 0, 0, MINUTE]);
+    const r = ringData(soir, period, now);
+    near(r.now, 1 / 1440);
+    assert.deepEqual(r.sleeps.map((p) => [p.from, p.ongoing]), [[0, true]]);
+    assert.equal(r.last, null, 'le coucher de la veille reste dans la veille');
   });
 
   test("minuit pile : la journée repart de zéro, sauf le sommeil en cours", () => {

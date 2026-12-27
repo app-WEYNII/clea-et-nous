@@ -5,7 +5,7 @@
 // repère est repris en mots dans le détail et dans le libellé du jour pour les lecteurs d'écran.
 // Droits inchangés (serveur) : chacun crée des RDV, la garde ne modifie que les siens.
 
-import { h, authorName } from './dom.js';
+import { h, doerName } from './dom.js';
 import { icon } from './icons.js';
 import { openScreen } from './screen.js';
 import { openRdv } from './sante.js';
@@ -119,7 +119,7 @@ const ITEM_ICON = { temperature: 'thermometre', croissance: 'balance', soin: 'ba
 
 function rdvRow(ctx, e, now) {
   const t = toMs(e.started_at);
-  const by = authorName(ctx, e);
+  const by = doerName(ctx, e);
   return row('cal-rdv', 'calendrier', `RDV ${RDV_LABEL[e.data?.categorie] || 'autre'} · ${formatClock(t)}`,
     [t > now ? daysUntilLabel(t, now) : null, e.data?.notes, by ? `par ${by}` : null].filter(Boolean).join(' · '),
     {
@@ -136,7 +136,7 @@ function reminderRow(ctx, st) {
   const r = st.reminder;
   const title = [r.label, r.dose].filter(Boolean).join(' · ');
   const take = st.takes.at(-1);
-  const name = (e) => { const n = authorName(ctx, e); return n ? ` par ${n}` : ''; };
+  const name = (e) => { const n = doerName(ctx, e); return n ? ` par ${n}` : ''; };
   const sub = st.state === 'donne' ? `donnée à ${formatClock(toMs(take.started_at))}${name(take)}`
     : st.state === 'saute' ? `pas aujourd'hui${name(st.skip)}`
       : `rappel à ${formatClock(st.dueMs)}`;
@@ -145,7 +145,7 @@ function reminderRow(ctx, st) {
 
 function itemRow(ctx, e, now, events) {
   const d = describeEvent(e, now, events, ctx.reminders || []);
-  const by = authorName(ctx, e);
+  const by = doerName(ctx, e);
   const fever = e.type === 'temperature' && isFever(e.data?.celsius);
   return row('cal-item', ITEM_ICON[e.type] || 'note', d.detail ? `${d.title} · ${d.detail}` : d.title,
     `${formatClock(toMs(e.started_at))}${by ? ` · par ${by}` : ''}`,

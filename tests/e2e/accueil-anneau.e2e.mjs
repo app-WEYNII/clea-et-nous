@@ -1,7 +1,8 @@
 // Clea & Nous — en-tête (âge) et anneau de la journée. A : parent ; foyer « TEST e2e » uniquement.
 // - l'âge le plus long tient en entier, sur une ligne, sans toucher la pastille de synchro
 //   (« Synchronisé », « Hors ligne », « 3 en attente »), sur iPhone 13 et sur un Android de 360 px ;
-// - l'anneau et les compteurs couvrent la même période : depuis minuit, ou la nuit en cours ;
+// - l'anneau et les compteurs couvrent la même période : le jour depuis minuit, à toute heure
+//   (19 h 59, 20 h 01, 23 h 59, 0 h 01), même quand l'app reste ouverte ;
 // - une tétée et une couche à la même heure restent visibles toutes les deux ;
 // - l'âge change à l'heure de naissance, pas à minuit ;
 // - le doigt qui glisse sur l'anneau lit les heures (vrais événements tactiles) : accroche aux
@@ -189,15 +190,14 @@ const scrollOf = (page, sel) => page.evaluate((s) => document.querySelector(s).s
 
 test("accueil : glisser lit les heures sans défiler ni être coupé par un nouveau rendu ; un tap ouvre la Journée", async () => {
   await cleanTestHousehold(env.parent, env.garde);
-  // La nuit en cours, commencée il y a 3 h : des saisies connues à toute heure du test.
-  const S = Math.floor(Date.now() / MIN) * MIN - 180 * MIN;
-  const E = S + 480 * MIN;
-  await setNight(S, E);
+  // Hier, 15 h (horloge du téléphone figée) : les mêmes saisies à toute heure du test.
+  const [D, end] = [daysBefore(midnight(), 1), midnight()];
+  const S = D + 360 * MIN;
   const seg = (sein, a, b) => ({ sein, start: iso(S + a * MIN), end: iso(S + b * MIN) });
-  await ev('sommeil', S + 10 * MIN, S + 75 * MIN, { kind: 'nuit', kind_manuel: true });
-  await ev('tetee', S + 100 * MIN, S + 122 * MIN, { segments: [seg('G', 100, 112), seg('D', 112, 122)] });
-  await ev('couche', S + 160 * MIN, null, { pipi: true, caca: true });
-  const X = await openApp(env, env.parent, 'doigt', { device: devices['iPhone 13'] });
+  await ev('sommeil', S + 30 * MIN, S + 225 * MIN, { kind: 'nuit', kind_manuel: true });
+  await ev('tetee', S + 300 * MIN, S + 322 * MIN, { segments: [seg('G', 300, 312), seg('D', 312, 322)] });
+  await ev('couche', S + 480 * MIN, null, { pipi: true, caca: true });
+  const X = await openApp(env, env.parent, 'doigt', { device: devices['iPhone 13'], prepare: (ctx) => ctx.clock.setFixedTime(S + 540 * MIN) });
   const p = X.page;
   const R = '[data-testid=anneau]';
   await p.waitForSelector(`${R} [data-ring=caca]`, { timeout: TIMEOUT });
@@ -208,37 +208,38 @@ test("accueil : glisser lit les heures sans défiler ni être coupé par un nouv
     document.addEventListener('touchstart', (e) => window.__annule.push(e.defaultPrevented)); // après l'anneau
   });
   const rest0 = await centre(p, R);
-  assert.equal(rest0, `Dernier · ${paris(S + 160 * MIN)} · Couche`);
+  assert.equal(rest0, `Dernier · ${paris(S + 480 * MIN)} · Couche`);
   const top = await scrollOf(p, '#app');
   const f = await finger(p);
-  const go = async (min, r = 58) => f.to(...await ringPoint(p, R, min / 480, r));
+  const pos = (min) => (S + min * MIN - D) / (end - D);
+  const go = async (min, r = 58) => f.to(...await ringPoint(p, R, pos(min), r));
 
   // Posé, pas encore glissé : rien ne change, mais un nouveau rendu à ce moment ne perd pas le doigt.
-  await f.down(...await ringPoint(p, R, 25 / 480, 58));
+  await f.down(...await ringPoint(p, R, pos(75), 58));
   await p.evaluate((r) => { document.querySelector(r).__lu = true; document.querySelector('[data-testid=health-card]').__vieille = true; }, R);
-  await ev('temperature', S + 130 * MIN, null, { celsius: 37.2 });
+  await ev('temperature', S + 390 * MIN, null, { celsius: 37.2 });
   await p.waitForFunction(() => !document.querySelector('[data-testid=health-card]').__vieille, null, { timeout: TIMEOUT });
   assert.equal(await centre(p, R), rest0);
-  await go(45);
+  await go(135);
   const dodo = await centre(p, R);
   assert.match(dodo, /^\d\d:\d\d · Dodo$/);
-  nearClock(dodo, S + 45 * MIN);
-  await go(97); // à 3 min du repère : il s'y accroche
-  assert.equal(await centre(p, R), `${paris(S + 100 * MIN)} · Tétée · 22 min`);
+  nearClock(dodo, S + 135 * MIN);
+  await go(291); // à 9 min du repère (moins de 2 px) : il s'y accroche
+  assert.equal(await centre(p, R), `${paris(S + 300 * MIN)} · Tétée · 22 min`);
   assert.equal(await p.locator(`${R} [data-lu]`).count(), 1);
   assert.equal(await p.locator(`${R} [data-ring=curseur] line`).count(), 2);
 
   // Un nouveau rendu pendant la lecture (une couche arrive d'un autre téléphone) : les autres
   // cartes changent, l'anneau reste le même et suit toujours le doigt.
-  await ev('couche', S + 178 * MIN, null, { pipi: true, caca: false });
+  await ev('couche', S + 534 * MIN, null, { pipi: true, caca: false });
   await p.waitForFunction(() => /pipi$/.test(document.querySelector('[data-testid=last-couche]').textContent), null, { timeout: TIMEOUT });
   assert.equal(await p.evaluate((r) => document.querySelector(r).__lu, R), true);
-  assert.equal(await centre(p, R), `${paris(S + 100 * MIN)} · Tétée · 22 min`);
-  await go(161);
-  assert.equal(await centre(p, R), `${paris(S + 160 * MIN)} · Couche · pipi + caca`);
-  await go(140);
+  assert.equal(await centre(p, R), `${paris(S + 300 * MIN)} · Tétée · 22 min`);
+  await go(483);
+  assert.equal(await centre(p, R), `${paris(S + 480 * MIN)} · Couche · pipi + caca`);
+  await go(420);
   assert.match(await centre(p, R), /^\d\d:\d\d · Rien · de noté$/);
-  await go(300);
+  await go(900);
   assert.match(await centre(p, R), /^\d\d:\d\d · À venir$/);
 
   // Le doigt sort de l'anneau, vers le haut puis vers le bas : ni défilement, ni sélection.
@@ -252,13 +253,13 @@ test("accueil : glisser lit les heures sans défiler ni être coupé par un nouv
 
   // Relâché : « Dernier », la Journée ne s'ouvre pas, et l'anneau a rattrapé la nouvelle couche.
   await p.waitForFunction((r) => !document.querySelector(r).__lu, R, { timeout: TIMEOUT });
-  assert.equal(await centre(p, R), `Dernier · ${paris(S + 178 * MIN)} · Couche`);
+  assert.equal(await centre(p, R), `Dernier · ${paris(S + 534 * MIN)} · Couche`);
   assert.equal(await count(p, 'stat-pipis'), '2 pipis');
   assert.equal(await p.locator('.screen').count(), 0);
 
   // Geste interrompu par le système (appel, geste retour) : même fin.
   await f.down(...await ringPoint(p, R, 0.1, 58));
-  await go(97);
+  await go(291);
   assert.match(await centre(p, R), /Tétée/);
   await f.cancel();
   await p.waitForFunction((r) => /^Dernier/.test(document.querySelector(`${r} [data-ring=centre]`).textContent), R, { timeout: TIMEOUT });
@@ -484,22 +485,59 @@ test('journée remplie de saisies longues : aucun écran ne déborde ni ne gliss
   assert.deepEqual(problems, []);
 });
 
-test('« Cette nuit » : du début à la fin de la nuit, réveils compris (mode nuit, aucun blanc)', async () => {
+test("toujours 0 h - 24 h : 19 h 59, 20 h 01, 23 h 59 et 0 h 01, app restée ouverte (nuit de 20 h à 7 h)", async () => {
   await cleanTestHousehold(env.parent, env.garde);
-  const now = Date.now();
-  await setNight(now - 180 * MIN, now + 300 * MIN);
-  await ev('biberon', now - 200 * MIN, null, { ml: 90, lait: 'maternel' });    // avant la nuit
-  await ev('sommeil', now - 170 * MIN, now - 110 * MIN, { kind: 'nuit', kind_manuel: true });
-  await ev('biberon', now - 105 * MIN, null, { ml: 60, lait: 'maternel' });
-  await ev('couche', now - 100 * MIN, null, { pipi: true, caca: false });
-  const X = await openApp(env, env.parent, 'nuit', { device: devices['Pixel 7'], theme: 'nuit' });
-  await X.page.waitForFunction(() => /^1/.test(document.querySelector('[data-testid=stat-repas]')?.textContent || ''), null, { timeout: TIMEOUT });
-  assert.equal(await X.page.textContent('#today-title'), 'Cette nuit');
-  assert.equal(await count(X.page, 'stat-sommeil'), '1 h dodo');
-  assert.equal(await count(X.page, 'stat-reveils'), '1 réveil');
-  assert.equal(await count(X.page, 'stat-pipis'), '1 pipi');
-  assert.deepEqual(await marks(X.page, '[data-testid=anneau]'), { sommeil: 1, repas: 1, pipi: 1, caca: 0, maintenant: 1 });
-  await checkLayout(X.page, 'accueil nuit avec anneau');
-  await checkNoWhite(X.page, 'accueil nuit avec anneau');
+  await restWrite(env.parent, 'PATCH', `households?id=eq.${TEST_HOUSEHOLD}`, { night_start: '20:00', night_end: '07:00' });
+  // Avant-hier et hier : quelle que soit l'heure du test, tout est déjà passé.
+  const D = daysBefore(midnight(), 2);
+  const t = (h, mi = 0) => D + (h * 60 + mi) * MIN; // pas de changement d'heure un soir : 24 h - 0 h 01
+  await ev('biberon', t(1), null, { ml: 60, lait: 'maternel' });
+  await ev('sommeil', t(2), t(5), { kind: 'nuit', kind_manuel: false });
+  await ev('couche', t(9), null, { pipi: true, caca: true });
+  await ev('sommeil', t(18), t(18, 30), { kind: 'sieste', kind_manuel: false });
+  await ev('biberon', t(19), null, { ml: 90, lait: 'maternel' });
+
+  const X = await openApp(env, env.parent, 'soir', {
+    device: devices['Pixel 7'], theme: 'auto', prepare: (ctx) => ctx.clock.setFixedTime(t(19, 59)),
+  });
+  const p = X.page;
+  const counters = async () => [await p.textContent('#today-title'), await count(p, 'stat-sommeil'), await count(p, 'stat-repas'), await count(p, 'stat-pipis'), await count(p, 'stat-cacas')];
+  const hours = () => p.$$eval('[data-testid=anneau] svg text', (els) => els.map((e) => e.textContent).filter((x) => /^\d+h$/.test(x)));
+  /** L'app passe à cette heure-là sans être rouverte : retour au premier plan. */
+  const at = async (ms, sommeil) => {
+    await p.clock.setFixedTime(ms);
+    await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await p.waitForFunction((s) => document.querySelector('[data-testid=stat-sommeil]')?.textContent.replace(/\u00a0/g, ' ').trim() === s, sommeil, { timeout: TIMEOUT });
+    assert.equal(await p.locator('[data-testid=stat-reveils]').count(), 0, 'pas de réveils dans « Aujourd\'hui »');
+    assert.deepEqual(await hours(), ['0h', '6h', '12h', '18h', '24h']);
+  };
+  const theme = () => p.evaluate(() => document.documentElement.dataset.theme);
+
+  await at(t(19, 59), '3 h 30 dodo');
+  assert.deepEqual(await counters(), ["Aujourd'hui", '3 h 30 dodo', '2 repas', '1 pipi', '1 caca']);
+  assert.equal(await theme(), 'jour');
+  assert.deepEqual(await marks(p, '[data-testid=anneau]'), { sommeil: 2, repas: 2, pipi: 1, caca: 1, maintenant: 1 });
+
+  // 20 h 01 : la nuit du foyer a commencé (affichage tamisé), la carte reste celle du jour.
+  await at(t(20, 1), '3 h 30 dodo');
+  assert.deepEqual(await counters(), ["Aujourd'hui", '3 h 30 dodo', '2 repas', '1 pipi', '1 caca']);
+  assert.equal(await theme(), 'nuit');
+  assert.deepEqual(await marks(p, '[data-testid=anneau]'), { sommeil: 2, repas: 2, pipi: 1, caca: 1, maintenant: 1 });
+  await checkLayout(p, 'accueil à 20 h 01');
+  await checkNoWhite(p, 'accueil à 20 h 01');
+
+  // Couchée à 20 h 30, réveillée de 22 h à 22 h 30, rendormie jusqu'à 23 h 30.
+  await ev('sommeil', t(20, 30), t(22), { kind: 'nuit', kind_manuel: false });
+  await ev('sommeil', t(22, 30), t(23, 30), { kind: 'nuit', kind_manuel: false });
+  await at(t(23, 59), '6 h dodo');
+  assert.deepEqual(await counters(), ["Aujourd'hui", '6 h dodo', '2 repas', '1 pipi', '1 caca']);
+  assert.match(await p.textContent('[data-testid=sleep]'), /2\sréveils cette nuit/, 'la carte Sommeil garde les réveils de la nuit');
+
+  // 0 h 01 : un nouveau jour, l'anneau est vide ; la carte Sommeil parle toujours de la même nuit.
+  await at(t(24, 1), '0 min dodo');
+  assert.deepEqual(await counters(), ["Aujourd'hui", '0 min dodo', '0 repas', '0 pipi', '0 caca']);
+  assert.deepEqual(await marks(p, '[data-testid=anneau]'), { sommeil: 0, repas: 0, pipi: 0, caca: 0, maintenant: 1 });
+  assert.match(await p.textContent('[data-testid=sleep]'), /2\sréveils cette nuit/);
+  await checkNoWhite(p, 'accueil à 0 h 01');
   await X.ctx.close();
 });

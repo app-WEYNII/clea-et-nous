@@ -2,12 +2,12 @@
 // Lisible d'un coup d'œil : chaque carte = une icône, un libellé, un gros chiffre, une ligne.
 // Navigation (Journée, Réglages) en haut à droite ; actions dans la barre flottante en bas.
 
-import { h, canEdit, authorName } from './dom.js';
+import { h, canEdit, doerName } from './dom.js';
 import { icon } from './icons.js';
 import * as store from '../store.js';
 import * as sync from '../sync.js';
 import {
-  lastEvent, lastMeal, periodSummary, elapsedParts, formatElapsed, feedingLevel, describeCouche, describeEvent,
+  lastEvent, lastMeal, daySummary, elapsedParts, formatElapsed, feedingLevel, describeCouche, describeEvent,
   toMs, ongoing, nextBreast, lastSein, teteeState, formatChrono, formatDuration, formatClock, formatWhen,
   awakeMs, nightBounds, nightWakings, parisDay, dayBounds, plural, isEntry, sleepState, HOUR,
   dueReminders, isFever, healthCard, healthCardText, babyAge, ringData,
@@ -213,7 +213,7 @@ function mealCard(events, now) {
   const elapsed = now - last.endMs;
   const alertH = Number(ctx.household.feeding_alert_hours);
   const level = feedingLevel(elapsed, alertH);
-  const by = authorName(ctx, meal);
+  const by = doerName(ctx, meal);
   const what = meal.type === 'biberon'
     ? `Biberon ${meal.data?.ml} ml`
     : `Tétée ${formatDuration(teteeState(meal, now).totalMs)}`;
@@ -246,7 +246,7 @@ function mealCard(events, now) {
 
 /** Tétée en cours (lancée ici ou ailleurs) : la carte Repas devient un chrono qui ouvre l'écran. */
 function runningCard(t) {
-  const by = authorName(ctx, t);
+  const by = doerName(ctx, t);
   return h('button', {
     type: 'button', class: 'card card-meal card-tap', 'data-testid': 'chrono', 'data-id': t.id,
     'aria-live': 'off', onclick: () => openTeteeScreen(ctx),
@@ -288,7 +288,7 @@ function updateChrono() {
 // fermeture / réouverture de l'app et identique sur tous les téléphones, garde comprise.
 
 function sleepBanner(sleep) {
-  const by = authorName(ctx, sleep);
+  const by = doerName(ctx, sleep);
   const kind = sleep.data?.kind === 'nuit' ? 'nuit' : 'sieste';
   const waking = h('button', {
     type: 'button', class: 'sb-btn', 'data-testid': 'sleep-waking',
@@ -313,7 +313,7 @@ function sleepBanner(sleep) {
         h('span', { 'data-sleep': 'label' }), ' ',
         h('span', { class: 'sb-chrono', 'data-sleep': 'chrono' })),
       h('span', { class: 'sb-detail', 'data-sleep': 'detail' }),
-      h('span', { class: 'sr-only', 'data-sleep': 'by' }, by ? `lancé par ${by}` : ''))),
+      h('span', { class: 'sr-only', 'data-sleep': 'by' }, by ? `couchée par ${by}` : ''))),
   h('div', { class: 'sb-actions' }, waking, stop),
   // Question restée sans réponse, sur CE téléphone seulement (voir wake-prompt.js).
   h('div', { class: 'sb-prompt', 'data-testid': 'sleep-prompt', hidden: true },
@@ -437,7 +437,7 @@ function coucheCard(events, now) {
     h('span', { class: 'card-detail' }, c ? describeCouche(c.data) : 'pas encore notée'));
 }
 
-// ---------- Aujourd'hui / Cette nuit ----------
+// ---------- Aujourd'hui ----------
 
 const THEME_OF = { tetee: 'repas', biberon: 'repas', tirage: 'repas', sommeil: 'sommeil', couche: 'couche' };
 
@@ -461,18 +461,14 @@ function recentText(e, now, events) {
 }
 
 /**
- * L'anneau et ses compteurs, sur la même période : le jour depuis minuit, ou, pendant la plage
- * nuit, la nuit du début à la fin. Un tap n'importe où dans la carte ouvre la Journée ; un
+ * L'anneau et ses compteurs : le jour de Paris, de 0 h à 24 h, à toute heure (les réveils de la
+ * nuit sont dans la carte Sommeil). Un tap n'importe où dans la carte ouvre la Journée ; un
  * glissement sur l'anneau lit les heures.
  */
 function todayCard(events, now) {
-  const { night_start: ns, night_end: ne } = ctx.household;
-  const night = nightBounds(now, ns, ne);
-  const isNight = Boolean(night?.current);
-  const period = isNight ? night : dayBounds(parisDay(now));
-  const title = isNight ? 'Cette nuit' : "Aujourd'hui";
-  const s = periodSummary(events, period, now);
-  const wakings = isNight ? nightWakings(events, night.start, night.end) : 0;
+  const title = "Aujourd'hui";
+  const day = parisDay(now);
+  const s = daySummary(events, day, now);
 
   // Chaque compteur porte la forme et la couleur de sa piste : c'est la légende de l'anneau.
   const count = (kind, testid, n, label) => h('li', { class: 'ring-count', 'data-testid': testid },
@@ -485,20 +481,19 @@ function todayCard(events, now) {
 
   return h('section', { class: 'card card-today', 'aria-labelledby': 'today-title', onclick: () => openHistorique(ctx) },
     h('div', { class: 'today-main' },
-      ...ringButton(ringData(events, period, now), { title, sommeilMs: s.sommeilMs, nowMs: now, events, onEnd: refresh }),
+      ...ringButton(ringData(events, dayBounds(day), now), { title, sommeilMs: s.sommeilMs, nowMs: now, events, onEnd: refresh }),
       h('div', { class: 'today-side' },
         h('div', { class: 'today-head' },
           h('h2', { class: 'today-title', id: 'today-title' }, title),
           h('button', { type: 'button', class: 'link-btn', 'data-testid': 'voir-historique' }, 'Tout voir')),
         h('ul', { class: 'ring-counts' },
           count('sommeil', 'stat-sommeil', formatDuration(s.sommeilMs), 'dodo'),
-          isNight ? count(null, 'stat-reveils', String(wakings), wakings >= 2 ? 'réveils' : 'réveil') : null,
           count('repas', 'stat-repas', String(s.repas), 'repas'),
           count('pipi', 'stat-pipis', String(s.pipis), s.pipis >= 2 ? 'pipis' : 'pipi'),
           count('caca', 'stat-cacas', String(s.cacas), s.cacas >= 2 ? 'cacas' : 'caca')))),
     h('ul', { class: 'recent' }, ...(recent.length
       ? recent.map((e) => {
-        const by = authorName(ctx, e);
+        const by = doerName(ctx, e);
         const fever = e.type === 'temperature' && isFever(e.data?.celsius);
         return h('li', { class: 'recent-row', 'data-testid': 'recent', 'data-type': e.type, 'data-fever': fever ? 'true' : null },
           h('span', { class: `dot dot-${fever ? 'alerte' : THEME_OF[e.type] || 'neutre'}`, 'aria-hidden': 'true' }),
@@ -516,7 +511,7 @@ function todayCard(events, now) {
  * couleur d'alerte est réservée à la fièvre et aux deux prises. Un tap ouvre l'écran Santé.
  */
 function santeCard(events, now) {
-  const t = healthCardText(healthCard(events, ctx.reminders || [], now, ctx.babies[0]?.id), now, (e) => authorName(ctx, e));
+  const t = healthCardText(healthCard(events, ctx.reminders || [], now, ctx.babies[0]?.id), now, (e) => doerName(ctx, e));
   const cell = (testid, iconName, c, attrs = {}) => h('span', {
     class: 'hc-cell', 'data-testid': testid, 'data-alert': c.alert ? 'true' : null, 'data-ok': c.ok ? 'true' : null, ...attrs,
   },

@@ -3,7 +3,8 @@
 // Seules les requêtes GET de la même origine sont gérées : Supabase (autre origine)
 // n'est donc JAMAIS mis en cache, ni intercepté.
 
-const CACHE = 'clea-et-nous-v31';
+// Même numéro que VERSION dans js/version.js (affiché dans les Réglages).
+const CACHE = 'clea-et-nous-v32';
 
 // App shell, chemins relatifs au scope du SW (sous-chemin GitHub Pages compatible).
 const PRECACHE = [
@@ -21,6 +22,7 @@ const PRECACHE = [
   './js/store.js',
   './js/sync.js',
   './js/theme.js',
+  './js/version.js',
   './js/ui/dom.js',
   './js/ui/entries.js',
   './js/ui/historique.js',

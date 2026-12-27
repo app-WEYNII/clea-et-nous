@@ -4,7 +4,7 @@
 // Droits (inchangés, appliqués par le serveur) : chacun saisit ; un membre « garde » ne
 // modifie que ses propres saisies ; les rappels se gèrent dans Réglages (parents).
 
-import { h, authorName } from './dom.js';
+import { h, doerName } from './dom.js';
 import { icon } from './icons.js';
 import { openSheet } from './sheet.js';
 import { openScreen } from './screen.js';
@@ -24,7 +24,7 @@ import {
 
 const remindersOf = (ctx) => ctx.reminders || [];
 const babyIdOf = (ctx) => ctx.babies[0]?.id;
-const by = (ctx, e) => { const n = authorName(ctx, e); return n ? ` par ${n}` : ''; };
+const by = (ctx, e) => { const n = doerName(ctx, e); return n ? ` par ${n}` : ''; };
 const pad = (n) => String(n).padStart(2, '0');
 
 /** « dernière prise à 09:02 par Maman (il y a 3 h) », « pas encore donnée ». */
