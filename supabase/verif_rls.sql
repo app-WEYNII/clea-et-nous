@@ -1,8 +1,8 @@
 -- =====================================================================
 -- Clea & Nous — vérification des règles d'accès (RLS, droits, index uniques)
 -- Rejouable. Crée un foyer de TEST et 3 faux comptes (@example.invalid),
--- simule chaque rôle, puis supprime tout ce qu'il a créé. 174 tests (bloc E et cascade compris).
--- Les tests 138 à 174 exigent la migration 20261226_souvenirs_photos.
+-- simule chaque rôle, puis supprime tout ce qu'il a créé. 213 tests (bloc E et cascade compris).
+-- Les tests 138 à 174 exigent la migration 20261226_souvenirs_photos ; 175 à 213 : 20261227_souvenirs_videos.
 -- Résultat : une ligne par test (attendu / obtenu / ok).
 -- =====================================================================
 
@@ -63,6 +63,13 @@ declare
   ph_c uuid := gen_random_uuid();     -- couche du parent (pas un souvenir)
   ph_x uuid := gen_random_uuid();     -- deux ids de photos
   ph_y uuid := gen_random_uuid();
+  -- Vidéos des souvenirs
+  vi_p uuid := gen_random_uuid();     -- souvenir du parent
+  vi_g uuid := gen_random_uuid();     -- souvenir de la garde
+  vi_a uuid := gen_random_uuid();     -- souvenir du parent à l'ancien format (photo_path)
+  vi_c uuid := gen_random_uuid();     -- couche du parent (pas un souvenir)
+  vi_x uuid := gen_random_uuid();     -- deux ids de photos ou de vidéos
+  vi_y uuid := gen_random_uuid();
   t text[];
   nb int;
   res text;
@@ -1829,6 +1836,71 @@ begin
       r_test := r_test || t[2]; r_att := r_att || t[5]; r_obt := r_obt || coalesce(res, 'null');
     end loop;
     raise exception 'annulation des souvenirs à plusieurs photos' using errcode = 'P0001';
+  exception when sqlstate 'P0001' then null;
+  end;
+  reset role;
+
+  -- ======================= VIDÉOS DES SOUVENIRS (175 à 213) =======================
+  -- Exige la migration 20261227_souvenirs_videos. Même liste que son essai à blanc, tout annulé à la fin.
+  begin
+    insert into public.events (id, household_id, baby_id, type, started_at, data, created_by)
+      values (vi_c, hh, b, 'couche', now(), '{"pipi":true,"caca":false}', P);
+    foreach t slice 1 in array array[
+    -- [ rôle | test | ordre SQL | lecture du résultat (en postgres), ou '' | attendu ]
+    -- {p} {g} {a} : souvenirs du parent, de la garde, ancien format ; {x} {y} : photos ou vidéos ;
+    -- {f} : une photo valide ; {v} : une vidéo valide
+    ['P', 'Parent : souvenir avec une photo et deux vidéos', $q$insert into public.events (id, household_id, baby_id, type, started_at, data) values ('{p}', '{hh}', '{b}', 'souvenir', now(), '{"titre":"Premiers pas","photos":[{"id":"{x}","legende":"Avant","v":"1"},{"id":"{y}","type":"video","duree":8.3,"legende":"Trois pas !","v":"1"},{v}]}')$q$, '', 'accepté'],
+    ['G', 'Garde : souvenir avec une vidéo, choisie en couverture', $q$insert into public.events (id, household_id, baby_id, type, started_at, data) values ('{g}', '{hh}', '{b}', 'souvenir', now(), '{"titre":"Au parc","photos":[{f},{"id":"{x}","type":"video","duree":10,"v":"1"}],"couverture":"{x}"}')$q$, '', 'accepté'],
+    ['P', 'Ancien format : une photo (photo_path) toujours acceptée', $q$insert into public.events (id, household_id, baby_id, type, started_at, data) values ('{a}', '{hh}', '{b}', 'souvenir', now(), '{"titre":"Premier bain","photo_path":"{hh}/{a}.jpg","photo_v":"1"}')$q$, '', 'accepté'],
+    ['P', 'Ancien souvenir : une vidéo ajoutée, photo_path intact', $q$update public.events set data = data || '{"photos":[{v}]}' where id = '{a}'$q$, $q$select (data->>'photo_path' = '{hh}/{a}.jpg') || ' ' || (data->'photos'->0->>'type') from public.events where id = '{a}'$q$, 'true video'],
+    ['P', 'Photos seules : 20, comme avant', $q$insert into public.events (household_id, baby_id, type, started_at, data) select '{hh}', '{b}', 'souvenir', now(), jsonb_build_object('titre', 'x', 'photos', jsonb_agg('{f}'::jsonb)) from generate_series(1, 20)$q$, '', 'accepté'],
+    ['P', '5 vidéos', $q$insert into public.events (household_id, baby_id, type, started_at, data) select '{hh}', '{b}', 'souvenir', now(), jsonb_build_object('titre', 'x', 'photos', jsonb_agg('{v}'::jsonb)) from generate_series(1, 5)$q$, '', 'accepté'],
+    ['P', '6 vidéos', $q$insert into public.events (household_id, baby_id, type, started_at, data) select '{hh}', '{b}', 'souvenir', now(), jsonb_build_object('titre', 'x', 'photos', jsonb_agg('{v}'::jsonb)) from generate_series(1, 6)$q$, '', 'refusé (23514)'],
+    ['P', '15 photos et 5 vidéos', $q$insert into public.events (household_id, baby_id, type, started_at, data) select '{hh}', '{b}', 'souvenir', now(), jsonb_build_object('titre', 'x', 'photos', jsonb_agg(case when k <= 5 then '{v}'::jsonb else '{f}'::jsonb end)) from generate_series(1, 20) k$q$, '', 'accepté'],
+    ['P', '16 photos et 5 vidéos : 21 éléments', $q$insert into public.events (household_id, baby_id, type, started_at, data) select '{hh}', '{b}', 'souvenir', now(), jsonb_build_object('titre', 'x', 'photos', jsonb_agg(case when k <= 5 then '{v}'::jsonb else '{f}'::jsonb end)) from generate_series(1, 21) k$q$, '', 'refusé (23514)'],
+    ['P', 'Vidéo sans durée', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{f},{"id":"{x}","type":"video","v":"1"}]}')$q$, '', 'refusé (23514)'],
+    ['P', 'Vidéo : durée en texte', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"id":"{x}","type":"video","duree":"8","v":"1"}]}')$q$, '', 'refusé (23514)'],
+    ['P', 'Vidéo : durée nulle (0)', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"id":"{x}","type":"video","duree":0,"v":"1"}]}')$q$, '', 'refusé (23514)'],
+    ['P', 'Vidéo : 11,5 secondes', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"id":"{x}","type":"video","duree":11.5,"v":"1"}]}')$q$, '', 'refusé (23514)'],
+    ['P', 'Type inconnu', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"id":"{x}","type":"son","duree":8,"v":"1"}]}')$q$, '', 'refusé (23514)'],
+    ['P', 'Type null', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"id":"{x}","type":null,"duree":8,"v":"1"}]}')$q$, '', 'refusé (23514)'],
+    ['P', 'Vidéo sans id', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"type":"video","duree":8,"v":"1"}]}')$q$, '', 'refusé (23514)'],
+    ['P', 'Vidéo : légende de 101 caractères', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), jsonb_build_object('titre', 'x', 'photos', jsonb_build_array('{v}'::jsonb || jsonb_build_object('legende', repeat('é', 101)))))$q$, '', 'refusé (23514)'],
+    ['G', 'Garde : ajouter une vidéo au souvenir du parent', $q$update public.events set data = jsonb_set(data, '{photos,3}', '{v}') where id = '{p}'$q$, $q$select jsonb_array_length(data->'photos')::text from public.events where id = '{p}'$q$, '3'],
+    ['P', 'Parent : légender la vidéo de la garde', $q$update public.events set data = jsonb_set(data, '{photos,1,legende}', '"Papi"') where id = '{g}'$q$, $q$select (data->'photos'->1->>'legende') || ' ' || (data->'photos'->1->>'duree') from public.events where id = '{g}'$q$, 'Papi 10'],
+    ['P', 'Bucket : privé, MP4 seulement, 6 Mo', $q$select 1$q$, $q$select public || ' ' || file_size_limit || ' ' || allowed_mime_types::text from storage.buckets where id = 'souvenirs-videos'$q$, 'false 6291456 {video/mp4}'],
+    ['G', 'Garde : déposer la vidéo de son souvenir', $q$insert into storage.objects (bucket_id, name) values ('souvenirs-videos', '{hh}/{g}_{x}.mp4')$q$, '', 'accepté'],
+    ['G', 'Garde : déposer sa vignette, avec celles des photos', $q$insert into storage.objects (bucket_id, name) values ('souvenirs', '{hh}/{g}_{x}_mini.jpg')$q$, '', 'accepté'],
+    ['G', 'Garde : déposer une vidéo dans le souvenir du parent', $q$insert into storage.objects (bucket_id, name) values ('souvenirs-videos', '{hh}/{p}_{x}.mp4')$q$, '', 'refusé (42501)'],
+    ['P', 'Parent : déposer une vidéo dans son souvenir', $q$insert into storage.objects (bucket_id, name) values ('souvenirs-videos', '{hh}/{p}_{y}.mp4')$q$, '', 'accepté'],
+    ['P', 'Parent : déposer une vidéo dans le souvenir de la garde', $q$insert into storage.objects (bucket_id, name) values ('souvenirs-videos', '{hh}/{g}_{y}.mp4')$q$, '', 'accepté'],
+    ['G', 'Garde : remplacer la vidéo de son souvenir', $q$update storage.objects set metadata = '{"par":"garde"}' where bucket_id = 'souvenirs-videos' and name = '{hh}/{g}_{x}.mp4'$q$, $q$select coalesce(metadata->>'par', 'inchangée') from storage.objects where bucket_id = 'souvenirs-videos' and name = '{hh}/{g}_{x}.mp4'$q$, 'garde'],
+    ['G', 'Garde : remplacer la vidéo du parent', $q$update storage.objects set metadata = '{"par":"garde"}' where bucket_id = 'souvenirs-videos' and name = '{hh}/{p}_{y}.mp4'$q$, $q$select coalesce(metadata->>'par', 'inchangée') from storage.objects where bucket_id = 'souvenirs-videos' and name = '{hh}/{p}_{y}.mp4'$q$, 'inchangée'],
+    ['G', 'Garde : lire toutes les vidéos du foyer', $q$select set_config('verif.lu', count(*)::text, true) from storage.objects where bucket_id = 'souvenirs-videos'$q$, $q$select current_setting('verif.lu')$q$, '3'],
+    ['O', 'Hors foyer : lire les vidéos', $q$select set_config('verif.lu', count(*)::text, true) from storage.objects where bucket_id = 'souvenirs-videos'$q$, $q$select current_setting('verif.lu')$q$, '0'],
+    ['O', 'Hors foyer : déposer une vidéo', $q$insert into storage.objects (bucket_id, name) values ('souvenirs-videos', '{hh}/{p}_{hh}.mp4')$q$, '', 'refusé (42501)'],
+    ['G', 'Garde : supprimer la vidéo de son souvenir (SQL direct)', $q$delete from storage.objects where bucket_id = 'souvenirs-videos' and name = '{hh}/{g}_{x}.mp4'$q$, '', 'refusé (42501)'],
+    ['P', 'Nom : vidéo dans le bucket des photos', $q$insert into storage.objects (bucket_id, name) values ('souvenirs', '{hh}/{p}_{x}.mp4')$q$, '', 'refusé (42501)'],
+    ['P', 'Nom : photo dans le bucket des vidéos', $q$insert into storage.objects (bucket_id, name) values ('souvenirs-videos', '{hh}/{p}_{x}.jpg')$q$, '', 'refusé (42501)'],
+    ['P', 'Nom : sans id de vidéo', $q$insert into storage.objects (bucket_id, name) values ('souvenirs-videos', '{hh}/{p}.mp4')$q$, '', 'refusé (42501)'],
+    ['P', 'Nom : suffixe en trop', $q$insert into storage.objects (bucket_id, name) values ('souvenirs-videos', '{hh}/{p}_{x}_mini.mp4')$q$, '', 'refusé (42501)'],
+    ['P', 'Nom : dossier d''un autre foyer', $q$insert into storage.objects (bucket_id, name) values ('souvenirs-videos', '{x}/{p}_{x}.mp4')$q$, '', 'refusé (42501)'],
+    ['P', 'Nom : une couche n''est pas un souvenir', $q$insert into storage.objects (bucket_id, name) values ('souvenirs-videos', '{hh}/{c}_{x}.mp4')$q$, '', 'refusé (42501)'],
+    ['P', 'Photos : dépôt inchangé (photo et vignette)', $q$insert into storage.objects (bucket_id, name) values ('souvenirs', '{hh}/{p}_{x}.jpg'), ('souvenirs', '{hh}/{p}_{x}_mini.jpg')$q$, '', 'accepté'],
+    ['P', 'Parent : supprimer son souvenir, puis y déposer une vidéo', $q$do $d$ begin update public.events set deleted_at = now() where id = '{p}'; insert into storage.objects (bucket_id, name) values ('souvenirs-videos', '{hh}/{p}_{b}.mp4'); end $d$$q$, '', 'refusé (42501)']
+    ]::text[] loop
+      begin
+        perform set_config('request.jwt.claims', json_build_object('sub', case t[1] when 'P' then P when 'G' then G else O end, 'role', 'authenticated')::text, true);
+        set local role authenticated;
+        execute replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(t[3], '{hh}', hh::text), '{b}', b::text), '{p}', vi_p::text), '{g}', vi_g::text), '{a}', vi_a::text), '{c}', vi_c::text), '{x}', vi_x::text), '{y}', vi_y::text), '{f}', '{"id":"' || gen_random_uuid() || '","v":"2026-12-27T10:00:00.000Z"}'), '{v}', '{"id":"' || gen_random_uuid() || '","type":"video","duree":8.3,"v":"2026-12-27T10:00:00.000Z"}');
+        res := 'accepté';
+      exception when others then res := 'refusé (' || sqlstate || ')';
+      end;
+      reset role;
+      if res = 'accepté' and t[4] <> '' then execute replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(t[4], '{hh}', hh::text), '{b}', b::text), '{p}', vi_p::text), '{g}', vi_g::text), '{a}', vi_a::text), '{c}', vi_c::text), '{x}', vi_x::text), '{y}', vi_y::text), '{f}', '{"id":"' || gen_random_uuid() || '","v":"2026-12-27T10:00:00.000Z"}'), '{v}', '{"id":"' || gen_random_uuid() || '","type":"video","duree":8.3,"v":"2026-12-27T10:00:00.000Z"}') into res; end if;
+      r_test := r_test || t[2]; r_att := r_att || t[5]; r_obt := r_obt || coalesce(res, 'null');
+    end loop;
+    raise exception 'annulation des vidéos de souvenirs' using errcode = 'P0001';
   exception when sqlstate 'P0001' then null;
   end;
   reset role;
