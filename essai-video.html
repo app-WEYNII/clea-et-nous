@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<!-- Page d'ESSAI, provisoire (vidéos des souvenirs, étape 1). Séparée de l'app : aucun lien n'y mène,
+     elle n'est pas au précache, elle ne touche ni à Supabase ni aux données de l'app.
+     La règle connect-src 'none' ci-dessous interdit au navigateur tout envoi depuis cette page.
+     À supprimer à la fin de l'étape 2. -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; media-src blob:; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex, nofollow">
+<title>Essai vidéo · Clea &amp; Nous</title>
+<link rel="icon" href="icons/favicon-32.png">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #F6F1EA; --surface: #FFFFFF; --surface-2: #FBF7F2; --ink: #2B2622; --ink-2: #6F655C;
+  --line: #E3DAD0; --strong: #B9532A; --strong-ink: #FFFFFF; --soft: #F8EEE8; --soft-ink: #8E3F1F;
+  --ok: #2F7A68; --alert: #B3261E; --alert-soft: #F8E4E1;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000; --surface: #151215; --surface-2: #111012; --ink: #D9C8B2; --ink-2: #A08F7D;
+    --line: #2C2629; --strong: #3A2419; --strong-ink: #E8B494; --soft: #241A15; --soft-ink: #D59A78;
+    --ok: #7DB5A5; --alert: #E08A80; --alert-soft: #2A1614;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.45 -apple-system, system-ui, Roboto, sans-serif; font-variant-numeric: tabular-nums;
+  padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 32px);
+}
+main { max-width: 560px; margin: 0 auto; display: grid; gap: 14px; }
+h1 { font-size: 24px; margin: 0; }
+h2 { font-size: 17px; margin: 0; }
+p { margin: 0; }
+.muted { color: var(--ink-2); font-size: 14px; }
+.card { background: var(--surface); border-radius: 20px; padding: 16px; display: grid; gap: 12px; min-width: 0; }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+button, .pick {
+  min-height: 52px; border: 0; border-radius: 16px; padding: 10px 14px; font: inherit; font-weight: 600;
+  background: var(--soft); color: var(--soft-ink); display: grid; place-items: center; text-align: center; cursor: pointer;
+}
+.strong { background: var(--strong); color: var(--strong-ink); }
+button:disabled, .pick[aria-disabled=true] { opacity: .45; pointer-events: none; }
+.pick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.pick:focus-within, button:focus-visible, summary:focus-visible { outline: 3px solid var(--strong); outline-offset: 2px; }
+video, canvas { width: 100%; max-height: 52vh; background: #000; border-radius: 14px; display: block; object-fit: contain; }
+input[type=range] { width: 100%; height: 44px; margin: 0; accent-color: var(--strong); }
+progress { width: 100%; height: 10px; accent-color: var(--strong); }
+table { width: 100%; border-collapse: collapse; font-size: 15px; table-layout: fixed; }
+th, td { text-align: left; padding: 7px 6px 7px 0; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+thead th { border-top: 0; color: var(--ink-2); font-weight: 600; font-size: 14px; }
+tbody th { font-weight: 400; color: var(--ink-2); }
+th:first-child { width: 31%; }
+.ok { color: var(--ok); font-weight: 600; }
+.alert { color: var(--alert); background: var(--alert-soft); border-radius: 12px; padding: 10px 12px; overflow-wrap: anywhere; }
+summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }
+textarea { width: 100%; min-height: 160px; font: 13px/1.4 ui-monospace, Menlo, monospace; background: var(--surface-2); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+#lecteur-secours { position: fixed; left: 0; bottom: 0; width: 2px; height: 2px; opacity: .01; pointer-events: none; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Essai vidéo</h1>
+    <p class="muted">Page d'essai, séparée de l'app. Rien n'est envoyé : la vidéo reste sur ce téléphone.</p>
+  </header>
+
+  <section class="card">
+    <h2>1. La vidéo</h2>
+    <div class="row">
+      <label class="pick strong">Choisir une vidéo<input type="file" id="galerie" accept="video/*"></label>
+      <label class="pick">Filmer<input type="file" id="camera" accept="video/*" capture="environment"></label>
+    </div>
+    <p class="muted" id="etat" role="status"></p>
+  </section>
+
+  <section class="card" id="extrait" hidden>
+    <h2>2. L'extrait (10 s au plus)</h2>
+    <video id="original" controls playsinline preload="metadata"></video>
+    <div id="coupe" hidden>
+      <label for="debut" id="debut-texte"></label>
+      <input type="range" id="debut" min="0" step="0.1" value="0">
+    </div>
+    <button class="strong" id="compresser">Compresser</button>
+    <button id="secours">Méthode de secours (dure autant que la vidéo)</button>
+    <div id="avance" hidden>
+      <progress id="barre" max="1" value="0"></progress>
+      <p class="muted" id="avance-texte" role="status"></p>
+    </div>
+  </section>
+
+  <div id="resultats" style="display:grid;gap:14px"></div>
+
+  <section class="card" id="rapport" hidden>
+    <h2>3. Le rapport</h2>
+    <p class="muted">À copier et à coller dans la conversation. Tous les essais depuis l'ouverture de la page, sans nom de fichier ni position.</p>
+    <button class="strong" id="copier">Copier le rapport</button>
+    <textarea id="texte" readonly aria-label="Rapport"></textarea>
+  </section>
+
+  <details class="card">
+    <summary>Ce que ce téléphone sait faire</summary>
+    <table><tbody id="capacites"></tbody></table>
+  </details>
+</main>
+
+<script type="module">
+import {
+  ALL_FORMATS, BlobSource, BufferTarget, CanvasSink, Conversion, Input, Mp4OutputFormat, Output, Quality,
+} from './vendor/mediabunny.js';
+
+const MO = 1024 * 1024;
+const DUREE_MAX = 10;                 // secondes
+const CIBLE = 3 * MO;
+const PLAFOND = 6 * MO;
+const DEBIT_MAX = 4_000_000;          // bits/s : au-delà, une courte vidéo en 720p n'y gagne rien
+const DEBIT_SON = 128_000;
+const FIGE = 20_000;                  // ms sans progrès : l'encodeur est bloqué (panne connue de Safari)
+const RAISONS = {
+  undecodable_source_codec: 'ce téléphone ne sait pas décoder ce format',
+  no_encodable_target_codec: "ce téléphone ne sait pas encoder dans ce format",
+  unknown_source_codec: 'format inconnu',
+};
+
+const $ = (id) => document.getElementById(id);
+const poids = (o) => o >= MO ? `${(o / MO).toFixed(1).replace('.', ',')} Mo` : `${Math.round(o / 1024)} Ko`;
+const sec = (s) => `${s.toFixed(1).replace('.', ',')} s`;
+const minutes = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0').replace('.', ',')}`;
+const message = (e) => (e?.message ? `${e.name && e.name !== 'Error' ? `${e.name} : ` : ''}${e.message}` : String(e));
+
+let choisie = null;   // { file, url, info }
+let occupe = false;
+let enFond = false;   // la page est passée en arrière-plan pendant une compression
+const adresses = [];  // URL blob: des résultats affichés
+const journal = [];   // lignes du rapport
+let essais = 0;
+
+// ---------- lecture d'une vidéo ----------
+
+/**
+ * Texte des en-têtes d'un MP4 / MOV (tout sauf les images et le son) : les données GPS y sont
+ * écrites en clair. Chercher dans les images donnerait de fausses alertes.
+ */
+async function contientGps(blob) {
+  let pos = 0;
+  while (pos + 8 <= blob.size) {
+    const tete = new DataView(await blob.slice(pos, pos + 16).arrayBuffer());
+    const type = String.fromCharCode(...[4, 5, 6, 7].map((k) => tete.getUint8(k)));
+    let taille = tete.getUint32(0);
+    if (taille === 1 && tete.byteLength >= 16) taille = Number(tete.getBigUint64(8));
+    if (taille === 0) taille = blob.size - pos;
+    if (taille < 8) return null; // pas un MP4 / MOV
+    if (type !== 'mdat') {
+      const texte = new TextDecoder('latin1').decode(await blob.slice(pos, pos + Math.min(taille, 24 * MO)).arrayBuffer());
+      if (/©xyz|loci|ISO6709|[+-]\d{2}\.\d{3,}[+-]\d{3}\.\d{3,}/.test(texte)) return true;
+    }
+    pos += taille;
+  }
+  return false;
+}
+
+/** Ce qu'il y a dans une vidéo ; lève une erreur lisible si ce n'en est pas une. */
+async function analyser(blob) {
+  const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(blob) });
+  try {
+    const video = await input.getPrimaryVideoTrack().catch(() => null);
+    if (!video) throw new Error("Ce fichier n'a pas pu être lu comme une vidéo.");
+    const son = await input.getPrimaryAudioTrack();
+    const pistes = son ? [video, son] : [video];
+    return {
+      poids: blob.size,
+      duree: (await input.getDurationFromMetadata(pistes)) ?? await input.computeDuration(pistes),
+      l: await video.getDisplayWidth(),
+      h: await video.getDisplayHeight(),
+      rotation: await video.getRotation(),
+      codec: (await video.getCodecParameterString()) || (await video.getCodec()) || 'inconnu',
+      hdr: await video.hasHighDynamicRange(),
+      ips: (await video.computePacketStats(120)).averagePacketRate,
+      son: son && {
+        codec: (await son.getCodecParameterString()) || (await son.getCodec()) || 'inconnu',
+        canaux: await son.getNumberOfChannels(),
+        hz: await son.getSampleRate(),
+        duree: await son.computeDuration(),
+      },
+      gps: await contientGps(blob).catch(() => null),
+    };
+  } finally {
+    input.dispose();
+  }
+}
+
+/**
+ * Dimensions finales : 720 × 1280 au plus dans un sens ou dans l'autre, jamais agrandies, multiples
+ * de 16 (certains encodeurs Android refusent le reste ; l'écart est rogné, jamais étiré).
+ */
+function dimensions({ l, h }, court = 720) {
+  const k = Math.min(1, court / Math.min(l, h), (court * 16) / 9 / Math.max(l, h));
+  const seize = (n) => Math.max(16, Math.floor((n * k) / 16 + 0.01) * 16);
+  return { l: seize(l), h: seize(h) };
+}
+
+const debitVideo = (duree) => Math.round(Math.min(DEBIT_MAX, (CIBLE * 8 * 0.95) / duree - DEBIT_SON));
+
+/** Rend la promesse, ou une erreur si `vivant()` ne bouge plus depuis FIGE ms. */
+function surveiller(promesse, dernier) {
+  let minuteur;
+  const bloque = new Promise((_, rejeter) => {
+    minuteur = setInterval(() => {
+      if (performance.now() - dernier() > FIGE) rejeter(new Error(`Compression figée : aucun progrès depuis ${FIGE / 1000} s.`));
+    }, 1000);
+  });
+  promesse.catch(() => {}); // si l'on a cessé d'attendre
+  return Promise.race([promesse, bloque]).finally(() => clearInterval(minuteur));
+}
+
+// ---------- méthode 1 : WebCodecs (Mediabunny) ----------
+
+async function convertir({ file, info }, debut, fin, { court, debit }, progres) {
+  const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(file) });
+  const target = new BufferTarget();
+  let conversion = null;
+  let dernier = performance.now();
+  try {
+    const { l, h } = dimensions(info, court);
+    await surveiller((async () => {
+      conversion = await Conversion.init({
+        input,
+        output: new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target }),
+        tracks: 'primary',        // iPhone récents : une 2e piste de son (spatial) que rien ne lit ailleurs
+        copy: false,              // toujours réencodé : coupe exacte, et rien de l'original ne passe
+        tags: {},                 // ni position GPS, ni modèle de téléphone
+        showWarnings: false,
+        trim: { start: debut, end: fin },
+        video: {
+          codec: 'avc',
+          width: l, height: h, fit: 'cover',
+          allowTransformationMetadata: false, // images vraiment tournées, pas une consigne au lecteur
+          // HDR : passer par un canevas ramène les couleurs en SDR (recadrer sur l'image entière y oblige).
+          crop: info.hdr ? { left: 0, top: 0, width: info.l, height: info.h } : undefined,
+          frameRate: info.ips > 33 ? 30 : undefined,
+          keyFrameInterval: 2,
+          quality: new Quality({ bitrate: debit }),
+        },
+        audio: {
+          codec: 'aac',
+          numberOfChannels: info.son ? Math.min(2, info.son.canaux) : undefined,
+          sampleRate: info.son && ![44100, 48000].includes(info.son.hz) ? 48000 : undefined,
+          quality: new Quality({ bitrate: DEBIT_SON }),
+        },
+      });
+      const perdue = (type) => conversion.discardedTracks.find((d) => d.track.type === type && d.reason !== 'discarded_by_user');
+      if (perdue('video')) throw new Error(`Image : ${RAISONS[perdue('video').reason] || perdue('video').reason} (${info.codec}).`);
+      if (!conversion.isValid) throw new Error('Conversion impossible sur ce téléphone.');
+      conversion.sonPerdu = perdue('audio') ? RAISONS[perdue('audio').reason] || perdue('audio').reason : null;
+      conversion.onProgress = (p) => { dernier = performance.now(); progres(p); };
+      dernier = performance.now();
+      await conversion.execute();
+    })(), () => dernier);
+    return { blob: new Blob([target.buffer], { type: 'video/mp4' }), sonPerdu: conversion.sonPerdu };
+  } catch (e) {
+    conversion?.cancel().catch(() => {});
+    throw e;
+  } finally {
+    input.dispose();
+  }
+}
+
+/** Compresse, et recommence plus petit si le plafond est dépassé. */
+async function methodeWebCodecs(video, debut, fin, progres) {
+  let essai = { court: 720, debit: debitVideo(fin - debut) };
+  const passes = [];
+  for (const court of [720, 540, 360]) {
+    essai = { court, debit: essai.debit };
+    const r = await convertir(video, debut, fin, essai, (p) => progres(p, passes.length ? `Trop lourd, nouvel essai en ${court}p` : 'Compression'));
+    passes.push(`${court}p à ${(essai.debit / 1e6).toFixed(1).replace('.', ',')} Mbit/s : ${poids(r.blob.size)}`);
+    if (r.blob.size <= PLAFOND) return { ...r, passes };
+    essai.debit = Math.round(essai.debit * Math.min(0.6, (CIBLE / r.blob.size) * 0.9));
+  }
+  throw new Error(`Encore trop lourde après 3 essais (${passes.join(' ; ')}).`);
+}
+
+// ---------- méthode 2 : MediaRecorder (temps réel) ----------
+
+const FORMATS_ENREGISTREUR = ['video/mp4;codecs=avc1.42E01F,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4'];
+const formatEnregistreur = () => (globalThis.MediaRecorder ? FORMATS_ENREGISTREUR.find((t) => MediaRecorder.isTypeSupported(t)) : null);
+const evenement = (el, nom, ms = 10_000) => new Promise((ok, ko) => {
+  const t = setTimeout(() => ko(new Error(`Lecteur muet : « ${nom} » n'est jamais arrivé.`)), ms);
+  el.addEventListener(nom, () => { clearTimeout(t); ok(); }, { once: true });
+  el.addEventListener('error', () => { clearTimeout(t); ko(new Error('Le lecteur du téléphone ne sait pas lire cette vidéo.')); }, { once: true });
+});
+
+/**
+ * La vidéo est lue par le lecteur du téléphone, redessinée dans un canevas et réenregistrée.
+ * À appeler directement dans le tap : iOS n'autorise la lecture et le son qu'à ce moment-là.
+ */
+async function methodeEnregistreur({ url, info }, debut, fin, progres, apercu) {
+  const format = formatEnregistreur();
+  if (!format) throw new Error("Ce navigateur ne sait pas enregistrer en MP4.");
+  const v = document.createElement('video');
+  v.id = 'lecteur-secours';
+  v.playsInline = true;
+  v.src = url;
+  document.body.append(v);
+  const audio = new AudioContext();
+  let enregistreur = null;
+  try {
+    const debloque = v.play().catch(() => {});
+    audio.resume().catch(() => {});
+    const sortie = audio.createMediaStreamDestination();
+    audio.createMediaElementSource(v).connect(sortie); // vers le fichier, pas vers le haut-parleur
+    await debloque;
+    v.pause();
+    if (!v.videoWidth) await evenement(v, 'loadedmetadata');
+    const place = evenement(v, 'seeked');
+    v.currentTime = debut + 0.001;
+    await place;
+
+    const { l, h } = dimensions({ l: v.videoWidth, h: v.videoHeight });
+    apercu.width = l;
+    apercu.height = h;
+    const g = apercu.getContext('2d', { alpha: false });
+    const k = Math.max(l / v.videoWidth, h / v.videoHeight);
+    const dessiner = () => g.drawImage(v, (l - v.videoWidth * k) / 2, (h - v.videoHeight * k) / 2, v.videoWidth * k, v.videoHeight * k);
+    dessiner();
+
+    const flux = apercu.captureStream(30);
+    if (info.son) flux.addTrack(sortie.stream.getAudioTracks()[0]);
+    enregistreur = new MediaRecorder(flux, { mimeType: format, videoBitsPerSecond: debitVideo(fin - debut), audioBitsPerSecond: DEBIT_SON });
+    const morceaux = [];
+    enregistreur.ondataavailable = (e) => { if (e.data.size) morceaux.push(e.data); };
+    const arret = new Promise((ok, ko) => {
+      enregistreur.onstop = ok;
+      enregistreur.onerror = (e) => ko(e.error || new Error("L'enregistreur s'est arrêté."));
+    });
+    enregistreur.start();
+    let dernier = performance.now();
+    await v.play();
+    await surveiller(new Promise((ok) => {
+      const image = () => {
+        dernier = performance.now();
+        dessiner();
+        progres((v.currentTime - debut) / (fin - debut), 'Enregistrement en temps réel');
+        if (v.currentTime >= fin || v.ended) ok();
+        else if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(image);
+        else requestAnimationFrame(image);
+      };
+      v.addEventListener('ended', ok, { once: true });
+      image();
+    }), () => dernier);
+    v.pause();
+    enregistreur.stop();
+    await arret;
+    const brut = new Blob(morceaux, { type: 'video/mp4' });
+
+    // Le fichier de l'enregistreur est en fragments, souvent sans durée : on le range, sans réencoder.
+    const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(brut) });
+    const target = new BufferTarget();
+    const rangement = await Conversion.init({
+      input, tags: {}, showWarnings: false,
+      output: new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target }),
+    });
+    await rangement.execute();
+    input.dispose();
+    const blob = new Blob([target.buffer], { type: 'video/mp4' });
+    if (blob.size > PLAFOND) throw new Error(`Trop lourde : ${poids(blob.size)}.`);
+    return { blob, sonPerdu: null, passes: [format] };
+  } finally {
+    if (enregistreur?.state === 'recording') enregistreur.stop();
+    v.remove();
+    v.removeAttribute('src');
+    v.load();
+    audio.close().catch(() => {});
+  }
+}
+
+// ---------- résultat ----------
+
+/** Une image du résultat en JPEG (400 px), comme la future vignette. */
+async function vignette(blob, { l, h, duree }) {
+  const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(blob) });
+  try {
+    const k = Math.min(1, 400 / Math.max(l, h));
+    const sink = new CanvasSink(await input.getPrimaryVideoTrack(), { width: Math.round(l * k), height: Math.round(h * k), fit: 'fill' });
+    const image = await sink.getCanvas(Math.min(0.5, duree / 2));
+    return image && await new Promise((ok) => { image.canvas.toBlob(ok, 'image/jpeg', 0.8); });
+  } finally {
+    input.dispose();
+  }
+}
+
+const adresse = (blob) => { const u = URL.createObjectURL(blob); adresses.push(u); return u; };
+const el = (nom, props = {}, ...enfants) => {
+  const n = Object.assign(document.createElement(nom), props);
+  n.append(...enfants.filter((x) => x !== null && x !== undefined));
+  return n;
+};
+
+function lignes(avant, apres) {
+  const son = (i) => (i.son ? `${i.son.codec}, ${i.son.canaux === 1 ? 'mono' : `${i.son.canaux} canaux`}, ${i.son.hz / 1000} kHz`.replace('.', ',').replace('mp4a,40', 'mp4a.40') : 'aucun');
+  const gps = (i) => (i.gps === null ? 'inconnu' : i.gps ? 'oui' : 'non');
+  return [
+    ['Poids', poids(avant.poids), poids(apres.poids)],
+    ['Durée', sec(avant.duree), sec(apres.duree)],
+    ['Dimensions', `${avant.l} × ${avant.h}`, `${apres.l} × ${apres.h}`],
+    ['Images/s', String(Math.round(avant.ips)), String(Math.round(apres.ips))],
+    ['Image', `${avant.codec}${avant.hdr ? ' (HDR)' : ''}`, `${apres.codec}${apres.hdr ? ' (HDR)' : ''}`],
+    ['Son', son(avant), son(apres)],
+    ['Position GPS', gps(avant), gps(apres)],
+  ];
+}
+
+function noter(titre, corps) {
+  journal.push(`— Essai ${++essais} · ${titre} —`, ...corps, '');
+  $('rapport').hidden = false;
+  ecrireRapport();
+}
+let capacites = [];
+function ecrireRapport() {
+  $('texte').value = [
+    `Essai vidéo · ${new Date().toLocaleString('fr-FR')}`, navigator.userAgent,
+    `Ouverte depuis l'écran d'accueil : ${matchMedia('(display-mode: standalone)').matches ? 'oui' : 'non'}`, '',
+    ...journal, ...capacites.map(([k, v]) => `${k} : ${v}`),
+  ].join('\n');
+}
+
+async function montrerResultat(titre, r, extraitDuree, ms) {
+  const apres = await analyser(r.blob).catch(() => null);
+  if (!apres?.duree) throw new Error("L'encodeur de ce téléphone n'a rendu aucune image : le résultat est vide.");
+  const image = await vignette(r.blob, apres).catch(() => null);
+  const url = adresse(r.blob);
+  const video = el('video', { controls: true, playsInline: true, preload: 'metadata', src: url });
+  if (image) video.poster = adresse(image);
+  const table = lignes(choisie.info, apres);
+  const temps = `${sec(ms / 1000)} pour ${sec(extraitDuree)} de vidéo`;
+  const alertes = [];
+  if (r.sonPerdu) alertes.push(`Le son n'a pas pu être gardé : ${r.sonPerdu}.`);
+  else if (choisie.info.son && !apres.son) alertes.push('Le son a disparu.');
+  else if (apres.son && Math.abs(apres.son.duree - apres.duree) > 0.5) alertes.push(`Le son s'arrête à ${sec(apres.son.duree)} pour ${sec(apres.duree)} de vidéo.`);
+  if (apres.gps) alertes.push('Il reste une position GPS dans le résultat.');
+  if (enFond) alertes.push("La page est passée en arrière-plan pendant la compression : temps faussé.");
+
+  const lecture = el('td', { colSpan: 2, textContent: 'en attente du lecteur' });
+  const details = [
+    ['Temps', temps],
+    ['Vignette', image ? `${poids(image.size)} (JPEG)` : 'impossible'],
+    ['Passes', r.passes.join(' ; ')],
+  ];
+  const partager = el('button', { type: 'button', textContent: 'Partager ou enregistrer le résultat' });
+  partager.onclick = async () => {
+    const fichier = new File([r.blob], 'essai-video.mp4', { type: 'video/mp4' });
+    if (navigator.canShare?.({ files: [fichier] })) {
+      await navigator.share({ files: [fichier] }).catch((e) => { if (e.name !== 'AbortError') partager.textContent = `Partage refusé : ${message(e)}`; });
+    } else el('a', { href: url, download: 'essai-video.mp4' }).click();
+  };
+  const carte = el('section', { className: 'card' },
+    el('h2', { textContent: titre }),
+    ...alertes.map((t) => el('p', { className: 'alert', textContent: t })),
+    video,
+    el('table', {},
+      el('thead', {}, el('tr', {}, el('th'), el('th', { textContent: 'Avant' }), el('th', { textContent: 'Après' }))),
+      el('tbody', {},
+        ...table.map(([k, a, b]) => el('tr', {}, el('th', { textContent: k }), el('td', { textContent: a }), el('td', { textContent: b }))),
+        ...details.map(([k, t]) => el('tr', {}, el('th', { textContent: k }), el('td', { colSpan: 2, textContent: t }))),
+        el('tr', {}, el('th', { textContent: 'Relecture' }), lecture))),
+    partager);
+  carte.dataset.testid = 'resultat';
+  $('resultats').prepend(carte);
+
+  const relu = await new Promise((ok) => {
+    const t = setTimeout(() => ok('le lecteur ne répond pas'), 8000);
+    const dire = (x) => { clearTimeout(t); ok(x); };
+    if (video.readyState >= 1) dire(`${video.videoWidth} × ${video.videoHeight}, ${sec(video.duration)}`);
+    video.addEventListener('loadedmetadata', () => dire(`${video.videoWidth} × ${video.videoHeight}, ${sec(video.duration)}`));
+    video.addEventListener('error', () => dire(`refusée par le lecteur (${video.error?.message || video.error?.code})`));
+  });
+  lecture.textContent = relu;
+  noter(titre, [
+    ...alertes.map((t) => `ATTENTION : ${t}`),
+    ...table.map(([k, a, b]) => `${k} : ${a} → ${b}`),
+    ...details.map(([k, t]) => `${k} : ${t}`), `Relecture : ${relu}`,
+  ]);
+}
+
+function montrerErreur(titre, e, ms) {
+  const carte = el('section', { className: 'card' }, el('h2', { textContent: titre }),
+    el('p', { className: 'alert', textContent: message(e) }),
+    el('p', { className: 'muted', textContent: `Arrêt après ${sec(ms / 1000)}. Rien n'a été gardé.${titre === 'Méthode rapide' ? ' Essayez la méthode de secours.' : ''}` }));
+  carte.dataset.testid = 'echec';
+  $('resultats').prepend(carte);
+  const { info } = choisie;
+  noter(titre, [`ÉCHEC après ${sec(ms / 1000)} : ${message(e)}`,
+    `Avant : ${poids(info.poids)}, ${sec(info.duree)}, ${info.l} × ${info.h}, ${Math.round(info.ips)} images/s, ${info.codec}${info.hdr ? ' (HDR)' : ''}, son ${info.son?.codec || 'aucun'}`,
+    ...(enFond ? ['La page est passée en arrière-plan pendant la compression.'] : [])]);
+}
+
+// ---------- écran ----------
+
+const debutChoisi = () => ($('coupe').hidden ? 0 : Number($('debut').value));
+const finChoisie = () => Math.min(debutChoisi() + DUREE_MAX, choisie.info.duree);
+
+function bloquer(oui) {
+  occupe = oui;
+  for (const id of ['compresser', 'secours', 'debut', 'galerie', 'camera']) $(id).disabled = oui;
+  document.querySelectorAll('.pick').forEach((p) => p.setAttribute('aria-disabled', String(oui)));
+  $('avance').hidden = !oui;
+}
+
+function montrerDebut() {
+  $('debut-texte').textContent = `Extrait gardé : de ${minutes(debutChoisi())} à ${minutes(finChoisie())}`;
+}
+
+async function choisir(file) {
+  if (!file || occupe) return;
+  adresses.splice(0).forEach((u) => URL.revokeObjectURL(u));
+  if (choisie) URL.revokeObjectURL(choisie.url);
+  choisie = null;
+  $('resultats').replaceChildren();
+  $('extrait').hidden = true;
+  $('etat').textContent = 'Lecture de la vidéo…';
+  try {
+    const info = await analyser(file);
+    choisie = { file, info, url: URL.createObjectURL(file) };
+    $('etat').textContent = `${poids(info.poids)} · ${sec(info.duree)} · ${info.l} × ${info.h} · ${info.codec}${info.hdr ? ' HDR' : ''}`;
+    $('original').src = choisie.url;
+    $('coupe').hidden = info.duree <= DUREE_MAX + 0.1;
+    $('debut').max = String(Math.max(0, Math.floor((info.duree - DUREE_MAX) * 10) / 10));
+    $('debut').value = '0';
+    montrerDebut();
+    $('extrait').hidden = false;
+  } catch (e) {
+    $('etat').textContent = message(e);
+    noter('Lecture du fichier', [`ÉCHEC : ${message(e)}`, `Fichier : ${poids(file.size)}, type « ${file.type || 'inconnu'} »`]);
+  }
+}
+
+async function lancer(titre, methode) {
+  if (!choisie || occupe) return;
+  const debut = debutChoisi();
+  const fin = finChoisie();
+  $('original').pause();
+  bloquer(true);
+  enFond = false;
+  $('barre').value = 0;
+  $('avance-texte').textContent = 'Préparation…';
+  const t0 = performance.now();
+  const progres = (p, texte) => {
+    $('barre').value = Math.max(0, Math.min(1, p));
+    $('avance-texte').textContent = `${texte} : ${Math.round(Math.max(0, Math.min(1, p)) * 100)} %`;
+  };
+  let ms = 0;
+  try {
+    const r = await methode(debut, fin, progres);
+    ms = performance.now() - t0;
+    $('avance-texte').textContent = 'Vérification du résultat…';
+    await montrerResultat(titre, r, fin - debut, ms);
+  } catch (e) {
+    console.warn(titre, e);
+    montrerErreur(titre, e, ms || performance.now() - t0);
+  } finally {
+    bloquer(false);
+    $('resultats').firstElementChild?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+
+for (const id of ['galerie', 'camera']) {
+  $(id).addEventListener('change', (ev) => { const f = ev.target.files[0]; choisir(f).finally(() => { ev.target.value = ''; }); });
+}
+$('debut').addEventListener('input', () => {
+  montrerDebut();
+  $('original').pause();
+  $('original').currentTime = debutChoisi();
+});
+// L'original lu depuis l'extrait s'arrête à la fin de l'extrait.
+$('original').addEventListener('timeupdate', () => {
+  const v = $('original');
+  if (choisie && !v.paused && v.currentTime >= finChoisie() && v.currentTime < finChoisie() + 0.5) v.pause();
+});
+$('compresser').addEventListener('click', () => lancer('Méthode rapide', (d, f, p) => methodeWebCodecs(choisie, d, f, p)));
+$('secours').addEventListener('click', () => {
+  const apercu = el('canvas');
+  $('avance').prepend(apercu);
+  lancer('Méthode de secours', (d, f, p) => methodeEnregistreur(choisie, d, f, p, apercu)).finally(() => apercu.remove());
+});
+document.addEventListener('visibilitychange', () => { if (occupe && document.visibilityState === 'hidden') enFond = true; });
+$('copier').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('texte').value);
+    $('copier').textContent = 'Rapport copié';
+  } catch {
+    $('texte').select();
+    $('copier').textContent = 'Copie refusée : texte sélectionné ci-dessous';
+  }
+  setTimeout(() => { $('copier').textContent = 'Copier le rapport'; }, 3000);
+});
+
+// ---------- ce que ce téléphone sait faire ----------
+
+async function lireCapacites() {
+  const sait = async (nom, config) => {
+    const Classe = globalThis[nom];
+    if (!Classe) return 'absent';
+    try { return (await Classe.isConfigSupported(config)).supported ? 'oui' : 'non'; } catch (e) { return `erreur (${e.name})`; }
+  };
+  const encode = (codec) => sait('VideoEncoder', { codec, width: 720, height: 1280, bitrate: 2_000_000, framerate: 30 });
+  const decode = (codec, codedWidth, codedHeight) => sait('VideoDecoder', { codec, codedWidth, codedHeight });
+  const place = await navigator.storage?.estimate?.().catch(() => null);
+  capacites = [
+    ['Encoder H.264 Baseline', await encode('avc1.42401f')],
+    ['Encoder H.264 High', await encode('avc1.64001f')],
+    ['Encoder AAC', await sait('AudioEncoder', { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: DEBIT_SON })],
+    ['Décoder AAC', await sait('AudioDecoder', { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2 })],
+    ['Décoder H.264 1080p', await decode('avc1.640028', 1920, 1080)],
+    ['Décoder HEVC 1080p', await decode('hvc1.1.6.L120.B0', 1920, 1080)],
+    ['Décoder HEVC 4K 10 bits', await decode('hvc1.2.4.L153.B0', 3840, 2160)],
+    ['MediaRecorder MP4', formatEnregistreur() || 'non'],
+    ['Place autorisée au site', place?.quota ? `${Math.round(place.quota / MO / 1024)} Go, ${poids(place.usage || 0)} utilisés` : 'inconnue'],
+  ];
+  $('capacites').replaceChildren(...capacites.map(([k, v]) => el('tr', {},
+    el('th', { textContent: k, style: 'width:55%' }), el('td', { textContent: v, className: v === 'oui' ? 'ok' : '' }))));
+  if (journal.length) ecrireRapport();
+}
+lireCapacites();
+</script>
+<noscript>Cette page a besoin de JavaScript.</noscript>
+</body>
+</html>
