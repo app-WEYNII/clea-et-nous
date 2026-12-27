@@ -4,7 +4,8 @@
 // - lecture : durée sur la vignette, rien de téléchargé avant le tap, plein écran avec le son, pause
 //   au tap, au balayage et à la fermeture ; gardée sur le téléphone (deuxième lecture hors ligne) ;
 // - vidéo illisible, sans image, pas encore arrivée, sans réseau : message clair, légende et vignette
-//   visibles, jamais un écran noir ; « Réessayer » ;
+//   visibles, jamais un écran noir ; « Réessayer » (copie abîmée sur le téléphone, vidéo arrivée entre-temps) ;
+// - envoi par l'app au vrai bucket : enregistrée « video/mp4 » exactement, puis lue par l'autre téléphone ;
 // - place sur le téléphone : les moins récemment vues s'effacent ;
 // - total du Journal : photos et vidéos ensemble.
 // Avant la migration des vidéos : E2E_STORAGE=simule (voir storage-simule.mjs).
@@ -16,6 +17,7 @@ import {
   setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitRealtime, waitStatus,
   checkLayout, checkNoWhite, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
+import { SUPABASE_URL, SUPABASE_KEY } from '../../config.js';
 import { photoStorage, SIMULE } from './storage-simule.mjs';
 import { testVideo, couleur } from './video-test.mjs';
 
@@ -84,6 +86,25 @@ async function verifierProbleme(page, message, legende) {
   await page.waitForFunction(() => { const i = document.querySelector('[data-testid=photo-grande]'); return i.naturalWidth > 0 && getComputedStyle(i).visibility === 'visible'; }, null, { timeout: TIMEOUT });
   assert.equal(await page.evaluate((v) => getComputedStyle(document.querySelector(v)).visibility, video), 'hidden');
 }
+/** « Réessayer » alors que rien n'a changé : le message part pendant l'essai, puis revient. */
+async function reessayerEnVain(page, message, legende) {
+  await page.evaluate((c) => {
+    window.__etats = [];
+    new MutationObserver(() => window.__etats.push(document.querySelector(c)?.dataset.video)).observe(document.querySelector(c), { attributeFilter: ['data-video'] });
+  }, cadre);
+  await page.click('[data-testid=video-reessayer]');
+  await page.waitForFunction(() => window.__etats.length > 1 && window.__etats.at(-1) === 'probleme', null, { timeout: TIMEOUT });
+  await verifierProbleme(page, message, legende);
+}
+/** Remplace la copie d'une vidéo gardée sur un téléphone par des octets illisibles ; rend la taille qu'elle avait. */
+const abimerCopie = (page, key) => page.evaluate(async (k) => {
+  const db = await new Promise((r) => { const q = indexedDB.open('clea-et-nous'); q.onsuccess = () => r(q.result); });
+  const s = db.transaction('meta', 'readwrite').objectStore('meta');
+  const taille = await new Promise((r) => { const q = s.get(k); q.onsuccess = () => r(q.result?.value.buf.byteLength ?? 0); });
+  if (taille) await new Promise((r) => { s.put({ key: k, value: { type: 'video/mp4', buf: new TextEncoder().encode('copie abîmée').buffer } }).onsuccess = r; });
+  db.close();
+  return taille;
+}, key);
 /** Écrit dans le magasin meta d'un téléphone, ou y lit une clé. */
 const meta = (page, key, value) => page.evaluate(async ([k, v]) => {
   const db = await new Promise((r) => { const q = indexedDB.open('clea-et-nous'); q.onsuccess = () => r(q.result); });
@@ -211,6 +232,43 @@ test('modifier un souvenir qui contient des vidéos : ni leur type, ni leur dur�
   await G.page.screenshot({ path: `${SHOTS}video-journal-pixel7-jour.png` });
 });
 
+// supabase-js ignore son option contentType pour un Blob : c'est le type du Blob qui part. Le bucket
+// n'accepte que « video/mp4 », alors qu'un encodeur peut donner « video/mp4; codecs=… ».
+test('envoi réel : enregistrée « video/mp4 » exactement, puis lue par l\'autre téléphone', { skip: SIMULE && 'bucket simulé' }, async () => {
+  const chemin = await A.page.evaluate(async ([b64, mini64, hh, bebe]) => {
+    const js = (f) => import(new URL(`js/${f}`, document.baseURI).href);
+    const [souvenirs, sync, calc] = await Promise.all([js('souvenirs.js'), js('sync.js'), js('calc.js')]);
+    const blob = (x, type) => new Blob([Uint8Array.from(atob(x), (c) => c.charCodeAt(0))], { type });
+    const id = crypto.randomUUID();
+    const p = { id: crypto.randomUUID(), type: 'video', duree: 4, legende: 'Vraiment envoyée', v: new Date().toISOString() };
+    p.path = calc.souvenirVideoPath(hh, id, p.id);
+    const fichiers = { ...p, full: blob(b64, 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"'), mini: blob(mini64, 'image/jpeg') };
+    await souvenirs.saveWithPhotos(id, [fichiers], () => sync.save({ id, baby_id: bebe, type: 'souvenir', started_at: p.v, data: calc.withPhotos({ titre: 'Envoi réel' }, [p]) }));
+    return p.path;
+  }, [film.toString('base64'), mini.toString('base64'), TEST_HOUSEHOLD, baby.id]);
+  const headers = { apikey: SUPABASE_KEY, Authorization: `Bearer ${env.garde.access_token}`, 'Content-Type': 'application/json' };
+  const nom = chemin.split('/')[1];
+  let fichier;
+  for (const fin = Date.now() + TIMEOUT; !fichier && Date.now() < fin; await new Promise((r) => setTimeout(r, 300))) {
+    const res = await fetch(`${SUPABASE_URL}/storage/v1/object/list/souvenirs-videos`, { method: 'POST', headers, body: JSON.stringify({ prefix: TEST_HOUSEHOLD, limit: 10, search: nom }) });
+    fichier = (await res.json()).find((f) => f.name === nom);
+  }
+  assert.ok(fichier, 'la vidéo n\'est pas arrivée sur le serveur');
+  assert.deepEqual([fichier.metadata.mimetype, fichier.metadata.size], ['video/mp4', film.length]);
+  const res = await fetch(`${SUPABASE_URL}/storage/v1/object/authenticated/souvenirs-videos/${chemin}`, { headers });
+  assert.deepEqual([res.status, res.headers.get('content-type')], [200, 'video/mp4']);
+  assert.ok(film.equals(Buffer.from(await res.arrayBuffer())), 'le fichier relu est différent');
+  // L'autre téléphone la reçoit et la lit.
+  await ouvrirSouvenir(G.page, 'Envoi réel', 1);
+  await G.page.waitForSelector('[data-testid=souvenir-photo][data-state=ok]', { timeout: TIMEOUT });
+  await G.page.click('[data-testid=souvenir-photo]');
+  await seLit(G.page);
+  assert.deepEqual([await couleur(G.page, 0.25, 0.2), await couleur(G.page, 0.75, 0.8)], ['rouge', 'jaune']);
+  assert.equal(await G.page.textContent('[data-testid=photo-legende]'), 'Vraiment envoyée');
+  await G.page.keyboard.press('Escape');
+  await G.page.keyboard.press('Escape');
+});
+
 test('hors ligne : une vidéo déjà vue se lit ; une autre dit pourquoi, puis se lit au retour du réseau', async () => {
   await ouvrirSouvenir(G.page, 'Premiers pas', 3);
   await G.page.waitForFunction(() => document.querySelectorAll('[data-testid=souvenir-photo][data-state=ok]').length === 3, null, { timeout: TIMEOUT });
@@ -252,10 +310,8 @@ test('illisible, sans image, ou pas encore arrivée : message, légende et vigne
   await G.page.locator('[data-testid=souvenir-photo]').first().click();
   await verifierProbleme(G.page, /ne se lit pas sur ce téléphone/, 'Abîmée');
   await G.page.screenshot({ path: `${SHOTS}video-illisible-pixel7-jour.png` });
-  // « Réessayer » reprend le fichier du serveur, au cas où la copie de ce téléphone serait abîmée.
-  await fichiers.put(env.parent, s.chemin(0), film);
-  await G.page.click('[data-testid=video-reessayer]');
-  await seLit(G.page);
+  // Abîmée sur le serveur aussi : « Réessayer » la redemande, et le dit encore.
+  await reessayerEnVain(G.page, /ne se lit pas sur ce téléphone/, 'Abîmée');
   assert.equal(fichiers.read.filter((p) => p === s.chemin(0)).length, 2);
   await balayer(G.page, -160);
   await attendre(G.page, 'prete');
@@ -267,6 +323,47 @@ test('illisible, sans image, ou pas encore arrivée : message, légende et vigne
   await verifierProbleme(G.page, /pas encore arrivée/, 'En route');
   await balayer(G.page, 0, 220); // vers le bas : on ferme, message compris
   await G.page.waitForSelector(viewer, { state: 'detached' });
+  await G.page.keyboard.press('Escape');
+});
+
+// Jamais de fichier remplacé sur le serveur, l'app ne le fait pas (chaque vidéo a son propre nom) : le
+// cache de Supabase servirait l'ancien pendant une minute environ.
+test('copie abîmée sur le téléphone : message, puis « Réessayer » la retélécharge et la lit', async () => {
+  const s = await souvenirServeur('Copie abîmée', [{ type: 'video', duree: 4, legende: 'Abîmée ici', mini, fichier: film }]);
+  const telechargee = () => fichiers.read.filter((p) => p === s.chemin(0)).length;
+  await ouvrirSouvenir(G.page, 'Copie abîmée', 1);
+  await G.page.waitForSelector('[data-testid=souvenir-photo][data-state=ok]', { timeout: TIMEOUT });
+  await G.page.click('[data-testid=souvenir-photo]');
+  await seLit(G.page);
+  await G.page.keyboard.press('Escape');
+  const cle = `souvenir:${s.id}_${s.photos[0].id}:${s.photos[0].v}:full`;
+  assert.ok(await abimerCopie(G.page, cle) > 1000, 'la vidéo devait être gardée sur le téléphone');
+  await G.page.click('[data-testid=souvenir-photo]');
+  await verifierProbleme(G.page, /ne se lit pas sur ce téléphone/, 'Abîmée ici');
+  assert.equal(telechargee(), 1); // c'est bien la copie du téléphone qui a été lue
+  await G.page.click('[data-testid=video-reessayer]');
+  await seLit(G.page);
+  assert.equal(telechargee(), 2);
+  await G.page.keyboard.press('Escape');
+  // La bonne copie a remplacé l'abîmée : relue sans rien retélécharger.
+  await G.page.click('[data-testid=souvenir-photo]');
+  await seLit(G.page);
+  assert.equal(telechargee(), 2);
+  await G.page.keyboard.press('Escape');
+  await G.page.keyboard.press('Escape');
+});
+
+test('pas encore arrivée : message, puis « Réessayer » la lit dès qu\'elle est là', async () => {
+  const s = await souvenirServeur('En chemin', [{ type: 'video', duree: 4, legende: 'Bientôt là', mini }]);
+  await ouvrirSouvenir(G.page, 'En chemin', 1);
+  await G.page.waitForSelector('[data-testid=souvenir-photo][data-state=ok]', { timeout: TIMEOUT });
+  await G.page.click('[data-testid=souvenir-photo]');
+  await verifierProbleme(G.page, /pas encore arrivée/, 'Bientôt là');
+  await reessayerEnVain(G.page, /pas encore arrivée/, 'Bientôt là');
+  await fichiers.put(env.parent, s.chemin(0), film);
+  await G.page.click('[data-testid=video-reessayer]');
+  await seLit(G.page);
+  await G.page.keyboard.press('Escape');
   await G.page.keyboard.press('Escape');
 });
 
