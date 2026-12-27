@@ -165,6 +165,8 @@ Ce qui est fait :
 
 Suite du 26 déc. 2026 (migration `20261226_souvenirs_photos` appliquée le même jour) : **jusqu'à 20 photos légendées** par souvenir, anciens souvenirs inchangés. Voir CLAUDE.md, « Journal et souvenirs ».
 
+Suite du 27 déc. 2026 (migration `20261227_souvenirs_videos`) : **courtes vidéos** (10 s, 5 par souvenir), compressées sur le téléphone. Essayé sur iPhone (iOS 26.6.1) par une page d'essai ; Android vérifié dans Google Chrome seulement, pas sur un vrai téléphone. Mise en ligne en deux temps : v30 (lire et conserver), puis v31 (ajouter).
+
 Suite du 27 déc. 2026 (sans migration) : photos rangées en les glissant, couverture au choix.
 Migration appliquée le 12 déc. 2026, reprise dans `schema.sql` ; `verif_rls` 137/137 (avec la cascade, appliquée le même jour). Reste : test sur les vrais téléphones (choix de la photo dans la galerie et à l'appareil, iPhone et Android).
 

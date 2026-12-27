@@ -5,7 +5,7 @@
 
 /**
  * @param {import('playwright').Page} page une page servie par le serveur de test, dans Google Chrome
- * @param {object} o { W, H, rotation, duree, ips, son: { hz, ch } | null, gps, bruit, mov, bitrate }
+ * @param {object} o { W, H, rotation, duree, ips, son: { hz, ch, codec } | null, gps, bruit, mov, bitrate }
  * @returns {Promise<{ name: string, mimeType: string, buffer: Buffer }>} pour setInputFiles
  */
 export async function testVideo(page, o) {
@@ -19,7 +19,7 @@ export async function testVideo(page, o) {
     const v = new M.VideoSampleSource({ codec: 'avc', quality: new M.Quality({ bitrate }), keyFrameInterval: 2 });
     out.addVideoTrack(v, { rotation, frameRate: ips });
     let a = null;
-    if (son) { a = new M.AudioBufferSource({ codec: 'aac', quality: new M.Quality({ bitrate: 128000 }) }); out.addAudioTrack(a); }
+    if (son) { a = new M.AudioBufferSource({ codec: son.codec || 'aac', quality: new M.Quality({ bitrate: 128000 }) }); out.addAudioTrack(a); }
     if (gps) out.setMetadataTags({ title: 'secret', raw: { '©xyz': '+48.8566+002.3522/', '©mak': 'Apple', '©mod': 'iPhone 13' } });
     await out.start();
     if (son) {
@@ -68,3 +68,34 @@ export const couleur = (page, x, y) => page.evaluate(([px, py]) => {
   const nom = { '100': 'rouge', '010': 'vert', '001': 'bleu', '110': 'jaune', '000': 'noir', '111': 'blanc' }[[r, b, l].map((k) => (k > 120 ? 1 : 0)).join('')];
   return nom || `${r},${b},${l}`;
 }, [x, y]);
+
+/**
+ * Ce que contient un MP4 envoyé par l'app, relu par Google Chrome.
+ * @returns {Promise<{ codec, w, h, rotation, duree, plage: 'limitée'|'complète', son: null | { codec, canaux, hz, note } }>}
+ *   note : fréquence entendue pendant la première demi-seconde (Hz)
+ */
+export const examiner = (page, buffer) => page.evaluate(async (b64) => {
+  const M = await import(new URL('vendor/mediabunny.js', document.baseURI).href);
+  const { fixRange } = await import(new URL('js/video.js', document.baseURI).href);
+  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const input = new M.Input({ formats: M.ALL_FORMATS, source: new M.BlobSource(new Blob([bytes])) });
+  const v = await input.getPrimaryVideoTrack();
+  const a = await input.getPrimaryAudioTrack();
+  let note = null;
+  if (a) {
+    const sink = new M.AudioBufferSink(a);
+    let n = 0; let croisements = 0; let avant = 0;
+    for await (const { buffer: b, timestamp } of sink.buffers(0.1, 0.6)) {
+      if (timestamp < 0.1) continue;
+      for (const x of b.getChannelData(0)) { if (avant < 0 && x >= 0) croisements++; avant = x; n++; }
+    }
+    note = Math.round((croisements * await a.getSampleRate()) / n);
+  }
+  const out = {
+    codec: await v.getCodec(), w: await v.getDisplayWidth(), h: await v.getDisplayHeight(), rotation: await v.getRotation(),
+    duree: await input.computeDuration(), plage: fixRange(bytes) ? 'complète' : 'limitée',
+    son: a && { codec: await a.getCodec(), canaux: await a.getNumberOfChannels(), hz: await a.getSampleRate(), note },
+  };
+  input.dispose();
+  return out;
+}, buffer.toString('base64'));

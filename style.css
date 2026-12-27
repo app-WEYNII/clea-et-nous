@@ -2013,6 +2013,22 @@ button.reply-quote { text-decoration: underline; text-decoration-color: var(--li
 .souvenir-photo-moves { display: flex; flex: 1 0 100%; gap: 8px; margin-top: 8px; }
 .souvenir-photo-moves .btn { flex: 1; min-height: 44px; }
 
+/* Ajouter une vidéo : extrait de 10 s, puis avancement de la compression. */
+.video-ajout, .video-ajout-travail { display: flex; flex-direction: column; gap: 10px; }
+.video-ajout-travail { padding: 12px; border-radius: 18px; background: var(--surface-2); }
+.video-ajout-travail:empty { display: none; }
+.video-ajout-travail p { margin: 0; }
+.video-ajout .form-error { margin: 0; }
+.video-ajout-boutons .btn { padding: 0 12px; }
+.video-apercu { display: block; width: 100%; max-height: 38vh; border-radius: 14px; background: #000; object-fit: contain; }
+:root[data-theme="nuit"] .video-apercu { filter: brightness(0.7) saturate(0.85); }
+.video-curseur { width: 100%; height: 44px; margin: 0; background: none; appearance: none; -webkit-appearance: none; }
+.video-curseur::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--line-strong); }
+.video-curseur::-webkit-slider-thumb { width: 28px; height: 28px; margin-top: -11px; border-radius: 50%; background: var(--repas-strong); -webkit-appearance: none; }
+.video-extrait { font-variant-numeric: tabular-nums; text-align: center; }
+.video-barre { height: 8px; overflow: hidden; border-radius: 4px; background: var(--line-strong); }
+.video-barre span { display: block; width: 0; height: 100%; border-radius: 4px; background: var(--repas-strong); }
+
 /* Souvenir ouvert, plusieurs photos : grille de vignettes, légende dessous */
 .souvenir-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 10px; align-items: start; }
 .souvenir-figure { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; }

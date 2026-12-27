@@ -46,6 +46,15 @@ export function photoStorage() {
       });
       if (!res.ok) throw new Error(`dépôt de ${path} → ${res.status} ${await res.text()}`);
     },
+    /** Un fichier tel qu'il est sur le serveur. */
+    async get(session, path) {
+      if (SIMULE && isVideo(path)) return Buffer.from(files.get(path) || '', 'base64');
+      const res = await fetch(`${SUPABASE_URL}/storage/v1/object/authenticated/${isVideo(path) ? 'souvenirs-videos' : 'souvenirs'}/${path}`, {
+        headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${session.access_token}` },
+      });
+      if (!res.ok) throw new Error(`lecture de ${path} → ${res.status}`);
+      return Buffer.from(await res.arrayBuffer());
+    },
     /** À brancher sur chaque contexte, avant l'ouverture de la page. */
     async install(ctx) {
       await ctx.exposeBinding('__photosTest', handle);

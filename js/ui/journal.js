@@ -24,13 +24,14 @@ import { showToast } from './toast.js';
 import { openThread, onLongPress, openReactionPicker } from './social.js';
 import { openPhotoViewer } from './photo-viewer.js';
 import { dragRow, shiftRow } from './ranger.js';
+import { videoPicker } from './video-ajout.js';
 import { record } from './entries.js';
 import { measureMs, dateValue } from './croissance.js';
 import * as sync from '../sync.js';
 import * as store from '../store.js';
 import * as souvenirs from '../souvenirs.js';
 import {
-  isVideo, videoLength, mediaCount,
+  isVideo, videoLength, mediaCount, souvenirVideoPath, SOUVENIR_VIDEOS_MAX,
   toMs, ageLong, memoryFeed, memoryDateLabel, souvenirError, souvenirPhotoPath,
   souvenirPhotos, souvenirCover, withPhotos, mergePhotos, mergeCover, COUVERTURE_ANCIENNE,
   reactionsOf, repliesOf, plural, formatBytes,
@@ -75,7 +76,7 @@ function photoFrame(photo, { kind: wanted = 'mini', cls = 'souvenir-thumb', onTa
     if (full) show(full, 'ok');
     if (mini || full) return;
     el.dataset.state = 'attente';
-    if (onTap) el.replaceChildren(icon('photo', 28), h('span', { class: 'souvenir-photo-note' }, `${isVideo(photo) ? 'Vidéo' : 'Photo'} en cours d'envoi`));
+    if (onTap) el.replaceChildren(icon(isVideo(photo) ? 'video' : 'photo', 28), h('span', { class: 'souvenir-photo-note' }, `${isVideo(photo) ? 'Vidéo' : 'Photo'} en cours d'envoi`));
     if (tries++ < 6) setTimeout(() => { if (el.isConnected) fill(); }, 10_000);
   };
   fill();
@@ -155,7 +156,10 @@ export function openSouvenir(ctx, existing = null) {
     title: existing ? 'Modifier le souvenir' : 'Souvenir',
     subtitle: existing ? null : 'Une première fois, un moment à garder',
     testid: 'sheet-souvenir',
-    onClose: () => photos.forEach((p) => p.preview && URL.revokeObjectURL(p.preview)),
+    onClose: () => {
+      picker.stop();
+      photos.forEach((p) => p.preview && URL.revokeObjectURL(p.preview));
+    },
   });
   const now = Date.now();
   const titre = h('input', {
@@ -177,7 +181,7 @@ export function openSouvenir(ctx, existing = null) {
   });
   texte.value = d.texte || '';
 
-  // Photos : celles du souvenir (déjà enregistrées), puis les nouvelles ({ full, mini, preview }).
+  // Photos et vidéos : celles du souvenir (déjà enregistrées), puis les nouvelles ({ full, mini, preview }).
   const opened = souvenirPhotos(existing);
   const openedCover = souvenirCover(existing);
   let photos = opened.map((p) => ({ ...p }));
@@ -187,13 +191,20 @@ export function openSouvenir(ctx, existing = null) {
   });
   const photoList = h('ul', { class: 'souvenir-photo-list', 'data-testid': 'souvenir-photo-liste' });
   const rows = new Map(); // ligne → { p, update(place, nombre) }
-  let preparing = false;  // des photos choisies sont en cours de compression
+  let preparing = false;  // des photos ou une vidéo choisies sont en cours de compression
   const orderHint = h('p', { class: 'field-hint', 'data-testid': 'souvenir-photo-aide' }, 'Glisse la poignée pour changer l’ordre. La couverture s’affiche dans le journal.');
   const moved = h('p', { class: 'sr-only', role: 'status' });
   const progress = h('p', { class: 'sheet-note', role: 'status', hidden: true, 'data-testid': 'souvenir-photo-preparation' });
   const pick = h('button', {
     type: 'button', class: 'btn btn-neutral btn-wide', 'data-testid': 'souvenir-photo-choisir', onclick: () => fileInput.click(),
   }, icon('photo', 20), h('span', {}));
+  const picker = videoPicker({
+    onBusy: (busy) => { preparing = busy; save.disabled = busy; error.textContent = ''; updatePhotos(); },
+    onAdd: async ({ full, image, duree }) => {
+      const mini = await souvenirs.compressMini(image);
+      if (save.isConnected) addItem({ type: 'video', duree, full, mini });
+    },
+  });
   const error = h('p', { class: 'form-error', role: 'alert', 'data-testid': 'souvenir-erreur' });
   const save = h('button', { type: 'button', class: 'btn btn-primary btn-wide', 'data-testid': 'souvenir-save' }, 'Enregistrer');
 
@@ -206,6 +217,14 @@ export function openSouvenir(ctx, existing = null) {
     orderHint.hidden = photos.length < 2;
     pick.lastChild.textContent = photos.length ? 'Ajouter d’autres photos' : 'Ajouter des photos';
     pick.hidden = preparing || photos.length >= SOUVENIR_PHOTOS_MAX;
+    picker.update({ hidden: preparing || photos.length >= SOUVENIR_PHOTOS_MAX, full: photos.filter(isVideo).length >= SOUVENIR_VIDEOS_MAX });
+  }
+  /** Une photo ou une vidéo prête : une ligne de plus, à la fin. */
+  function addItem(item) {
+    const itemId = crypto.randomUUID();
+    const path = (isVideo(item) ? souvenirVideoPath : souvenirPhotoPath)(ctx.householdId, id, itemId);
+    photoList.append(photoRow({ id: itemId, path, legende: '', v: new Date().toISOString(), preview: URL.createObjectURL(item.mini), ...item }));
+    updatePhotos();
   }
   /** « Monter / Descendre » sous une seule ligne à la fois (null : aucune). */
   function showMoves(row) {
@@ -292,7 +311,7 @@ export function openSouvenir(ctx, existing = null) {
     if (!chosen.length) return;
     const files = chosen.slice(0, SOUVENIR_PHOTOS_MAX - photos.length);
     const problems = [];
-    if (files.length < chosen.length) problems.push(`${SOUVENIR_PHOTOS_MAX} photos au plus : ${plural(chosen.length - files.length, 'photo laissée', 'photos laissées')} de côté.`);
+    if (files.length < chosen.length) problems.push(`${SOUVENIR_PHOTOS_MAX} ${photos.some(isVideo) ? 'photos et vidéos' : 'photos'} au plus : ${plural(chosen.length - files.length, 'photo laissée', 'photos laissées')} de côté.`);
     error.textContent = '';
     save.disabled = true;
     preparing = true;
@@ -304,13 +323,7 @@ export function openSouvenir(ctx, existing = null) {
       try {
         const { full, mini } = await souvenirs.compressSouvenirPhoto(file);
         if (!save.isConnected) return; // saisie fermée entre-temps
-        const photoId = crypto.randomUUID();
-        const p = {
-          id: photoId, path: souvenirPhotoPath(ctx.householdId, id, photoId), legende: '', v: new Date().toISOString(),
-          full, mini, preview: URL.createObjectURL(mini),
-        };
-        photoList.append(photoRow(p));
-        updatePhotos();
+        addItem({ full, mini });
       } catch (err) {
         console.warn('Photo illisible', err);
         failed++;
@@ -340,7 +353,9 @@ export function openSouvenir(ctx, existing = null) {
     // Le souvenir a pu changer ailleurs pendant la saisie : on part de sa dernière version.
     const latest = existing ? ((await store.getEvent(id)) || existing) : null;
     const list = mergePhotos(photos, opened, souvenirPhotos(latest));
-    if (list.length > SOUVENIR_PHOTOS_MAX) { error.textContent = `${SOUVENIR_PHOTOS_MAX} photos au plus : d'autres ont été ajoutées depuis un autre téléphone.`; return; }
+    const tooMany = list.length > SOUVENIR_PHOTOS_MAX ? `${SOUVENIR_PHOTOS_MAX} ${list.some(isVideo) ? 'photos et vidéos' : 'photos'}`
+      : list.filter(isVideo).length > SOUVENIR_VIDEOS_MAX ? `${SOUVENIR_VIDEOS_MAX} vidéos` : null;
+    if (tooMany) { error.textContent = `${tooMany} au plus : d'autres ont été ajoutées depuis un autre téléphone.`; return; }
     const data = withPhotos({ ...(latest?.data || {}), titre: t }, list, mergeCover(cover, openedCover, souvenirCover(latest), list));
     if (x) data.texte = x; else delete data.texte;
     save.disabled = true; // un seul enregistrement, même en tapant deux fois
@@ -365,7 +380,7 @@ export function openSouvenir(ctx, existing = null) {
     h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Titre'), titre),
     h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Date'), date),
     h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Texte (facultatif)'), texte),
-    h('div', { class: 'field' }, h('p', { class: 'field-label' }, 'Photos (facultatives)'), orderHint, photoList, moved, progress, pick, fileInput),
+    h('div', { class: 'field' }, h('p', { class: 'field-label' }, 'Photos et vidéos (facultatives)'), orderHint, photoList, moved, progress, pick, fileInput, picker.el),
     error,
     save,
   ].filter(Boolean));

@@ -87,6 +87,9 @@ export async function compressSouvenirPhoto(file) {
   return { full: await shrink(img, FULL), mini: await shrink(img, MINI) };
 }
 
+/** Vignette d'une vidéo, à partir d'une de ses images (JPEG). */
+export const compressMini = async (image) => shrink(await loadImage(image), MINI);
+
 // ---------- copie locale ----------
 
 async function keep(photo, kind, blob) {
