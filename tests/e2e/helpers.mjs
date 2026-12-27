@@ -15,8 +15,11 @@ export const TIMEOUT = 15_000;
 export const SHOTS = fileURLToPath(new URL('../../test-results/', import.meta.url));
 export { devices, rest };
 
-/** Sessions de test, serveur local, navigateur ; vérifie l'isolement du foyer de test. */
-export async function setup() {
+/**
+ * Sessions de test, serveur local, navigateur ; vérifie l'isolement du foyer de test.
+ * @param {string} [channel] 'chrome' : le Google Chrome installé (le Chromium de Playwright n'a ni H.264 ni AAC)
+ */
+export async function setup(channel) {
   const env = loadEnv();
   const parent = await passwordSession(env.E2E_PARENT_EMAIL, env.E2E_PASSWORD);
   const garde = await passwordSession(env.E2E_GARDE_EMAIL, env.E2E_PASSWORD);
@@ -31,7 +34,7 @@ export async function setup() {
   const server = await startServer();
   // Navigateur en français : l'option locale ne règle que navigator.language et Intl ;
   // les champs natifs (heure, date) suivent la langue de Chromium lui-même.
-  const browser = await chromium.launch({ args: ['--lang=fr-FR'] });
+  const browser = await chromium.launch({ channel, args: ['--lang=fr-FR'] });
   return { parent, garde, server, browser };
 }
 

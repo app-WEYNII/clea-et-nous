@@ -1844,10 +1844,11 @@ export function buildExport({ household, members = [], babies = [], reminders = 
     .filter((e) => !e.deleted_at && e.type !== 'reaction')
     .sort((a, b) => toMs(a.started_at) - toMs(b.started_at) || String(a.id).localeCompare(String(b.id)))
     .map((e) => {
-      // Photos d'un souvenir (V3) : leurs légendes seulement, jamais d'image, d'id ni de chemin.
+      // Photos et vidéos d'un souvenir (V3) : leurs légendes seulement (et « video »), jamais de
+      // fichier, d'id ni de chemin.
       const { photo_path: _path, photo_v: _v, photo_legende: _legende, photo_rang: _rang, photos: _photos, couverture: _couverture, ...data } = e.data || {};
       const photos = souvenirPhotos(e);
-      if (isMemory(e) && photos.length) data.photos = photos.map((p) => ({ legende: p.legende || null }));
+      if (isMemory(e) && photos.length) data.photos = photos.map((p) => ({ ...(isVideo(p) ? { type: 'video' } : {}), legende: p.legende || null }));
       return {
         id: e.id,
         type: e.type,
@@ -2211,11 +2212,15 @@ export function androidCalendarIntent(rdv, babyName = '', fallbackUrl = googleCa
 //   couverture : id de la photo choisie (COUVERTURE_ANCIENNE pour l'ancienne photo, qui n'a pas
 //     d'id) ; absente, ou photo retirée depuis : la première ;
 //   photo_rang : place de l'ancienne photo parmi les autres (absente : en tête).
+// Vidéos : des éléments de photos avec deux clés en plus, { id, type: 'video', duree, legende?, v }.
+// Ordre, couverture, légende et fusion entre téléphones sont donc les mêmes que pour une photo.
 
 export const SOUVENIR_TITRE_MAX = 100;   // mêmes bornes que events_souvenir_check
 export const SOUVENIR_TEXTE_MAX = 2000;
 export const SOUVENIR_PHOTOS_MAX = 20;
 export const SOUVENIR_LEGENDE_MAX = 100;
+export const SOUVENIR_VIDEOS_MAX = 5;     // parmi les 20 éléments
+export const SOUVENIR_VIDEO_SECONDES = 10;
 
 /** Premières fois proposées en un tap (le titre reste libre). */
 export const SOUVENIR_SUGGESTIONS = [
@@ -2237,22 +2242,44 @@ export function souvenirError({ titre, texte } = {}) {
  * « <household_id>/<event_id>_<photo_id>.jpg », ou « <household_id>/<event_id>.jpg » (ancien format).
  */
 export const souvenirPhotoPath = (householdId, eventId, photoId = null) => `${householdId}/${eventId}${photoId ? `_${photoId}` : ''}.jpg`;
-/** Chemin de la vignette : le même, terminé par « _mini.jpg ». */
-export const souvenirMiniPath = (photoPath) => String(photoPath).replace(/\.jpg$/, '_mini.jpg');
+/** Chemin d'une vidéo, dans le bucket des vidéos : « <household_id>/<event_id>_<video_id>.mp4 ». */
+export const souvenirVideoPath = (householdId, eventId, videoId) => `${householdId}/${eventId}_${videoId}.mp4`;
+/** Chemin de la vignette (toujours dans le bucket des photos) : le même, terminé par « _mini.jpg ». */
+export const souvenirMiniPath = (path) => String(path).replace(/\.(jpg|mp4)$/, '_mini.jpg');
+
+/** Cet élément d'un souvenir est-il une vidéo ? */
+export const isVideo = (p) => p?.type === 'video';
+
+/** Durée affichée sur la vignette : « 0:08 » (au moins 0:01). */
+export function videoLength(duree) {
+  const s = Math.max(1, Math.round(Number(duree) || 0));
+  return `${Math.floor(s / 60)}:${pad2(s % 60)}`;
+}
+
+/** « 6 photos », « 1 vidéo », « 5 photos · 1 vidéo ». */
+export function mediaCount(list) {
+  const videos = list.filter(isVideo).length;
+  const photos = list.length - videos;
+  return [photos ? plural(photos, 'photo') : null, videos ? plural(videos, 'vidéo') : null].filter(Boolean).join(' · ');
+}
 
 /** Valeur de data.couverture quand c'est l'ancienne photo (photo_path), qui n'a pas d'id. */
 export const COUVERTURE_ANCIENNE = 'photo_path';
 
 /**
  * Photos d'un souvenir, dans l'ordre et dans les deux formats. L'ancienne photo (photo_path) a un
- * id null ; elle vient à sa place (photo_rang), en tête par défaut.
- * @returns {{ id: string|null, legende: string, v: string, path: string }[]}
+ * id null ; elle vient à sa place (photo_rang), en tête par défaut. Une vidéo a en plus son type et
+ * sa durée en secondes.
+ * @returns {{ id: string|null, legende: string, v: string, path: string, type?: 'video', duree?: number }[]}
  */
 export function souvenirPhotos(e) {
   const d = e?.data || {};
   const list = [];
   for (const p of Array.isArray(d.photos) ? d.photos : []) {
-    if (p?.id && p.v) list.push({ id: p.id, legende: p.legende || '', v: p.v, path: souvenirPhotoPath(e.household_id, e.id, p.id) });
+    if (!p?.id || !p.v) continue;
+    list.push(isVideo(p)
+      ? { id: p.id, type: 'video', duree: p.duree, legende: p.legende || '', v: p.v, path: souvenirVideoPath(e.household_id, e.id, p.id) }
+      : { id: p.id, legende: p.legende || '', v: p.v, path: souvenirPhotoPath(e.household_id, e.id, p.id) });
   }
   if (d.photo_path) {
     const rank = Number.isInteger(d.photo_rang) && d.photo_rang > 0 ? d.photo_rang : 0; // au-delà du bout : à la fin
@@ -2288,7 +2315,9 @@ export function withPhotos(data, list, cover = null) {
     if (list.indexOf(old) > 0) rest.photo_rang = list.indexOf(old);
   }
   if (cover && list.findIndex((p) => p.path === cover.path) > 0) rest.couverture = cover.id || COUVERTURE_ANCIENNE;
-  const photos = list.filter((p) => p.id).map((p) => (text(p) ? { id: p.id, legende: text(p), v: p.v } : { id: p.id, v: p.v }));
+  const photos = list.filter((p) => p.id).map((p) => ({
+    id: p.id, ...(isVideo(p) ? { type: 'video', duree: p.duree } : {}), ...(text(p) ? { legende: text(p) } : {}), v: p.v,
+  }));
   return photos.length ? { ...rest, photos } : rest;
 }
 
@@ -2323,6 +2352,26 @@ export function mergePhotos(edited, opened, latest) {
 export function mergeCover(edited, opened, latest, list) {
   const chosen = edited?.path === opened?.path ? latest : edited;
   return list.find((p) => p.path === chosen?.path) || null;
+}
+
+/**
+ * Vidéos à effacer du téléphone pour tenir dans la place prévue : les moins récemment vues d'abord,
+ * jamais celles de `keep` (pas encore envoyées, ou à l'écran). Elles se retéléchargent au tap.
+ * @param {{ key: string, bytes: number, seen: number }[]} list vidéos gardées
+ * @param {number} max place prévue, en octets
+ * @param {Set<string>} keep clés à ne jamais effacer
+ * @returns {string[]} clés à effacer
+ */
+export function videosToForget(list, max, keep = new Set()) {
+  let total = list.reduce((n, x) => n + x.bytes, 0);
+  const out = [];
+  for (const x of [...list].sort((a, b) => a.seen - b.seen)) {
+    if (total <= max) break;
+    if (keep.has(x.key)) continue;
+    out.push(x.key);
+    total -= x.bytes;
+  }
+  return out;
 }
 
 /**

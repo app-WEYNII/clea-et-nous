@@ -17,7 +17,7 @@
 //   journée ; repère dans le calendrier ;
 // - captures iPhone 13 et Pixel 7, jour et nuit.
 // Les photos de test restent dans le bucket (aucune suppression permise) : quelques Ko par passage.
-// Avant la migration 20261226_souvenirs_photos : E2E_STORAGE=simule (voir storage-simule.mjs).
+// Les vidéos ont leur propre fichier : videos.e2e.mjs.
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,7 +25,7 @@ import {
   setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitStatus, waitRealtime, waitSettled,
   checkLayout, checkNoWhite, waitLocal, localEvent, finger, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
-import { photoStorage, SIMULE } from './storage-simule.mjs';
+import { photoStorage } from './storage-simule.mjs';
 
 let env, A, G, baby, fiche;
 const photos = photoStorage();
@@ -159,7 +159,6 @@ before(async () => {
   await restWrite(env.parent, 'PATCH', `babies?id=eq.${baby.id}`, { birth_at: new Date(Date.now() - 22 * 86_400_000).toISOString() });
   A = await openApp(env, env.parent, 'A', { device: devices['iPhone 13'], prepare: photos.install });
   G = await openApp(env, env.garde, 'G', { device: devices['Pixel 7'], prepare: photos.install });
-  if (SIMULE) console.log('Storage SIMULÉ pour les photos au nouveau format (E2E_STORAGE=simule)');
   for (const x of [A, G]) await waitRealtime(x.page);
 });
 

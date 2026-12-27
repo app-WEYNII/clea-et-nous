@@ -15,16 +15,20 @@ import { mountNotices, unmountNotices } from './ui/notices.js';
 import { startPhotoSync, stopPhotoSync, onPhotoFailure } from './souvenirs.js';
 import { showNotice } from './ui/toast.js';
 
-// Photos de souvenir refusées par le serveur : on le dit (jamais de retour silencieux).
-onPhotoFailure(({ status, count }) => showNotice({
-  tone: 'error',
-  message: count > 1 ? `${count} photos du souvenir non envoyées` : 'Photo du souvenir non envoyée',
-  detail: status === 'local'
-    ? `Plus trouvée${count > 1 ? 's' : ''} sur ce téléphone : à ajouter de nouveau.`
-    : status === 403 || status === 400
-      ? "Le souvenir a été supprimé, ou tu n'as pas les droits pour y mettre une photo."
-      : `Le serveur a refusé ${count > 1 ? 'ces photos' : 'cette photo'}.`,
-}));
+// Photos ou vidéos de souvenir refusées par le serveur : on le dit (jamais de retour silencieux).
+onPhotoFailure(({ status, count, videos }) => {
+  const nom = !videos ? 'photo' : videos === count ? 'vidéo' : 'photo ou vidéo';
+  const noms = !videos ? 'photos' : videos === count ? 'vidéos' : 'photos et vidéos';
+  showNotice({
+    tone: 'error',
+    message: count > 1 ? `${count} ${noms} du souvenir non envoyées` : `${nom[0].toUpperCase()}${nom.slice(1)} du souvenir non envoyée`,
+    detail: status === 'local'
+      ? `Plus trouvée${count > 1 ? 's' : ''} sur ce téléphone : à ajouter de nouveau.`
+      : status === 403 || status === 400
+        ? `Le souvenir a été supprimé, ou tu n'as pas les droits pour y mettre une ${nom}.`
+        : `Le serveur a refusé ${count > 1 ? `ces ${noms}` : `cette ${nom}`}.`,
+  });
+});
 
 const root = document.getElementById('app');
 let stopContextWatch = null;

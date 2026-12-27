@@ -9,6 +9,7 @@ import {
   canReply, isMemory, isEntry, eventsOnDay, weekReport, buildExport, calendarMarks, calendarDay,
   ageLong, memoryFeed, memoryDateLabel, souvenirError, souvenirPhotoPath, souvenirMiniPath, fitWithin, formatBytes,
   souvenirPhotos, souvenirCover, withPhotos, mergePhotos, mergeCover, COUVERTURE_ANCIENNE, SOUVENIR_SUGGESTIONS,
+  souvenirVideoPath, isVideo, videoLength, mediaCount, videosToForget,
 } from '../js/calc.js';
 
 const iso = (ms) => new Date(ms).toISOString();
@@ -284,6 +285,65 @@ describe('photos : ancien et nouveau format', () => {
     assert.deepEqual(mergePhotos([P('b')], opened, opened).map((p) => p.id), ['b']); // a retirée ici
     assert.equal(mergePhotos(edited, opened, opened)[0].legende, 'Papi');
     assert.deepEqual(mergePhotos([P('n')], [], []), [P('n')]);    // nouveau souvenir
+  });
+});
+
+describe('vidéos : des photos avec un type et une durée', () => {
+  const data = {
+    titre: 'Premiers pas',
+    photos: [{ id: 'p1', legende: 'Papa', v: 'v1' }, { id: 'f1', type: 'video', duree: 8.4, legende: 'Trois pas !', v: 'v2' }, { id: 'f2', type: 'video', duree: 10, v: 'v3' }],
+  };
+  const e = souvenir(at(12, 10), data, { id: 'ev', household_id: 'hh' });
+  const [p1, f1, f2] = souvenirPhotos(e);
+
+  test('lues dans l\'ordre, avec leur chemin, leur durée et leur vignette', () => {
+    assert.deepEqual(f1, { id: 'f1', type: 'video', duree: 8.4, legende: 'Trois pas !', v: 'v2', path: 'hh/ev_f1.mp4' });
+    assert.equal(souvenirVideoPath('hh', 'ev', 'f1'), f1.path);
+    assert.equal(souvenirMiniPath(f1.path), 'hh/ev_f1_mini.jpg'); // la même forme de nom que pour une photo
+    assert.deepEqual([p1, f1, f2, null].map(isVideo), [false, true, true, false]);
+  });
+
+  test('enregistré sans rien changer : les mêmes données ; ni la durée ni le type ne se perdent', () => {
+    assert.deepEqual(withPhotos(data, souvenirPhotos(e), souvenirCover(e)), data);
+    const autre = withPhotos(data, [f2, { ...f1, legende: 'Quatre pas !' }, p1], f1);
+    assert.deepEqual(autre, {
+      titre: 'Premiers pas', couverture: 'f1',
+      photos: [{ id: 'f2', type: 'video', duree: 10, v: 'v3' }, { id: 'f1', type: 'video', duree: 8.4, legende: 'Quatre pas !', v: 'v2' }, { id: 'p1', legende: 'Papa', v: 'v1' }],
+    });
+    assert.equal(souvenirCover({ ...e, data: autre }).id, 'f1'); // une vidéo peut être la couverture
+  });
+
+  test('ajoutée ou retirée depuis un autre téléphone pendant la saisie : comme une photo', () => {
+    assert.deepEqual(mergePhotos([p1, f1], [p1, f1], [p1, f1, f2]), [p1, f1, f2]);
+    assert.deepEqual(mergePhotos([p1, f1, f2], [p1, f1], [p1]), [p1, f2]);
+  });
+
+  test('ne garde rien de ce qui sert seulement à l\'écran ou à l\'envoi', () => {
+    assert.deepEqual(withPhotos({}, [{ ...f2, full: 1, mini: 1, preview: 'blob:x' }]).photos, [data.photos[2]]);
+  });
+
+  test('durée affichée', () => {
+    assert.deepEqual([8.4, 9.96, 10, 0.3, 0, null, 'x', 65].map(videoLength), ['0:08', '0:10', '0:10', '0:01', '0:01', '0:01', '0:01', '1:05']);
+  });
+
+  test('compte : photos et vidéos', () => {
+    assert.deepEqual([[p1, f1, f2], [f1], [p1, p1], []].map((l) => sp(mediaCount(l))), ['1 photo · 2 vidéos', '1 vidéo', '2 photos', '']);
+  });
+
+  test('export : la légende et « video », jamais le fichier', () => {
+    const out = buildExport({ household: null, events: [e], nowMs: NOW });
+    assert.deepEqual(out.saisies[0].data.photos, [{ legende: 'Papa' }, { type: 'video', legende: 'Trois pas !' }, { type: 'video', legende: null }]);
+    assert.doesNotMatch(JSON.stringify(out), /mp4|\bf1\b|duree/);
+  });
+
+  test('place sur le téléphone : les moins récemment vues partent, jamais une vidéo à garder', () => {
+    const L = [{ key: 'a', bytes: 30, seen: 3 }, { key: 'b', bytes: 20, seen: 1 }, { key: 'c', bytes: 20, seen: 2 }];
+    assert.deepEqual(videosToForget(L, 70), []);
+    assert.deepEqual(videosToForget(L, 69), ['b']);
+    assert.deepEqual(videosToForget(L, 45), ['b', 'c']);
+    assert.deepEqual(videosToForget(L, 45, new Set(['b'])), ['c', 'a']);
+    assert.deepEqual(videosToForget(L, 10, new Set(['a', 'b', 'c'])), []); // rien d'autre à effacer : on dépasse
+    assert.deepEqual(L.map((x) => x.key), ['a', 'b', 'c']); // la liste reçue n'est pas modifiée
   });
 });
 

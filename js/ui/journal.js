@@ -9,6 +9,8 @@
 //   à chaque souvenir (« 3 semaines »), la photo de couverture et « 6 photos ».
 // - Un souvenir s'ouvre avec ses photos (en grille, légende dessous ; un tap : plein écran, on
 //   passe de l'une à l'autre en balayant), son texte et ses échanges (réactions, réponses).
+// - Une vidéo (10 s au plus) se range, se légende et se choisit comme une photo : vignette avec sa
+//   durée (« 0:08 »), lecture au tap en plein écran.
 // Les souvenirs d'avant (une seule photo, photo_path) passent par les mêmes fonctions :
 // souvenirPhotos, souvenirCover et withPhotos (calc.js).
 // Droits (serveur, règle générale du trigger) : la garde ne modifie que ses souvenirs ;
@@ -28,6 +30,7 @@ import * as sync from '../sync.js';
 import * as store from '../store.js';
 import * as souvenirs from '../souvenirs.js';
 import {
+  isVideo, videoLength, mediaCount,
   toMs, ageLong, memoryFeed, memoryDateLabel, souvenirError, souvenirPhotoPath,
   souvenirPhotos, souvenirCover, withPhotos, mergePhotos, mergeCover, COUVERTURE_ANCIENNE,
   reactionsOf, repliesOf, plural, formatBytes,
@@ -51,16 +54,17 @@ function whenLine(ctx, e) {
  * Cadre d'une photo (un élément de souvenirPhotos) : la vignette, ou la photo entière, remplie
  * dès qu'elle est là. Pas encore arrivée (envoyée depuis un autre téléphone) : on réessaie.
  */
-function photoFrame(photo, { kind = 'mini', cls = 'souvenir-thumb', onTap = null, alt = '' } = {}) {
+function photoFrame(photo, { kind: wanted = 'mini', cls = 'souvenir-thumb', onTap = null, alt = '' } = {}) {
+  const kind = isVideo(photo) ? 'mini' : wanted; // le fichier d'une vidéo n'est demandé qu'au tap
   const el = h(onTap ? 'button' : 'span', {
     class: `${cls} souvenir-photo-wait`, 'data-testid': onTap ? 'souvenir-photo' : 'souvenir-vignette', 'data-photo': photo.id || COUVERTURE_ANCIENNE,
-    ...(onTap ? { type: 'button', 'aria-label': `Voir en grand : ${alt}`, disabled: true } : { 'aria-hidden': 'true' }),
+    ...(onTap ? { type: 'button', 'aria-label': `${isVideo(photo) ? 'Lire' : 'Voir en grand'} : ${alt}`, disabled: true } : { 'aria-hidden': 'true' }),
   }, icon('photo', kind === 'full' ? 28 : 22));
   let tries = 0;
   const show = (src, state) => {
     el.classList.remove('souvenir-photo-wait');
     el.dataset.state = state;
-    el.replaceChildren(h('img', { src, alt, class: 'souvenir-img', draggable: 'false' }));
+    el.replaceChildren(h('img', { src, alt, class: 'souvenir-img', draggable: 'false' }), ...videoBadge(photo));
     if (onTap) { el.disabled = false; el.onclick = onTap; }
   };
   const fill = async () => {
@@ -71,20 +75,29 @@ function photoFrame(photo, { kind = 'mini', cls = 'souvenir-thumb', onTap = null
     if (full) show(full, 'ok');
     if (mini || full) return;
     el.dataset.state = 'attente';
-    if (onTap) el.replaceChildren(icon('photo', 28), h('span', { class: 'souvenir-photo-note' }, "Photo en cours d'envoi"));
+    if (onTap) el.replaceChildren(icon('photo', 28), h('span', { class: 'souvenir-photo-note' }, `${isVideo(photo) ? 'Vidéo' : 'Photo'} en cours d'envoi`));
     if (tries++ < 6) setTimeout(() => { if (el.isConnected) fill(); }, 10_000);
   };
   fill();
   return el;
 }
 
-/** Photo ouverte en plein écran : la vignette tout de suite, puis la photo entière. */
+/** Durée d'une vidéo, posée sur sa vignette : « ▶ 0:08 » ; rien pour une photo. */
+const videoBadge = (photo) => (isVideo(photo)
+  ? [h('span', { class: 'video-badge', 'data-testid': 'video-duree', 'aria-hidden': 'true' }, icon('lecture', 13, 3), videoLength(photo.duree))]
+  : []);
+
+/**
+ * Photo ouverte en plein écran : la vignette tout de suite, puis la photo entière. Une vidéo : sa
+ * vignette, et son fichier au tap.
+ */
 const viewerItem = (photo, titre) => ({
   alt: photoAlt(photo, titre),
   caption: photo.legende,
-  sources: ['mini', 'full'].map((kind) => () => souvenirs.souvenirPhotoUrl(photo, kind)),
+  sources: (isVideo(photo) ? ['mini'] : ['mini', 'full']).map((kind) => () => souvenirs.souvenirPhotoUrl(photo, kind)),
+  video: isVideo(photo) ? { load: () => souvenirs.souvenirVideo(photo), forget: () => souvenirs.forgetVideoCopy(photo) } : null,
 });
-const photoAlt = (photo, titre) => `Photo : ${photo.legende || titre}`;
+const photoAlt = (photo, titre) => `${isVideo(photo) ? 'Vidéo' : 'Photo'} : ${photo.legende || titre}`;
 
 /** Photos d'un souvenir ouvert : une seule en grand, plusieurs en grille ; la légende dessous. */
 function photoGallery(e) {
@@ -206,13 +219,15 @@ export function openSouvenir(ctx, existing = null) {
     if (!shiftRow(row, step)) return;
     updatePhotos();
     row.scrollIntoView({ block: 'nearest' });
-    moved.textContent = `Photo ${photos.indexOf(rows.get(row).p) + 1} sur ${photos.length}`;
+    const { p } = rows.get(row);
+    moved.textContent = `${isVideo(p) ? 'Vidéo' : 'Photo'} ${photos.indexOf(p) + 1} sur ${photos.length}`;
   }
-  /** Une photo de la saisie : poignée, vignette, légende, couverture, retirer ; seule, ni poignée ni couverture. */
+  /** Une photo (ou une vidéo) de la saisie : poignée, vignette, légende, couverture, retirer ; seule, ni poignée ni couverture. */
   function photoRow(p) {
+    const nom = isVideo(p) ? 'vidéo' : 'photo';
     const legende = h('input', {
       type: 'text', class: 'input', maxlength: String(SOUVENIR_LEGENDE_MAX), autocomplete: 'off', enterkeyhint: 'done',
-      placeholder: 'Légende (Grand-père…)', 'aria-label': 'Légende de la photo', 'data-testid': 'souvenir-legende',
+      placeholder: 'Légende (Grand-père…)', 'aria-label': `Légende de la ${nom}`, 'data-testid': 'souvenir-legende',
       oninput: () => { p.legende = legende.value; },
     });
     legende.value = p.legende;
@@ -237,14 +252,14 @@ export function openSouvenir(ctx, existing = null) {
     const row = h('li', { class: 'souvenir-photo-row', 'data-testid': 'souvenir-photo-ligne' },
       handle,
       p.preview
-        ? h('span', { class: 'souvenir-thumb' }, h('img', { src: p.preview, alt: 'Aperçu de la photo', class: 'souvenir-img', draggable: 'false', 'data-testid': 'souvenir-apercu' }))
+        ? h('span', { class: 'souvenir-thumb' }, h('img', { src: p.preview, alt: `Aperçu de la ${nom}`, class: 'souvenir-img', draggable: 'false', 'data-testid': 'souvenir-apercu' }), ...videoBadge(p))
         : photoFrame(p),
       h('div', { class: 'souvenir-photo-fields' },
         legende,
         h('div', { class: 'souvenir-photo-actions' },
           coverBtn,
           h('button', {
-            type: 'button', class: 'round-btn souvenir-photo-off', 'aria-label': 'Retirer cette photo', 'data-testid': 'souvenir-photo-retirer',
+            type: 'button', class: 'round-btn souvenir-photo-off', 'aria-label': `Retirer cette ${nom}`, 'data-testid': 'souvenir-photo-retirer',
             onclick: () => {
               if (p.preview) URL.revokeObjectURL(p.preview);
               rows.delete(row);
@@ -261,9 +276,9 @@ export function openSouvenir(ctx, existing = null) {
         handle.hidden = n < 2;
         coverBtn.hidden = n < 2;
         if (n < 2) moves.hidden = true;
-        handle.setAttribute('aria-label', `Déplacer la photo ${i + 1} sur ${n}`);
+        handle.setAttribute('aria-label', `Déplacer la ${nom} ${i + 1} sur ${n}`);
         coverBtn.setAttribute('aria-pressed', String(p === cover));
-        coverBtn.setAttribute('aria-label', p === cover ? 'Photo de couverture' : 'Mettre cette photo en couverture');
+        coverBtn.setAttribute('aria-label', p === cover ? `${nom === 'photo' ? 'Photo' : 'Vidéo'} de couverture` : `Mettre cette ${nom} en couverture`);
         up.disabled = i === 0;
         down.disabled = i === n - 1;
       },
@@ -387,9 +402,9 @@ export function openJournal(ctx) {
         h('h3', { class: 'journal-month-title' }, g.label.charAt(0).toUpperCase() + g.label.slice(1)),
         h('ol', { class: 'journal-list' }, ...g.items.map((e) => card(ctx, e, events))))));
     }
-    const u = await souvenirs.photoUsage(ctx.householdId);
+    const u = await souvenirs.mediaUsage(ctx.householdId);
     usage.textContent = u
-      ? `${plural(u.files, 'photo')} · ${formatBytes(u.bytes)} sur ${formatBytes(FREE_QUOTA)} de stockage gratuit`
+      ? `${plural(u.photos, 'photo')}${u.videos ? ` · ${plural(u.videos, 'vidéo')}` : ''} · ${formatBytes(u.bytes)} sur ${formatBytes(FREE_QUOTA)} de stockage gratuit`
       : '';
   }
   render();
@@ -408,7 +423,7 @@ function card(ctx, e, events) {
   ].filter(Boolean).join(' · ');
   const btn = h('button', {
     type: 'button', class: 'souvenir-card', 'data-testid': 'souvenir', 'data-id': e.id,
-    'aria-label': `${d.titre}, ${whenLine(ctx, e)}${photos.length ? `, ${plural(photos.length, 'photo')}` : ''}`,
+    'aria-label': `${d.titre}, ${whenLine(ctx, e)}${photos.length ? `, ${mediaCount(photos)}` : ''}`,
     onclick: () => openSouvenirView(ctx, e),
   },
   photos.length ? photoFrame(souvenirCover(e)) : h('span', { class: 'souvenir-thumb souvenir-thumb-empty', 'aria-hidden': 'true' }, icon('etoile', 22)),
@@ -417,7 +432,7 @@ function card(ctx, e, events) {
     h('span', { class: 'souvenir-meta', 'data-testid': 'souvenir-quand' }, whenLine(ctx, e)),
     d.texte ? h('span', { class: 'souvenir-excerpt' }, d.texte) : null,
     h('span', { class: 'souvenir-by' },
-      photos.length > 1 ? h('span', { class: 'souvenir-count', 'data-testid': 'souvenir-nb-photos' }, plural(photos.length, 'photo')) : null,
+      photos.length > 1 ? h('span', { class: 'souvenir-count', 'data-testid': 'souvenir-nb-photos' }, mediaCount(photos)) : null,
       [photos.length > 1 && (by || social) ? ' · ' : '', [by ? `par ${by}` : null, social || null].filter(Boolean).join(' · ')].join(''))));
   onLongPress(btn, () => openReactionPicker(ctx, e));
   return h('li', { class: 'journal-item' }, btn);
