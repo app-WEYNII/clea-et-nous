@@ -1,8 +1,8 @@
 -- =====================================================================
 -- Clea & Nous — vérification des règles d'accès (RLS, droits, index uniques)
 -- Rejouable. Crée un foyer de TEST et 3 faux comptes (@example.invalid),
--- simule chaque rôle, puis supprime tout ce qu'il a créé. 213 tests (bloc E et cascade compris).
--- Les tests 138 à 174 exigent la migration 20261226_souvenirs_photos ; 175 à 213 : 20261227_souvenirs_videos.
+-- simule chaque rôle, puis supprime tout ce qu'il a créé. 214 tests (bloc E et cascade compris).
+-- Les tests 138 à 174 exigent la migration 20261226_souvenirs_photos ; 175 à 214 : 20261227_souvenirs_videos.
 -- Résultat : une ligne par test (attendu / obtenu / ok).
 -- =====================================================================
 
@@ -1840,7 +1840,7 @@ begin
   end;
   reset role;
 
-  -- ======================= VIDÉOS DES SOUVENIRS (175 à 213) =======================
+  -- ======================= VIDÉOS DES SOUVENIRS (175 à 214) =======================
   -- Exige la migration 20261227_souvenirs_videos. Même liste que son essai à blanc, tout annulé à la fin.
   begin
     insert into public.events (id, household_id, baby_id, type, started_at, data, created_by)
@@ -1864,6 +1864,7 @@ begin
     ['P', 'Vidéo : 11,5 secondes', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"id":"{x}","type":"video","duree":11.5,"v":"1"}]}')$q$, '', 'refusé (23514)'],
     ['P', 'Type inconnu', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"id":"{x}","type":"son","duree":8,"v":"1"}]}')$q$, '', 'refusé (23514)'],
     ['P', 'Type null', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"id":"{x}","type":null,"duree":8,"v":"1"}]}')$q$, '', 'refusé (23514)'],
+    ['P', 'Type dans un tableau : ["video"]', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"id":"{x}","type":["video"],"duree":8,"v":"1"}]}')$q$, '', 'refusé (23514)'],
     ['P', 'Vidéo sans id', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"type":"video","duree":8,"v":"1"}]}')$q$, '', 'refusé (23514)'],
     ['P', 'Vidéo : légende de 101 caractères', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), jsonb_build_object('titre', 'x', 'photos', jsonb_build_array('{v}'::jsonb || jsonb_build_object('legende', repeat('é', 101)))))$q$, '', 'refusé (23514)'],
     ['G', 'Garde : ajouter une vidéo au souvenir du parent', $q$update public.events set data = jsonb_set(data, '{photos,3}', '{v}') where id = '{p}'$q$, $q$select jsonb_array_length(data->'photos')::text from public.events where id = '{p}'$q$, '3'],

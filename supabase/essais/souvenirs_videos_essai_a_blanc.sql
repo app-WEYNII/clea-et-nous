@@ -1,8 +1,9 @@
 -- =====================================================================
 -- Essai à blanc de 20261227_souvenirs_videos.sql (généré depuis ce fichier).
--- Un seul bloc DO : migration + foyer de TEST + 39 tests, puis une exception VOLONTAIRE qui
+-- Un seul bloc DO : migration + foyer de TEST + 40 tests, puis une exception VOLONTAIRE qui
 -- renvoie les résultats et annule TOUT (ni contrainte, ni fonction, ni bucket, ni foyer ne reste).
 -- La contrainte est posée sur la vraie table : les souvenirs existants la passent donc aussi.
+-- Exécuté le 27 déc. 2026 : 40/40, 0 écart, les 143 souvenirs existants relus ; base vérifiée identique après.
 -- =====================================================================
 do $essai$
 declare
@@ -23,6 +24,7 @@ set local lock_timeout = '5s';
 --      une photo { id, v, legende? }, ou
 --      une vidéo { id, v, legende?, type : "video", duree : nombre de secondes, plus de 0 et 11 au plus }
 --    (l'app coupe à 10 s ; un peu de marge pour l'arrondi). Tout autre type est refusé.
+--    @.type.type() d'abord : jsonpath déplie les tableaux, ["video"] == "video" serait vrai.
 alter table public.events drop constraint if exists events_souvenir_check;
 alter table public.events add constraint events_souvenir_check check (
   type <> 'souvenir' or coalesce(
@@ -51,7 +53,7 @@ alter table public.events add constraint events_souvenir_check check (
                     && @.id like_regex "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
                     && @.v.type() == "string" && @.v like_regex "^.{1,40}$"
                     && (!exists(@.type)
-                        || (@.type == "video" && @.duree.type() == "number" && @.duree > 0 && @.duree <= 11))
+                        || (@.type.type() == "string" && @.type == "video" && @.duree.type() == "number" && @.duree > 0 && @.duree <= 11))
                     && (!exists(@.legende) || @.legende == null
                         || (@.legende.type() == "string" && @.legende like_regex "^.{0,100}$" flag "s")))'))
        when 'null' then true
@@ -141,6 +143,7 @@ create policy souvenirs_videos_update on storage.objects
     ['P', 'Vidéo : 11,5 secondes', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"id":"{x}","type":"video","duree":11.5,"v":"1"}]}')$q$, '', 'refusé (23514)'],
     ['P', 'Type inconnu', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"id":"{x}","type":"son","duree":8,"v":"1"}]}')$q$, '', 'refusé (23514)'],
     ['P', 'Type null', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"id":"{x}","type":null,"duree":8,"v":"1"}]}')$q$, '', 'refusé (23514)'],
+    ['P', 'Type dans un tableau : ["video"]', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"id":"{x}","type":["video"],"duree":8,"v":"1"}]}')$q$, '', 'refusé (23514)'],
     ['P', 'Vidéo sans id', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), '{"titre":"x","photos":[{"type":"video","duree":8,"v":"1"}]}')$q$, '', 'refusé (23514)'],
     ['P', 'Vidéo : légende de 101 caractères', $q$insert into public.events (household_id, baby_id, type, started_at, data) values ('{hh}', '{b}', 'souvenir', now(), jsonb_build_object('titre', 'x', 'photos', jsonb_build_array('{v}'::jsonb || jsonb_build_object('legende', repeat('é', 101)))))$q$, '', 'refusé (23514)'],
     ['G', 'Garde : ajouter une vidéo au souvenir du parent', $q$update public.events set data = jsonb_set(data, '{photos,3}', '{v}') where id = '{p}'$q$, $q$select jsonb_array_length(data->'photos')::text from public.events where id = '{p}'$q$, '3'],

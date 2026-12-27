@@ -18,6 +18,7 @@ set local lock_timeout = '5s';
 --      une photo { id, v, legende? }, ou
 --      une vidéo { id, v, legende?, type : "video", duree : nombre de secondes, plus de 0 et 11 au plus }
 --    (l'app coupe à 10 s ; un peu de marge pour l'arrondi). Tout autre type est refusé.
+--    @.type.type() d'abord : jsonpath déplie les tableaux, ["video"] == "video" serait vrai.
 alter table public.events drop constraint if exists events_souvenir_check;
 alter table public.events add constraint events_souvenir_check check (
   type <> 'souvenir' or coalesce(
@@ -46,7 +47,7 @@ alter table public.events add constraint events_souvenir_check check (
                     && @.id like_regex "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
                     && @.v.type() == "string" && @.v like_regex "^.{1,40}$"
                     && (!exists(@.type)
-                        || (@.type == "video" && @.duree.type() == "number" && @.duree > 0 && @.duree <= 11))
+                        || (@.type.type() == "string" && @.type == "video" && @.duree.type() == "number" && @.duree > 0 && @.duree <= 11))
                     && (!exists(@.legende) || @.legende == null
                         || (@.legende.type() == "string" && @.legende like_regex "^.{0,100}$" flag "s")))'))
        when 'null' then true
