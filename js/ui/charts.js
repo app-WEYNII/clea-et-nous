@@ -4,7 +4,8 @@
 // Pas de chiffre sur chaque barre : un tap sur un jour affiche sa valeur au-dessus du
 // graphique (aujourd'hui par défaut) ; la moyenne est une ligne pointillée étiquetée.
 // La courbe par jour (dayCurve), elle, écrit la valeur au-dessus de chaque point.
-// Chaque graphique a son tableau équivalent pour les lecteurs d'écran.
+// Chaque graphique a son tableau équivalent pour les lecteurs d'écran, dans un <div class="sr-only">
+// (jamais sr-only sur la table : voir style.css).
 
 import { h } from './dom.js';
 
@@ -107,11 +108,11 @@ export function barChart({ rows, series, format, average = null, title, testid }
   });
   select(today);
 
-  const table = h('table', { class: 'sr-only' },
+  const table = h('div', { class: 'sr-only' }, h('table', {},
     h('caption', {}, title),
     h('tr', {}, h('th', {}, 'Jour'), ...series.map((x) => h('th', {}, x.label))),
     ...rows.map((r, i) => h('tr', {}, h('td', {}, dayName(r.day, i === today)),
-      ...series.map((x) => h('td', {}, format(Number(r[x.key]) || 0))))));
+      ...series.map((x) => h('td', {}, format(Number(r[x.key]) || 0)))))));
 
   return h('figure', { class: 'chart', 'data-testid': testid },
     h('figcaption', { class: 'chart-title' }, title),
@@ -154,10 +155,10 @@ export function dayCurve({ points, average = null, format, unit, title, testid }
   const avgText = average != null && average > 0 ? format(average) : null;
 
   const readout = h('p', { class: 'chart-readout', 'aria-live': 'polite', 'data-testid': `${testid}-valeur` });
-  const table = h('table', { class: 'sr-only' },
+  const table = h('div', { class: 'sr-only' }, h('table', {},
     h('caption', {}, avgText ? `${title} (moyenne : ${avgText} ${unit})` : title),
     h('tr', {}, h('th', {}, 'Jour'), h('th', {}, title)),
-    ...points.map((p, i) => h('tr', {}, h('td', {}, label(p, i)), h('td', {}, p.value == null ? BEFORE : p.detail))));
+    ...points.map((p, i) => h('tr', {}, h('td', {}, label(p, i)), h('td', {}, p.value == null ? BEFORE : p.detail)))));
   const figure = (...content) => h('figure', { class: 'chart', 'data-testid': testid },
     h('figcaption', { class: 'chart-title' }, title), ...content, table);
   if (!(max > 0)) return figure(h('p', { class: 'chart-empty' }, 'Rien de noté sur ces 7 jours.'));
@@ -272,10 +273,10 @@ export function lineChart({ points, format, title, testid, empty = 'Aucune mesur
   const base = H - 24;
   const readout = h('p', { class: 'chart-readout', 'aria-live': 'polite', 'data-testid': `${testid}-valeur` });
   const label = (p) => [p.when, p.age].filter(Boolean).join(' · ');
-  const table = h('table', { class: 'sr-only' },
+  const table = h('div', { class: 'sr-only' }, h('table', {},
     h('caption', {}, title),
     h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'Âge'), h('th', {}, 'Valeur')),
-    ...points.map((p) => h('tr', {}, h('td', {}, p.when), h('td', {}, p.age || ''), h('td', {}, format(p.value)))));
+    ...points.map((p) => h('tr', {}, h('td', {}, p.when), h('td', {}, p.age || ''), h('td', {}, format(p.value))))));
   if (!points.length) {
     return h('figure', { class: 'chart', 'data-testid': testid },
       h('figcaption', { class: 'chart-title' }, title), h('p', { class: 'chart-empty' }, empty), table);

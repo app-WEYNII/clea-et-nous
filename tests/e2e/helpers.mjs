@@ -202,16 +202,43 @@ export async function recordCaca(page) {
   return toastEventId(page, prev);
 }
 
-/** Pas de défilement horizontal, tous les boutons visibles d'au moins 44 px (zones de tap, DESIGN.md). */
+/**
+ * Pas de défilement horizontal, tous les boutons visibles d'au moins 44 px (zones de tap, DESIGN.md).
+ * Mesure la page ET les cadres qui défilent : l'accueil (#app) et chaque écran ouvert (.screen).
+ * Depuis la v21, la page elle-même ne défile plus : la mesurer seule ne verrait rien.
+ * scrollWidth compte aussi ce que cache un overflow-x: hidden : le garde-fou de style.css
+ * empêche le glissement, il ne masque pas le débordement ici.
+ */
 export async function checkLayout(page, name) {
-  const r = await page.evaluate(() => ({
-    overflow: document.documentElement.scrollWidth - window.innerWidth,
-    petits: [...document.querySelectorAll('button')]
-      .filter((b) => b.offsetParent && getComputedStyle(b).visibility !== 'hidden')
-      .map((b) => [b.textContent.trim(), Math.round(b.getBoundingClientRect().height)])
-      .filter(([, hgt]) => hgt < 44),
-  }));
-  assert.ok(r.overflow <= 0, `${name} : défilement horizontal de ${r.overflow} px`);
+  const r = await page.evaluate(() => {
+    // Pour le message : les éléments qui dépassent à droite, sauf ceux qu'un parent coupe ou fait
+    // défiler, et sauf les bandeaux fixes (ils ne défilent pas avec le cadre).
+    const culprits = (frame) => {
+      const right = frame.getBoundingClientRect().left + frame.clientWidth - frame.scrollLeft; // même s'il a déjà glissé
+      const cut = (el) => {
+        for (let p = el; p && p !== frame; p = p.parentElement) {
+          const s = getComputedStyle(p);
+          if (s.position === 'fixed' || (p !== el && s.overflowX !== 'visible')) return true;
+        }
+        return false;
+      };
+      return [...frame.querySelectorAll('*')]
+        .filter((el) => el.getBoundingClientRect().right > right + 0.5 && !cut(el)).slice(0, 3)
+        .map((el) => `${el.tagName.toLowerCase()}${el.classList.length ? `.${[...el.classList].join('.')}` : ''} (${Math.round(el.getBoundingClientRect().width)} px)`);
+    };
+    return {
+      page: document.documentElement.scrollWidth - window.innerWidth,
+      cadres: [...document.querySelectorAll('#app, .screen')]
+        .map((f) => ({ cadre: f.dataset.testid || `#${f.id}`, px: f.scrollWidth - f.clientWidth, coupables: culprits(f) }))
+        .filter((f) => f.px > 0),
+      petits: [...document.querySelectorAll('button')]
+        .filter((b) => b.offsetParent && getComputedStyle(b).visibility !== 'hidden')
+        .map((b) => [b.textContent.trim(), Math.round(b.getBoundingClientRect().height)])
+        .filter(([, hgt]) => hgt < 44),
+    };
+  });
+  assert.ok(r.page <= 0, `${name} : défilement horizontal de ${r.page} px`);
+  assert.equal(r.cadres.length, 0, `${name} : ${r.cadres.map((f) => `${f.cadre} déborde de ${f.px} px [${f.coupables.join(', ')}]`).join(' ; ')}`);
   assert.deepEqual(r.petits, [], `${name} : boutons de moins de 44 px`);
 }
 

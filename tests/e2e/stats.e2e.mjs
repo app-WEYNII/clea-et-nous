@@ -71,7 +71,7 @@ test('carte Repas → détail : repas par jour, gauche / droite, biberon, mentio
   assert.match(await text(P.page, '[data-testid=chart-repas-valeur]'), /^Aujourd'hui, en cours · \d+ repas/i);
   await P.page.click('[data-testid=chart-repas] .chart-col[data-i="0"] .chart-hit');
   assert.match(await text(P.page, '[data-testid=chart-repas-valeur]'), / · avant la première saisie$/);
-  assert.equal(await P.page.locator('[data-testid=chart-repas] table.sr-only tr').count(), 8, 'tableau équivalent');
+  assert.equal(await P.page.locator('[data-testid=chart-repas] .sr-only table tr').count(), 8, 'tableau équivalent');
 
   await checkNoDisclaimer(P.page, 'stats');
   await P.page.screenshot({ path: `${SHOTS}iphone-13-jour-stats-repas.png`, animations: 'disabled' });

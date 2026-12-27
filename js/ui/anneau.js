@@ -135,12 +135,13 @@ function table(ring, caption, nowMs, events) {
       return { ms: toMs(e.started_at), when: formatClock(toMs(e.started_at)), what: [d.title, d.detail].filter(Boolean).join(', ') };
     }),
   ].sort((a, b) => a.ms - b.ms);
-  return h('table', { class: 'sr-only', 'data-testid': 'anneau-tableau' },
+  // sr-only sur un <div>, jamais sur la table (voir style.css).
+  return h('div', { class: 'sr-only' }, h('table', { 'data-testid': 'anneau-tableau' },
     h('caption', {}, caption),
     h('tr', {}, h('th', {}, 'Heure'), h('th', {}, 'Saisie')),
     ...(rows.length
       ? rows.map((r) => h('tr', {}, h('td', {}, r.when), h('td', {}, r.what)))
-      : [h('tr', {}, h('td', { colspan: '2' }, 'Rien de noté.'))]));
+      : [h('tr', {}, h('td', { colspan: '2' }, 'Rien de noté.'))])));
 }
 
 /** Petit signe de légende : la forme et la couleur de la piste. */

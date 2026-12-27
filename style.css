@@ -264,6 +264,8 @@ h1, h2, h3, p { margin: 0; }
 .icon { display: inline-flex; flex: none; }
 .icon svg { display: block; }
 
+/* Texte pour les lecteurs d'écran seulement. JAMAIS sur une <table> : elle ignore width: 1px et
+   overflow: hidden, garde sa largeur réelle et fait déborder l'écran. L'envelopper dans un <div>. */
 .sr-only {
   position: absolute;
   width: 1px;
@@ -623,6 +625,7 @@ body[data-screen="home"] #app {
   position: fixed;
   inset: 0;
   background-color: var(--bg); /* toujours déclaré : Safari (iOS 26) en tire la barre d'état */
+  overflow-x: hidden; /* garde-fou : overflow-y: auto seul laisserait aussi glisser de côté */
   overflow-y: auto;
   overscroll-behavior-y: contain;
 }
@@ -1100,6 +1103,7 @@ body[data-screen="home"] #app::after {
   position: fixed;
   inset: 0;
   z-index: 15;
+  overflow-x: hidden; /* garde-fou, comme #app ; .pr-scroll garde son propre défilement */
   overflow-y: auto;
   background: var(--bg);
 }

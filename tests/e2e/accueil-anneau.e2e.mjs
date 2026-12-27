@@ -4,7 +4,8 @@
 // - l'anneau et les compteurs couvrent la même période : depuis minuit, ou la nuit en cours ;
 // - une tétée et une couche à la même heure restent visibles toutes les deux ;
 // - un tap ouvre la Journée, qui a son anneau, sa légende et son tableau ; jour passé : pas de
-//   « maintenant ». La carte « Aujourd'hui » ne prend presque pas plus de place qu'avant.
+//   « maintenant ». La carte « Aujourd'hui » ne prend presque pas plus de place qu'avant ;
+// - une journée remplie de saisies longues : aucun écran ne déborde ni ne glisse de côté.
 // La date de naissance et la plage nuit sont remises dans leur état d'origine à la fin.
 
 import { test, before, after } from 'node:test';
@@ -51,6 +52,7 @@ before(async () => {
 after(async () => {
   if (env?.parent) {
     await cleanTestHousehold(env.parent, env.garde).catch(() => {});
+    await restWrite(env.parent, 'DELETE', `reminders?household_id=eq.${TEST_HOUSEHOLD}`).catch(() => {});
     if (original) await restWrite(env.parent, 'PATCH', `households?id=eq.${TEST_HOUSEHOLD}`, original).catch(() => {});
     if (baby) await restWrite(env.parent, 'PATCH', `babies?id=eq.${baby.id}`, { birth_at: baby.birth_at }).catch(() => {});
   }
@@ -147,6 +149,129 @@ test("un tap sur l'anneau ouvre la Journée : anneau, légende, tableau ; un jou
   assert.equal(await A.page.locator('.screen').count(), 1);
   await A.page.click('[data-testid=screen-back]');
   await A.ctx.close();
+});
+
+// Des textes comme on en écrit vraiment, au plus long : phrases entières et adresse collée (un seul mot).
+const LONG = 'Fesses bien rouges ce matin, crème mise deux fois, à surveiller au prochain change et à montrer à la PMI';
+const LIEN = 'https://www.exemple.fr/conseils/coliques-du-nourrisson-que-faire-la-nuit?page=2';
+
+/** Un jour rempli de saisies longues, réparties entre deux instants (marche à toute heure du jour). */
+function longDay(from, to) {
+  const step = (to - from) / 24;
+  const at = (k) => from + step * k;
+  const row = (type, k, end, data) => ({
+    id: crypto.randomUUID(), household_id: TEST_HOUSEHOLD, baby_id: baby.id, type, started_at: iso(at(k)), ended_at: end == null ? null : iso(end), data,
+  });
+  const rows = [];
+  for (let k = 1; k < 23; k += 4) {
+    const seg = (sein, a, b) => ({ sein, start: iso(at(k + a)), end: iso(at(k + b)) });
+    rows.push(
+      row('tetee', k, at(k + 0.9), { segments: [seg('G', 0, 0.5), seg('D', 0.5, 0.9)], commentaire: LONG }),
+      row('couche', k + 1, null, { pipi: true, caca: true, couleur: 'marron', consistance: 'grumeleuse', commentaire: LIEN }),
+      row('sommeil', k + 1.1, at(k + 2), { kind: 'sieste', kind_manuel: true, commentaire: LONG }),
+      row('biberon', k + 2, null, { ml: 240, lait: 'infantile', commentaire: LONG }));
+  }
+  rows.push(
+    row('tirage', 3.2, null, { ml: 240, sein: '2', commentaire: LONG }),
+    row('temperature', 3.4, null, { celsius: 38.9, commentaire: LONG }),
+    row('medicament', 3.5, null, { nom: 'Paracétamol en suspension buvable pour nourrisson', dose: 'une dose de 4 kg, à la pipette graduée', commentaire: LONG }),
+    row('rdv', 3.6, null, { categorie: 'pediatre', notes: `${LONG} ${LIEN}` }),
+    row('soin', 3.7, null, { soin: 'cordon', commentaire: LONG }),
+    row('croissance', 3.8, null, { poids_g: 12450, taille_cm: 78.5, perimetre_cm: 46.5, commentaire: LONG }),
+    row('note', 3.9, null, { texte: `${LONG} ${LIEN}`, premiere_fois: false }),
+    row('souvenir', 4, null, { titre: 'Premier grand éclat de rire en regardant Papi & Mamie jouer à coucou', texte: `${LONG} ${LIEN}` }));
+  return rows;
+}
+
+test('journée remplie de saisies longues : aucun écran ne déborde ni ne glisse de côté (iPhone 13, Android 360 px)', async () => {
+  await cleanTestHousehold(env.parent, env.garde);
+  const now = Date.now();
+  const m = midnight();
+  const rows = [...longDay(m - 1440 * MIN, m), ...longDay(m, now)];
+  await restWrite(env.parent, 'POST', 'events', rows);
+  // Ce qui vise une autre saisie, ensuite : un réveil par sommeil, une réponse et une réaction par couche.
+  const about = (type, target, start, end, data) => ({
+    id: crypto.randomUUID(), household_id: TEST_HOUSEHOLD, baby_id: baby.id, type, started_at: iso(start), ended_at: end == null ? null : iso(end), data: { cible: target.id, ...data },
+  });
+  await restWrite(env.parent, 'POST', 'events', rows.flatMap((r) => {
+    const t = Date.parse(r.started_at);
+    if (r.type === 'sommeil') { const d = Date.parse(r.ended_at) - t; return [about('reveil', r, t + d * 0.4, t + d * 0.6, { commentaire: LONG })]; }
+    if (r.type === 'couche') return [about('reponse', r, now, null, { texte: `${LONG} ${LIEN}` }), about('reaction', r, now, null, { emoji: '❤️' })];
+    return [];
+  }));
+  await restWrite(env.parent, 'POST', 'reminders', {
+    id: crypto.randomUUID(), household_id: TEST_HOUSEHOLD, baby_id: baby.id, label: 'Vitamine D et fluor, au moment du premier biberon', dose: 'une goutte, sur la langue ou dans le lait', time_of_day: '00:00', active: true,
+  });
+
+  const android = { ...devices['Pixel 7'], viewport: { width: 360, height: 740 }, screen: { width: 360, height: 740 } };
+  const problems = []; // tout relever d'un coup, plutôt que s'arrêter au premier écran
+  for (const [name, device] of [['iPhone 13', devices['iPhone 13']], ['Android 360', android]]) {
+    const X = await openApp(env, env.parent, name, { device });
+    const p = X.page;
+    const cdp = await X.ctx.newCDPSession(p);
+    const note = (ok, message) => { if (!ok) problems.push(`${name}, ${message}`); };
+    /** Glisse le doigt depuis le milieu de l'écran (vrais événements tactiles) ; rend le défilement du cadre. */
+    const drag = async (frame, dx, dy, y0 = Math.round(p.viewportSize().height / 2)) => {
+      const x0 = Math.round(p.viewportSize().width / 2);
+      const at = (k) => [{ x: x0 + dx * k, y: y0 + dy * k }];
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) });
+      for (let k = 1; k <= 10; k++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(k / 10) });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      return p.evaluate((s) => { const f = document.querySelector(s); return { x: Math.round(f.scrollLeft), y: Math.round(f.scrollTop) }; }, frame);
+    };
+    /** Un écran : rien ne dépasse, et le doigt ne le fait défiler que de haut en bas. */
+    const look = async (ecran, frame) => {
+      await checkLayout(p, `${name}, ${ecran}`).catch((e) => problems.push(e.message.split('\n')[0]));
+      const x = await p.evaluate((s) => getComputedStyle(document.querySelector(s)).overflowX, frame);
+      note(x === 'hidden', `${ecran} : garde-fou absent (overflow-x: ${x})`);
+      const side = await drag(frame, -120, 0);
+      note(side.x === 0, `${ecran} : glisse de ${side.x} px sur le côté`);
+      const tall = await p.evaluate((s) => { const f = document.querySelector(s); return f.scrollHeight - f.clientHeight > 100; }, frame);
+      if (tall) note((await drag(frame, 0, -150)).y > 0, `${ecran} : ne défile plus de haut en bas`);
+    };
+    const back = async () => { await p.click('[data-testid=screen-back]'); await p.waitForSelector('.screen', { state: 'detached' }); };
+    const plus = async (id) => { await p.click('[data-testid=action-plus]'); await p.click(`[data-testid=${id}]`); };
+
+    await p.waitForFunction(() => document.querySelectorAll('[data-testid=anneau-tableau] tr').length > 20, null, { timeout: TIMEOUT });
+    await p.waitForSelector('.banners > *', { timeout: TIMEOUT }); // rappel au libellé long
+    await look('accueil', '#app');
+    for (const [ecran, open, ready] of [
+      ['journée', () => p.click('[data-testid=open-historique]'), '[data-testid=tl-item]'],
+      ['stats', () => p.click('[data-testid=open-stats]'), '[data-testid=qui]'],
+      // .chart-svg : le graphique lui-même (un simple « svg » serait déjà la flèche de retour).
+      ['stats repas', () => p.click('[data-testid=hero]'), '[data-testid=screen-stats-repas] .chart-svg'],
+      ['stats sommeil', () => p.click('[data-testid=sleep]'), '[data-testid=screen-stats-sommeil] .chart-svg'],
+      ['stats couches', () => p.click('[data-testid=last-couche]'), '[data-testid=screen-stats-couches] .chart-svg'],
+      ['santé', () => plus('plus-sante'), '[data-testid=sante-temp]'],
+      ['croissance', async () => { await plus('plus-sante'); await p.click('[data-testid=sante-croissance-courbes]'); }, '[data-testid=courbe-poids] .chart-dot'],
+      ['calendrier', () => p.click('[data-testid=open-calendrier]'), '[data-testid=cal-mois]'],
+      ['journal', () => plus('plus-journal'), '[data-testid=souvenir]'],
+      ['réglages', () => p.click('[data-testid=open-reglages]'), '[data-testid=reg-impression]'],
+      ['page du pédiatre', async () => { await p.click('[data-testid=open-reglages]'); await p.click('[data-testid=reg-impression]'); }, '.pr-table tbody tr'],
+    ]) {
+      await open();
+      await p.waitForSelector(ready, { timeout: TIMEOUT });
+      await look(ecran, '.screen');
+      if (ecran === 'journée') { // la veille : une journée entière
+        await p.click('[data-testid=jour-precedent]');
+        await p.waitForFunction(() => !document.querySelector('.screen [data-ring=maintenant]'), null, { timeout: TIMEOUT });
+        await look('veille', '.screen');
+      }
+      if (ecran === 'page du pédiatre') { // son tableau, lui, glisse au doigt dans son propre cadre
+        const y = await p.evaluate(() => {
+          const s = document.querySelector('.pr-scroll');
+          s.querySelector('table').style.minWidth = '700px'; // plus large que tous les téléphones
+          s.scrollIntoView({ block: 'center' });
+          const r = s.getBoundingClientRect(); return Math.round(r.top + r.height / 2);
+        });
+        note((await drag('.pr-scroll', -120, 0, y)).x > 0, `${ecran} : le tableau ne glisse plus`);
+        note(await p.evaluate(() => document.querySelector('.screen').scrollLeft) === 0, `${ecran} : l'écran glisse avec le tableau`);
+      }
+      await back();
+    }
+    await X.ctx.close();
+  }
+  assert.deepEqual(problems, []);
 });
 
 test('« Cette nuit » : du début à la fin de la nuit, réveils compris (mode nuit, aucun blanc)', async () => {
