@@ -82,20 +82,21 @@ export async function vapid(endpoint, { publicKey, privateKey, subject }, nowMs 
 
 /**
  * Envoie une notification.
- * Topic : une nouvelle notification du même rappel remplace, chez Apple ou Google, celle qui n'a pas
- * encore été remise ; TTL : au-delà, elle est jetée (jamais une vieille nouvelle).
+ * TTL : au-delà, une notification pas encore remise est jetée (jamais une vieille nouvelle).
+ * Jamais d'en-tête Topic : Apple en refuse (400 BadWebPushTopic, 28 déc. 2026), et il ne servirait à
+ * rien, le TTL étant plus court que l'écart entre deux rappels. C'est « tag », dans le message, qui
+ * remplace la notification affichée.
  * @param {{ endpoint: string, p256dh: string, auth: string }} sub
  * @param {object} payload
- * @param {{ ttl: number, topic?: string, keys: object, fetch?: typeof fetch }} opts
+ * @param {{ ttl: number, keys: object, fetch?: typeof fetch }} opts
  * @returns {Promise<{ statut: number|null, detail: string }>} statut null : pas de réponse
  */
-export async function send(sub, payload, { ttl, topic, keys, fetch: call = fetch }) {
+export async function send(sub, payload, { ttl, keys, fetch: call = fetch }) {
   const headers = {
     'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream',
     TTL: String(ttl), Urgency: 'high',
     Authorization: await vapid(sub.endpoint, keys),
   };
-  if (topic) headers.Topic = topic;
   const body = await encrypt(JSON.stringify(payload), sub);
   try {
     const res = await call(sub.endpoint, { method: 'POST', headers, body, redirect: 'manual', signal: AbortSignal.timeout(10_000) });

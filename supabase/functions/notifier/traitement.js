@@ -34,9 +34,6 @@ export function message({ titre, texte = '', tag, ouvrir = '' }) {
   };
 }
 
-/** Topic : 32 caractères au plus, base64url. L'id du rappel ou du RDV, sans tirets, en fait 32. */
-export const topicOf = (tag) => String(tag).replace(/[^A-Za-z0-9]/g, '').slice(-32);
-
 /** VAPID_KEYS = « <publique>.<privée> », en un seul secret : les deux ne peuvent pas être dépareillées. */
 export function readKeys(value) {
   const [publicKey, privateKey] = String(value || '').trim().split('.');
@@ -77,7 +74,7 @@ export function createHandler({ env, fetch: call }) {
     const rows = await taken.json();
     const results = await Promise.all(rows.map(async (r) => {
       // Une ligne qui fait échouer l'envoi (clé illisible) ne doit pas empêcher les autres.
-      const out = await send(r, message(r), { ttl: r.ttl, topic: topicOf(r.tag), keys, fetch: call })
+      const out = await send(r, message(r), { ttl: r.ttl, keys, fetch: call })
         .catch((err) => ({ statut: null, detail: String(err?.message || err) }));
       if (!(out.statut >= 200 && out.statut < 300)) console.warn('envoi', r.envoi, out.statut, out.detail);
       return { envoi: r.envoi, statut: out.statut, endpoint: r.endpoint };
@@ -101,7 +98,7 @@ export function createHandler({ env, fetch: call }) {
     if (!sub) return json(404, { erreur: 'abonnement' });
     const out = await send(sub, message({
       titre: 'Les notifications marchent', texte: 'Essai envoyé depuis ce téléphone', tag: 'essai',
-    }), { ttl: 60, topic: 'essai', keys, fetch: call });
+    }), { ttl: 60, keys, fetch: call });
     if (out.statut === 404 || out.statut === 410) {
       await rest(`push_subscriptions?device_id=eq.${appareil}`, { method: 'DELETE', headers });
       return json(200, { ok: false, erreur: 'expire' });

@@ -3,7 +3,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { b64u, unb64u, jwk, encrypt, vapid, send } from '../supabase/functions/notifier/webpush.js';
-import { createHandler, message, topicOf, readKeys } from '../supabase/functions/notifier/traitement.js';
+import { createHandler, message, readKeys } from '../supabase/functions/notifier/traitement.js';
 
 const P256 = { name: 'ECDH', namedCurve: 'P-256' };
 const RFC = {
@@ -84,17 +84,17 @@ describe('Web Push', () => {
     assert.notEqual(await vapid('https://web.push.apple.com/autre', keys, now + 120_000), header, 'heure suivante : nouveau jeton');
   });
 
-  test('envoi : durée de vie, sujet, urgence ; pas de réponse → statut null, sans exception', async () => {
+  test('envoi : durée de vie, urgence ; pas de réponse → statut null, sans exception', async () => {
     const keys = await vapidKeys();
     const p = await phone();
     const calls = [];
-    const ok = await send(p, { x: 1 }, { ttl: 600, topic: 'abc', keys, fetch: async (url, init) => { calls.push([url, init]); return new Response(null, { status: 201 }); } });
+    const ok = await send(p, { x: 1 }, { ttl: 600, keys, fetch: async (url, init) => { calls.push([url, init]); return new Response(null, { status: 201 }); } });
     assert.deepEqual(ok, { statut: 201, detail: '' });
     const [url, init] = calls[0];
     assert.equal(url, p.endpoint);
     assert.equal(init.method, 'POST');
     assert.equal(init.redirect, 'manual');
-    assert.deepEqual([init.headers.TTL, init.headers.Topic, init.headers.Urgency, init.headers['Content-Encoding']], ['600', 'abc', 'high', 'aes128gcm']);
+    assert.deepEqual([init.headers.TTL, init.headers.Urgency, init.headers['Content-Encoding']], ['600', 'high', 'aes128gcm']);
     const down = await send(p, { x: 1 }, { ttl: 600, keys, fetch: async () => { throw new Error('réseau'); } });
     assert.deepEqual(down, { statut: null, detail: 'réseau' });
   });
@@ -147,7 +147,6 @@ describe('fonction notifier', () => {
     assert.equal(res.status, 200);
     assert.deepEqual(await res.json(), { envois: 3, recus: 1 });
     const toA = w.log.sent.find(([url]) => url === a.endpoint)[1]; // envois simultanés : ordre quelconque
-    assert.equal(toA.headers.Topic, ID.replaceAll('-', ''), 'le même rappel : le même sujet');
     assert.equal(toA.headers.TTL, '600');
     const got = await a.read(toA.body);
     assert.equal(got.web_push, 8030);
@@ -214,6 +213,26 @@ describe('fonction notifier', () => {
     assert.deepEqual(await (await refused.post({ authorization: JWT }, { appareil: ID })).json(), { ok: false, erreur: 'service', statut: 403 });
   });
 
+  // Apple refuse des Topic (400 BadWebPushTopic, essai réel du 28 déc. 2026) : on n'en envoie à personne.
+  test('jamais d\'en-tête Topic, chez aucun service : essai, rappel, rendez-vous ; le tag reste dans le message', async () => {
+    for (const service of ['https://web.push.apple.com/', 'https://fcm.googleapis.com/fcm/send/']) {
+      const p = await phone(service);
+      const essai = await world({ sub: p });
+      await essai.post({ authorization: JWT }, { appareil: ID });
+      const passage = await world({ rows: [row(1, p), row(2, p, { tag: `rdv-${ID}`, titre: 'Demain 10:30 · RDV pédiatre', texte: '', ouvrir: `rdv:${ID}`, ttl: 3600 })] });
+      await passage.post({ 'x-appel-secret': SECRET });
+      const sent = [...essai.log.sent, ...passage.log.sent];
+      assert.equal(sent.length, 3);
+      for (const [url, init] of sent) {
+        assert.ok(url.startsWith(service));
+        assert.equal(new Headers(init.headers).has('topic'), false, url);
+        assert.ok(new Headers(init.headers).has('ttl'));
+      }
+      const tags = await Promise.all(sent.map(async ([, init]) => (await p.read(init.body)).notification.tag));
+      assert.deepEqual(tags.sort(), ['essai', `rappel-${ID}`, `rdv-${ID}`]);
+    }
+  });
+
   test('requête préalable du navigateur (CORS)', async () => {
     const w = await world();
     const res = await w.handler(new Request('https://f.invalid/', { method: 'OPTIONS' }));
@@ -221,9 +240,7 @@ describe('fonction notifier', () => {
     for (const h of ['authorization', 'apikey', 'content-type', 'x-client-info']) assert.ok(res.headers.get('access-control-allow-headers').includes(h));
   });
 
-  test('sujet : 32 caractères ; clés : les deux ou rien ; message sans texte', () => {
-    assert.equal(topicOf(`rdv-${ID}`), ID.replaceAll('-', ''));
-    assert.equal(topicOf(`rappel-${ID}`).length, 32);
+  test('clés : les deux ou rien ; message sans texte', () => {
     assert.equal(readKeys('x'), null);
     assert.equal('body' in message({ titre: 'Demain 10:30 · RDV pédiatre', tag: 'rdv-1' }).notification, false);
   });
