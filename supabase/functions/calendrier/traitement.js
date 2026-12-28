@@ -90,7 +90,7 @@ export function createHandler({ env, fetch: call }) {
   return async (req) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return answer(405, 'Lecture seule.', { Allow: 'GET, HEAD' });
     const token = /\/calendrier\/([0-9a-f]{64})\.ics$/.exec(new URL(req.url).pathname)?.[1];
-    // Adresse mal formée, lien inconnu ou remplacé : la même réponse.
+    // Adresse mal formée, lien inconnu, remplacé, ou d'un compte qui n'est plus parent : la même réponse.
     const unknown = () => answer(404, "Ce lien n'existe pas ou a été remplacé.");
     if (!token) return unknown();
     try {

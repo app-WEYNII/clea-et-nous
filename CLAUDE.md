@@ -116,7 +116,7 @@ Une table `events` unique pour tout ce qui est daté.
   - `deleted_at` null : **suppression douce uniquement**, jamais de DELETE
 - `reminders` : id, household_id, baby_id, label, dose, time_of_day (heure de début), active, repeat_hours (0 à 4, défaut 2 ; 0 : jamais), end_time (défaut 22:00)
 - `push_subscriptions` : un abonnement par compte et par téléphone (`device_id`, créé par l'app). **Parents seulement.** Adresses d'Apple, Google, Mozilla et Microsoft seulement (CHECK).
-- `calendar_links` (v34, **migration proposée, pas encore appliquée**) : un lien d'abonnement par compte et par foyer, **l'empreinte (SHA-256) du jeton seulement**. Clé étrangère vers `household_members` : un membre retiré perd son lien
+- `calendar_links` (v34, **migration proposée, pas encore appliquée**) : un lien d'abonnement par compte et par foyer, **parents seulement**, **l'empreinte (SHA-256) du jeton seulement**. Clé étrangère vers `household_members` : un membre retiré perd son lien
 - `private.push_log` : journal d'envoi, invisible de l'API ; index unique `(device_id, cle)` : jamais deux fois la même notification sur le même téléphone
 
 ### Types d'événements et contenu de `data`
@@ -174,7 +174,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - `push_subscriptions` : chacun ne voit et ne gère que les siens ; s'abonner est réservé aux **parents** (`is_parent`). Un abonnement de garde qui existerait déjà (parent devenu garde) ne reçoit rien. La policy restrictive du 10 déc. 2026 a disparu avec la migration du 28 déc. 2026.
 - `public.push_prendre` et `public.push_resultats` : EXECUTE à `service_role` seulement (l'Edge Function), et refusées sans le secret d'appel.
 
-- `calendar_links` (v34, proposée) : chacun ne voit et ne gère que le sien, tous les rôles ; `public.calendrier_rdv` : EXECUTE à `service_role` seulement (l'Edge Function). `verif_rls` 332 à 377 l'exigent.
+- `calendar_links` (v34, proposée) : chacun ne voit et ne gère que le sien, **tant qu'il est parent** (`is_parent`) ; `public.calendrier_rdv` relit le rôle à chaque appel et n'a d'EXECUTE que pour `service_role` (l'Edge Function). `verif_rls` 332 à 392 l'exigent.
 
 ### Alertes de sécurité Supabase
 - `auth_leaked_password_protection` (WARN) : **acceptée**. La protection contre les mots de passe divulgués (HaveIBeenPwned) n'existe qu'à partir du plan Pro ; l'organisation est sur le plan gratuit. Compensations : l'app ne se connecte que par code ; minimum de 16 caractères (minuscules, majuscules, chiffres) réglé dans le tableau de bord (Auth › Providers › Email) ; les comptes réels n'ont pas de mot de passe connu (voir ci-dessous).
@@ -288,7 +288,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - **« Prochains RDV »** : tous, sans limite ; un tap sélectionne le jour dans la grille.
 - Calculs en dates murales de Paris (changements d'heure) : `monthGrid`, `calendarMarks`, `calendarDay`, `calendarRange`, `daysUntilLabel`… (`tests/calc-calendrier.test.js`) ; e2e : `tests/e2e/calendrier.e2e.mjs`.
 - Aucune migration : lecture de la base locale, et les RDV créés passent par la saisie existante.
-- **« Ajouter à mon agenda »** (bloc D4, `js/ui/agenda.js`) : bouton sous chaque RDV **à venir** du détail du jour, **tous les rôles** (garde comprise, décision du 11 déc. 2026). En premier, l'abonnement à tous les RDV (v34, ci-dessous) ; en secours, ce RDV seul, avec l'annonce du doublon. Pour ce RDV seul, la feuille propose selon le téléphone :
+- **« Ajouter à mon agenda »** (bloc D4, `js/ui/agenda.js`) : bouton sous chaque RDV **à venir** du détail du jour, **tous les rôles** (garde comprise, décision du 11 déc. 2026). Pour les parents, l'abonnement à tous les RDV vient en premier (v34, ci-dessous) et ce RDV seul est en secours, avec l'annonce du doublon ; la garde n'a que le RDV seul. Pour ce RDV seul, la feuille propose selon le téléphone :
   - iPhone : « Ouvrir dans Calendrier » (le .ics en lien `data:text/calendar`) et « Partager le fichier » (`navigator.share`, sinon téléchargement) ;
   - Android : « Agenda du téléphone » (lien `intent:` ACTION_INSERT pré-rempli, avec `browser_fallback_url` vers Google Agenda), « Google Agenda (site) », « Fichier .ics » (l'app Google Agenda n'importe pas les .ics) ;
   - ailleurs : fichier .ics et Google Agenda.
@@ -297,15 +297,16 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
   - **À confirmer sur les vrais téléphones** (Playwright ne peut pas le prouver) : la remise du `data:` à Calendrier sur iPhone (app installée, iOS 26) et l'ouverture de l'agenda par l'`intent:` sur Android. Garder ce qui marche, retirer le reste.
 
 ## Abonnement au calendrier (v34 : `js/abonnement.js`, `js/ui/abonnement.js`, `supabase/functions/calendrier`)
-- **État : préparée, rien n'est en ligne.** Migration proposée : `supabase/migrations/_proposition/20261229_calendrier.sql` ; essai à blanc : `supabase/essais/calendrier_essai_a_blanc.sql` (46 tests), à lancer quand Luc est devant l'écran. Ordre après son go : migration, fonction, `verif_rls`, e2e, push.
-- « S'abonner au calendrier de Cléa » : Réglages (tous les rôles) et « Ajouter à mon agenda ». L'app Calendrier relit toute seule `…/functions/v1/calendrier/<jeton>.ics` : un RDV ajouté, modifié ou supprimé suit, au rythme du téléphone (parfois plusieurs heures).
+- **État : préparée, rien n'est en ligne.** Migration proposée : `supabase/migrations/_proposition/20261229_calendrier.sql` ; essai à blanc : `supabase/essais/calendrier_essai_a_blanc.sql` (61 tests, 0 écart sur la base le 29 déc. 2026). Ordre après le go de Luc : migration, fonction, `verif_rls`, e2e, push.
+- **Parents seulement**, comme les notifications (décision du 29 déc. 2026) : la garde n'a l'abonnement nulle part et le serveur le lui refuse. Le lien d'un compte qui n'est plus parent répond 404 ; ce que son téléphone a déjà téléchargé peut y rester jusqu'à ce que le calendrier y soit supprimé. Redevenu parent, le même lien remarche ; retiré du foyer, non.
+- « S'abonner au calendrier de Cléa » : Réglages et « Ajouter à mon agenda ». L'app Calendrier relit toute seule `…/functions/v1/calendrier/<jeton>.ics` : un RDV ajouté, modifié ou supprimé suit, au rythme du téléphone (parfois plusieurs heures).
 - **Lien secret, un par compte** : 256 bits tirés sur le téléphone (`crypto.getRandomValues`) ; la base n'a que l'empreinte et ne peut pas le redonner. Le téléphone qui l'a créé le garde (`localStorage`, effacé à la déconnexion). Un autre téléphone du même compte le dit et **ne remplace jamais le lien sans confirmation** : « Créer un nouveau lien » arrête l'ancien partout.
 - **Titre et heure seulement**, parce que le lien n'a pas de mot de passe : ni notes, ni prénom, ni auteur. Le format impose en plus un identifiant technique et la date de dernière modification. Calendrier nommé « Clea & Nous ». RDV à venir, et en cours pendant l'heure affichée ; un RDV passé disparaît de l'agenda, pas de l'app.
-- Lien inconnu ou remplacé : 404. Base en panne : 503, **jamais un calendrier vide** (il effacerait les RDV du téléphone).
+- Lien inconnu, remplacé, ou d'un compte qui n'est plus parent : 404. Base en panne : 503, **jamais un calendrier vide** (il effacerait les RDV du téléphone).
 - `verify_jwt` désactivé sur `calendrier` (l'app Calendrier ne sait pas se connecter). Aucun secret à créer. Déployer : les 2 fichiers, `entrypoint_path` `index.js`.
 - **Les journaux de Supabase contiennent l'adresse complète des appels, donc le jeton** : ne jamais les recopier dans un message ni un fichier ; lire `status_code`, pas l'URL.
 - L'alerte 1 h avant est dans le fichier mais le téléphone peut la retirer : ce sont les notifications (v33) qui préviennent.
-- iPhone : lien `webcal:`, sinon « Copier le lien » et ajout à la main (chemin d'Apple pour iOS 26, dit dans la feuille). Android : l'app Google Agenda ne sait pas s'abonner (aide de Google, déc. 2026) ; copier le lien, puis l'ajouter depuis un ordinateur.
+- iPhone : « S'abonner » (lien `webcal:`) et « Copier le lien » (`https:`) **côte à côte**, puis les 4 étapes pour le coller dans Calendrier (libellés de l'assistance Apple pour iOS 26). **Jamais `webcals:`** : d'autres projets signalent qu'iOS le refuse (décision du 29 déc. 2026). Android : l'app Google Agenda ne sait pas s'abonner (aide de Google, déc. 2026) ; copier le lien, puis l'ajouter depuis un ordinateur.
 - **À confirmer sur l'iPhone** : l'ouverture de `webcal:` depuis l'app installée. iOS peut faire sa première requête en `http:` avant la redirection vers `https:` (non vérifiable d'ici) ; le lien copié est en `https:`.
 - Tests : `tests/calendrier-abonnement.test.js`, e2e `abonnement.e2e.mjs`.
 
@@ -370,7 +371,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Voit la photo de Cléa, mais ne peut pas la changer.
 - Ajoute des souvenirs avec photo ; ne modifie que les siens.
 - Pas de notifications (v33 : parents seulement) ; le bandeau de rappel reste.
-- Ni export ni impression ; le bouton rond Réglages n'ouvre que l'abonnement au calendrier (v34) et « Cet appareil » (affichage, déconnexion).
+- Ni export ni impression ; le bouton rond Réglages n'ouvre que « Cet appareil » (affichage, déconnexion). Ni abonnement au calendrier (v34 : parents seulement) ; « Ajouter à mon agenda » reste, un RDV à la fois.
 
 ## PWA
 - `manifest.json` : `name` et `short_name` « Clea & Nous », `lang` « fr », `display` « standalone », `start_url` et `scope` relatifs, couleurs du mode nuit (`#000` : l'écran de lancement ne doit pas éblouir la nuit), icônes 192 / 512 + maskable, `apple-touch-icon` 180 et favicon 32 dans le HTML.

@@ -1,7 +1,8 @@
 // Clea & Nous — réglages.
 // Parents : fiche de Cléa, plage nuit, seuil d'alerte des repas, prénom affiché. Enregistrés
 // directement sur le serveur (réseau requis) : ce sont des réglages rares, pas des saisies.
-// Tout le monde (garde comprise) : l'abonnement au calendrier des RDV ; « Cet appareil » — affichage Auto / Jour / Nuit, déconnexion ; notifications pour les parents.
+// Parents aussi : l'abonnement au calendrier des RDV, les notifications.
+// Tout le monde (garde comprise) : « Cet appareil » — affichage Auto / Jour / Nuit, déconnexion.
 
 import { h } from './dom.js';
 import { icon } from './icons.js';
@@ -73,16 +74,16 @@ export function openReglages(ctx, { onSignOut }) {
   // Tout en bas, pour tous les rôles : dit quelle version tourne vraiment sur ce téléphone.
   const version = h('p', { class: 'app-version', 'data-testid': 'reg-version' }, `Version ${VERSION}`);
 
+  if (!parent) {
+    screen.body.append(device, version);
+    return;
+  }
+
   const calendar = section('Calendrier des rendez-vous',
     h('p', { class: 'field-hint' }, "Tous les rendez-vous à venir dans l'agenda du téléphone, tenus à jour."),
     h('button', {
       type: 'button', class: 'btn btn-neutral btn-wide', 'data-testid': 'reg-abonnement', onclick: () => openSubscription(ctx),
     }, subscriptionTitle(ctx)));
-
-  if (!parent) {
-    screen.body.append(calendar, device, version);
-    return;
-  }
 
   const baby = ctx.babies[0];
   const name = baby?.first_name || 'Bébé';

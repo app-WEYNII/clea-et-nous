@@ -7,6 +7,8 @@
 --      gardée ; le jeton est tiré par le téléphone et n'arrive jamais jusqu'à la base ;
 --   2. calendrier_rdv : la seule fonction que l'Edge Function « calendrier » peut appeler.
 --      Elle rend les RDV à venir : catégorie et heure, jamais les notes.
+-- PARENTS SEULEMENT, comme les notifications : la garde ne crée ni ne voit aucun lien, et le lien
+-- d'un compte qui n'est plus parent ne donne plus rien.
 -- =====================================================================
 
 -- Table occupée : on abandonne vite plutôt que de bloquer les téléphones.
@@ -39,28 +41,29 @@ create or replace trigger calendar_links_before_write
   before insert or update on public.calendar_links
   for each row execute function private.calendar_links_before_write();
 
--- Chacun ne voit et ne gère que le sien ; tous les rôles, comme « Ajouter à mon agenda ».
+-- Chacun ne voit et ne gère que le sien, et seulement tant qu'il est parent de ce foyer.
 alter table public.calendar_links enable row level security;
 revoke all on public.calendar_links from public, anon, authenticated, service_role;
 grant select, insert, update, delete on public.calendar_links to authenticated;
 
 drop policy if exists calendar_links_select on public.calendar_links;
 create policy calendar_links_select on public.calendar_links
-  for select to authenticated using (user_id = (select auth.uid()));
+  for select to authenticated using (user_id = (select auth.uid()) and private.is_parent(household_id));
 drop policy if exists calendar_links_insert on public.calendar_links;
 create policy calendar_links_insert on public.calendar_links
   for insert to authenticated
-  with check (user_id = (select auth.uid()) and private.is_member(household_id));
+  with check (user_id = (select auth.uid()) and private.is_parent(household_id));
 drop policy if exists calendar_links_update on public.calendar_links;
 create policy calendar_links_update on public.calendar_links
   for update to authenticated
-  using (user_id = (select auth.uid()))
-  with check (user_id = (select auth.uid()) and private.is_member(household_id));
+  using (user_id = (select auth.uid()) and private.is_parent(household_id))
+  with check (user_id = (select auth.uid()) and private.is_parent(household_id));
 drop policy if exists calendar_links_delete on public.calendar_links;
 create policy calendar_links_delete on public.calendar_links
-  for delete to authenticated using (user_id = (select auth.uid()));
+  for delete to authenticated using (user_id = (select auth.uid()) and private.is_parent(household_id));
 
--- 2. Les RDV du foyer pour cette empreinte. null : lien inconnu ou remplacé ; [] : aucun RDV à venir.
+-- 2. Les RDV du foyer pour cette empreinte. null : lien inconnu, remplacé, ou d'un compte
+--    qui n'est plus parent (le rôle est relu à chaque appel) ; [] : aucun RDV à venir.
 --    La différence compte : un calendrier vide effacerait les RDV du téléphone.
 --    Un RDV reste une heure après son début : c'est la durée affichée dans le calendrier.
 --    Rien d'autre que ces quatre valeurs : ni notes, ni commentaire, ni auteur, ni prénom.
@@ -81,6 +84,8 @@ as $$
        and e.deleted_at is null
        and e.started_at > now() - interval '1 hour')
     from public.calendar_links l
+    join public.household_members m
+      on m.household_id = l.household_id and m.user_id = l.user_id and m.role = 'parent'
    where l.token_hash = p_empreinte
 $$;
 revoke all on function public.calendrier_rdv(text) from public, anon, authenticated;

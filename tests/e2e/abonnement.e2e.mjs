@@ -1,5 +1,6 @@
 // Clea & Nous — v34 : s'abonner au calendrier des RDV. Foyer « TEST e2e » uniquement (calendrier-simule.mjs).
 // A et B : le parent, sur iPhone 13 et Pixel 7 (le même compte) ; G : garde, Pixel 7.
+// - parents seulement : la garde n'a l'abonnement nulle part, le serveur le lui refuse ; un seul RDV reste pour tous ;
 // - Réglages et « Ajouter à mon agenda » ouvrent la même feuille ; le lien est créé une seule fois ;
 // - le fichier lu à cette adresse : les RDV à venir, titre et heure seulement ; il suit les changements ;
 // - nouveau lien : l'ancien ne donne plus rien ; autre téléphone du même compte ; un lien par compte ;
@@ -12,7 +13,7 @@ import {
   setup, openApp, cleanTestHousehold, rest, restWrite, devices, checkLayout, checkNoWhite, waitRealtime,
   TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
-import { calendarServer } from './calendrier-simule.mjs';
+import { calendarServer, SIMULE } from './calendrier-simule.mjs';
 
 let env, A, B, G, babyId, origin;
 const cal = calendarServer(() => env.parent);
@@ -36,6 +37,13 @@ const openFromSettings = async (page) => {
   await page.click('[data-testid=open-reglages]');
   await page.click('[data-testid=reg-abonnement]');
   await page.waitForSelector(SHEET);
+};
+/** Accueil → calendrier → « Ajouter à mon agenda » du RDV. */
+const openAgenda = async (page) => {
+  await page.click('[data-testid=open-calendrier]');
+  await page.click(`[data-testid=cal-prochain][data-id="${RDV}"] button`);
+  await page.click(`[data-testid=cal-rdv][data-id="${RDV}"] [data-testid=agenda-ajouter]`);
+  await page.waitForSelector('[data-testid=sheet-agenda]');
 };
 /** Adresse https du lien « S'abonner dans Calendrier ». */
 const linkOf = async (page) => {
@@ -84,11 +92,25 @@ test('Réglages (iPhone) : le lien est créé, une seule fois ; le serveur n\'en
   assert.match(said, /S'abonner au calendrier de Bébé test/);
   assert.match(said, /jamais les notes/);
   assert.match(said, /en double/);
-  assert.match(said, /Alerte 1 h avant : pas garantie, compte plutôt sur les notifications/);
+  assert.match(said, /Alerte non garantie : garde les notifications/);
   assert.equal(said.includes(tokenOf(link)), false, 'le lien n\'est pas affiché');
+  // « S'abonner » et « Copier le lien » côte à côte, de la même taille ; puis les étapes pour le coller.
+  const [open, copy] = await p.$$eval('[data-testid=abo-ouvrir], [data-testid=abo-copier]', (els) => els.map((el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); }));
+  assert.deepEqual([copy[1], copy[2], copy[3]], [open[1], open[2], open[3]]);
+  assert.ok(copy[0] >= open[0] + open[2], 'à droite de « S\'abonner »');
+  assert.equal(await text(p, '[data-testid=abo-copier] .agenda-label'), 'Copier le lien');
+  const etapes = (await p.locator('[data-testid=abo-etapes] li').allTextContents()).map((t) => t.replace(/\u00a0/g, ' '));
+  assert.equal(etapes.length, 4);
+  for (const [i, mot] of [/Nouv\. calendrier/, /Ajouter un calendrier avec abonnement/, /Colle le lien/, /iCloud/].entries()) assert.match(etapes[i], mot);
   await checkLayout(p, 'abonnement (iPhone 13)');
-  assert.ok(await p.$eval(SHEET, (el) => el.scrollHeight <= el.clientHeight + 1), 'tout tient sans faire défiler');
   await p.screenshot({ path: `${SHOTS}iphone-13-jour-abonnement.png`, animations: 'disabled' });
+  const trop = await p.$eval(SHEET, (el) => el.scrollHeight - el.clientHeight);
+  assert.ok(trop <= 1, `tout tient sans faire défiler (${trop} px de trop)`);
+  // Le lien copié : la même adresse, en https.
+  await p.evaluate(() => { window.__copie = null; navigator.clipboard.writeText = async (t) => { window.__copie = t; }; });
+  await p.click('[data-testid=abo-copier]');
+  await p.waitForSelector('[data-testid=abo-statut][data-kind=ok]');
+  assert.equal(await p.evaluate(() => window.__copie), link);
   await close(p);
   await p.click('[data-testid=reg-abonnement]');
   await waitState(p, 'ici');
@@ -111,64 +133,42 @@ test('le calendrier : RDV à venir, titre et heure seulement ; il suit un ajout,
   assert.deepEqual(events(await read()).map((e) => e.id), [RDV]);
 });
 
-test('« Ajouter à mon agenda » : l\'abonnement en premier, le RDV seul en secours, doublon annoncé', async () => {
-  for (const [x, single] of [[A, 'agenda-ios'], [G, 'agenda-android']]) {
-    const p = x.page;
-    await p.click('[data-testid=open-calendrier]');
-    await p.click(`[data-testid=cal-prochain][data-id="${RDV}"] button`);
-    await p.click(`[data-testid=cal-rdv][data-id="${RDV}"] [data-testid=agenda-ajouter]`);
-    await p.waitForSelector('[data-testid=sheet-agenda]');
-    const order = await p.$$eval('[data-testid=sheet-agenda] .agenda-opt', (els) => els.map((el) => [el.dataset.testid, el.classList.contains('agenda-opt-strong')]));
-    assert.deepEqual(order.slice(0, 2), [['agenda-abonnement', true], [single, false]]);
-    assert.match(await text(p, '[data-testid=sheet-agenda]'), /en double avec l'abonnement/);
-    await checkLayout(p, `agenda (${single})`);
-  }
-  await A.page.screenshot({ path: `${SHOTS}iphone-13-jour-agenda-abonnement.png`, animations: 'disabled' });
-  await A.page.click('[data-testid=agenda-abonnement]');
-  await waitState(A.page, 'ici');
-  assert.equal(await linkOf(A.page), link, 'le même lien que depuis les réglages');
-  await close(A.page);
-});
-
-test('garde (Android) : son propre lien, à copier pour Google Agenda ; celui du parent continue', async () => {
-  const p = G.page;
+test('« Ajouter à mon agenda » (parent) : l\'abonnement en premier, le RDV seul en secours, doublon annoncé', async () => {
+  const p = A.page;
+  await openAgenda(p);
+  const order = await p.$$eval('[data-testid=sheet-agenda] .agenda-opt', (els) => els.map((el) => [el.dataset.testid, el.classList.contains('agenda-opt-strong')]));
+  assert.deepEqual(order, [['agenda-abonnement', true], ['agenda-ios', false], ['agenda-fichier', false]]);
+  assert.match(await text(p, '[data-testid=sheet-agenda]'), /en double avec l'abonnement/);
+  await checkLayout(p, 'agenda (iPhone 13)');
+  await p.screenshot({ path: `${SHOTS}iphone-13-jour-agenda-abonnement.png`, animations: 'disabled' });
   await p.click('[data-testid=agenda-abonnement]');
   await waitState(p, 'ici');
-  assert.equal(await p.locator('[data-testid=abo-ouvrir]').count(), 0);
-  const said = await text(p);
-  assert.match(said, /Autres agendas › \+ › À partir de l'URL/);
-  assert.match(said, /ne permet pas de s'abonner depuis le téléphone/);
-  assert.doesNotMatch(said, /notifications/, 'la garde n\'en a pas');
-  await checkLayout(p, 'abonnement (Pixel 7, garde)');
-  await p.screenshot({ path: `${SHOTS}pixel-7-jour-abonnement-garde.png`, animations: 'disabled' });
-  await p.click('[data-testid=abo-copier]');
-  await p.waitForSelector('[data-testid=abo-statut][data-kind=ok]');
-  const copied = await p.evaluate(() => navigator.clipboard.readText());
-  assert.match(copied, /^https:\/\/.*\/calendrier\/[0-9a-f]{64}\.ics$/);
-  assert.notEqual(copied, link);
-  assert.deepEqual(events((await cal.read(copied)).text).map((e) => e.id), [RDV]);
-  assert.equal((await cal.read(link)).status, 200);
+  assert.equal(await linkOf(p), link, 'le même lien que depuis les réglages');
   await close(p);
-  // Aussi dans ses réglages.
-  await p.click('[data-testid=screen-back]');
-  await openFromSettings(p);
-  await waitState(p, 'ici');
-  await close(p);
-  await p.click('[data-testid=screen-back]');
 });
 
-test('presse-papiers refusé : le lien s\'affiche, à copier à la main', async () => {
+test('garde : « Ajouter à mon agenda » pour un seul RDV ; ni abonnement, ni lien, nulle part', async () => {
   const p = G.page;
-  await openFromSettings(p);
-  await waitState(p, 'ici');
-  await p.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('non'); }; });
-  await p.click('[data-testid=abo-copier]');
-  await p.click('[data-testid=abo-copier]');
-  assert.equal(await p.locator('[data-testid=abo-lien]').count(), 1);
-  assert.match(await p.inputValue('[data-testid=abo-lien]'), /^https:\/\/.*\.ics$/);
-  await checkLayout(p, 'lien affiché');
-  await close(p);
+  await openAgenda(p);
+  assert.deepEqual(await p.$$eval('[data-testid=sheet-agenda] .agenda-opt', (els) => els.map((el) => el.dataset.testid)), ['agenda-android', 'agenda-google', 'agenda-fichier']);
+  assert.doesNotMatch(await text(p, '[data-testid=sheet-agenda]'), /abonne|Ou seulement|en double/i);
+  await checkLayout(p, 'agenda (Pixel 7, garde)');
+  await p.screenshot({ path: `${SHOTS}pixel-7-jour-agenda-garde.png`, animations: 'disabled' });
+  await p.click('[data-testid=sheet-agenda] .sheet-close');
   await p.click('[data-testid=screen-back]');
+  await p.click('[data-testid=open-reglages]');
+  await p.waitForSelector('[data-testid=signout]');
+  assert.equal(await p.locator('[data-testid=reg-abonnement]').count(), 0);
+  assert.doesNotMatch(await text(p, '[data-testid=screen-reglages]'), /abonner|Calendrier des rendez-vous/i);
+  await p.click('[data-testid=screen-back]');
+  assert.equal(await p.evaluate(() => localStorage.getItem('clea-et-nous-calendrier')), null);
+  // Même en passant par-dessus l'app, le serveur refuse (vrais droits : après la migration seulement).
+  if (!SIMULE) {
+    await assert.rejects(restWrite(env.garde, 'POST', 'calendar_links', {
+      household_id: TEST_HOUSEHOLD, user_id: env.garde.user.id, token_hash: sha(randomUUID()),
+    }), /→ 403 .*42501/);
+    assert.deepEqual(await rest(env.garde, 'calendar_links?select=token_hash'), []);
+  }
 });
 
 test('autre téléphone du même compte : rien n\'est remplacé sans le demander ; nouveau lien, l\'ancien s\'arrête', async () => {
@@ -183,21 +183,56 @@ test('autre téléphone du même compte : rien n\'est remplacé sans le demander
   await p.click('[data-testid=abo-nouveau]'); // confirmation acceptée (openApp)
   await waitState(p, 'ici');
   assert.match(await text(p, '[data-testid=abo-statut]'), /se réabonner/);
+  // Android : copier le lien, à ajouter depuis un ordinateur.
+  assert.equal(await p.locator('[data-testid=abo-ouvrir]').count(), 0);
+  const said = await text(p);
+  assert.match(said, /Autres agendas › \+ › À partir de l'URL/);
+  assert.match(said, /ne permet pas de s'abonner depuis le téléphone/);
+  await checkLayout(p, 'abonnement (Pixel 7)');
+  await p.screenshot({ path: `${SHOTS}pixel-7-jour-abonnement.png`, animations: 'disabled' });
   await p.click('[data-testid=abo-copier]');
   await p.waitForFunction(() => document.querySelector('[data-testid=abo-statut]').textContent === 'Lien copié.');
   const next = await p.evaluate(() => navigator.clipboard.readText());
+  assert.match(next, /^https:\/\/.*\/calendrier\/[0-9a-f]{64}\.ics$/);
   assert.notEqual(next, link);
   const old = await cal.read(link);
   assert.equal(old.status, 404);
   assert.doesNotMatch(old.text, /VCALENDAR/);
   assert.equal((await cal.read(next)).status, 200);
   await close(p);
+  await p.click('[data-testid=screen-back]');
 
   // Le premier téléphone le voit, et ne propose plus son lien mort.
   await A.page.click('[data-testid=screen-back]');
   await openFromSettings(A.page);
   await waitState(A.page, 'ailleurs');
   assert.equal(await A.page.locator('[data-testid=abo-ouvrir]').count(), 0);
+});
+
+test('presse-papiers refusé : le lien s\'affiche, à copier à la main', async () => {
+  const p = B.page;
+  await openFromSettings(p);
+  await waitState(p, 'ici');
+  await p.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('non'); }; });
+  await p.click('[data-testid=abo-copier]');
+  await p.click('[data-testid=abo-copier]');
+  assert.equal(await p.locator('[data-testid=abo-lien]').count(), 1);
+  assert.match(await p.inputValue('[data-testid=abo-lien]'), /^https:\/\/.*\.ics$/);
+  await checkLayout(p, 'lien affiché');
+  await close(p);
+  await p.click('[data-testid=screen-back]');
+});
+
+test('nuit : aucun blanc', async () => {
+  const N = await openApp(env, env.parent, 'N', { device: devices['iPhone 13'], theme: 'nuit', prepare: cal.prepare });
+  await openFromSettings(N.page);
+  await waitState(N.page, 'ailleurs');
+  await checkNoWhite(N.page, 'abonnement (autre téléphone)');
+  await N.page.click('[data-testid=abo-nouveau]');
+  await waitState(N.page, 'ici');
+  await checkNoWhite(N.page, 'abonnement');
+  await N.page.screenshot({ path: `${SHOTS}iphone-13-nuit-abonnement.png`, animations: 'disabled' });
+  await N.ctx.close();
 });
 
 test('nouveau lien : refuser la confirmation ne change rien ; réponse perdue : le bon lien est retrouvé', async () => {
@@ -225,18 +260,6 @@ test('nouveau lien : refuser la confirmation ne change rien ; réponse perdue : 
   assert.notEqual(sha(tokenOf(link)), before);
   await close(p);
   await p.click('[data-testid=screen-back]');
-});
-
-test('nuit : aucun blanc', async () => {
-  const N = await openApp(env, env.garde, 'N', { device: devices['iPhone 13'], theme: 'nuit', prepare: cal.prepare });
-  await openFromSettings(N.page);
-  await waitState(N.page, 'ailleurs');
-  await checkNoWhite(N.page, 'abonnement (autre téléphone)');
-  await N.page.click('[data-testid=abo-nouveau]');
-  await waitState(N.page, 'ici');
-  await checkNoWhite(N.page, 'abonnement');
-  await N.page.screenshot({ path: `${SHOTS}iphone-13-nuit-abonnement.png`, animations: 'disabled' });
-  await N.ctx.close();
 });
 
 test('déconnexion : ce téléphone oublie le lien ; l\'abonnement déjà fait continue', async () => {

@@ -1,6 +1,8 @@
 // Clea & Nous — « S'abonner au calendrier de Cléa » (v34) : tous les RDV à venir dans l'agenda du
-// téléphone, tenus à jour. Le lien lui-même est dans js/abonnement.js. Tous les rôles.
-// - iPhone : un lien webcal:, l'app Calendrier propose de s'abonner ; à défaut, copier le lien ;
+// téléphone, tenus à jour. Le lien lui-même est dans js/abonnement.js.
+// Parents seulement, comme les notifications : la garde n'a pas l'entrée, et le serveur refuse son lien.
+// - iPhone : un lien webcal:, l'app Calendrier propose de s'abonner ; juste à côté, copier le lien (https),
+//   avec les étapes pour le coller dans Calendrier (assistance Apple, iOS 26) ;
 // - Android : l'app Google Agenda ne sait pas s'abonner (aide de Google, déc. 2026) : copier le lien,
 //   puis l'ajouter depuis un ordinateur.
 
@@ -20,7 +22,7 @@ export function choice({ testid, iconName, label, hint, strong = false, run, hre
     class: `agenda-opt${strong ? ' agenda-opt-strong' : ''}`, 'data-testid': testid,
   },
   h('span', { class: 'agenda-ico' }, icon(iconName, 22)),
-  h('span', { class: 'agenda-txt' }, h('span', { class: 'agenda-label' }, label), h('span', { class: 'agenda-hint' }, nb(hint))));
+  h('span', { class: 'agenda-txt' }, h('span', { class: 'agenda-label' }, label), hint ? h('span', { class: 'agenda-hint' }, nb(hint)) : null));
 }
 
 export const subscriptionTitle = (ctx) => `S'abonner au calendrier de ${babyName(ctx)}`;
@@ -29,6 +31,8 @@ const dayFmt = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', day:
 /** Espaces insécables devant « : » et autour des guillemets : jamais seuls en début de ligne. */
 const nb = (text) => text.replace(/ ([:»])/g, '\u00a0$1').replace(/« /g, '«\u00a0');
 const note = (text) => h('p', { class: 'sheet-note' }, nb(text));
+const steps = (title, ...list) => h('div', { class: 'abo-etapes', 'data-testid': 'abo-etapes' },
+  h('p', { class: 'abo-etapes-titre' }, nb(title)), h('ol', {}, ...list.map((t) => h('li', {}, nb(t)))));
 const notes = (...list) => h('ul', { class: 'abo-notes' }, ...list.map((t) => h('li', {}, nb(t))));
 
 /** Ouvre la feuille d'abonnement ; crée le lien de ce compte s'il n'en a pas encore. */
@@ -67,12 +71,16 @@ export function openSubscription(ctx) {
         note("L'application Google Agenda ne permet pas de s'abonner depuis le téléphone. Une fois ajouté sur l'ordinateur, le calendrier y apparaît.")];
     }
     return [
-      choice({
-        testid: 'abo-ouvrir', iconName: 'agenda', label: "S'abonner dans Calendrier", strong: true, href: webcalUrl(token),
-        hint: isIOS() ? "L'iPhone propose d'ajouter le calendrier « Clea & Nous »." : "Ouvre l'agenda de l'ordinateur.",
-      }),
-      copyChoice(isIOS() ? "Si rien ne s'ouvre. Dans Calendrier : Calendriers › Nouv. calendrier › Ajouter un calendrier avec abonnement."
-        : "Pour Google Agenda : Autres agendas › + › À partir de l'URL."),
+      h('div', { class: 'agenda-paire' },
+        choice({ testid: 'abo-ouvrir', iconName: 'agenda', label: "S'abonner", hint: 'Ouvre Calendrier', strong: true, href: webcalUrl(token) }),
+        copyChoice('À coller soi-même')),
+      isIOS()
+        ? steps('Pour coller le lien, dans Calendrier :',
+          'Touche Calendriers, puis Nouv. calendrier.',
+          '« Ajouter un calendrier avec abonnement ».',
+          "Colle le lien, puis touche S'abonner.",
+          'Compte : choisis iCloud, puis touche Terminé.')
+        : note("Pour Google Agenda : copie le lien, puis Autres agendas › + › À partir de l'URL."),
     ];
   }
 
@@ -91,9 +99,9 @@ export function openSubscription(ctx) {
     main.replaceChildren(
       ...choices(link.token),
       notes(
-        "Un changement dans l'app suit dans l'agenda, parfois après plusieurs heures.",
-        "Un RDV déjà ajouté seul à l'agenda y sera en double : supprime l'ancien.",
-        `Alerte 1 h avant : pas garantie${ctx.role === 'parent' ? ", compte plutôt sur les notifications de l'app" : ''}.`,
+        "Un changement suit, parfois après plusieurs heures.",
+        "RDV déjà ajouté seul : en double, supprime l'ancien.",
+        "Alerte non garantie : garde les notifications.",
         "Lien sans mot de passe : garde-le pour toi. Il montre le titre et l'heure, jamais les notes.",
       ),
       renew());

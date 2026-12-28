@@ -1,6 +1,7 @@
 // Clea & Nous — abonnement au calendrier des RDV (v34) : le lien secret de ce compte.
 // L'app Calendrier du téléphone relit toute seule une adresse servie par la fonction « calendrier »
 // (supabase/functions/calendrier) : les RDV à venir, titre et heure seulement.
+// - parents seulement (règles du serveur) : le lien d'un compte qui n'est plus parent ne donne plus rien ;
 // - un lien par compte ; le jeton est tiré ici, le serveur n'en garde que l'empreinte (SHA-256) : il ne
 //   peut donc pas le redonner. Le téléphone qui l'a créé le garde, jusqu'à la déconnexion ;
 // - en créer un nouveau remplace l'empreinte : l'ancien lien ne donne plus rien.
@@ -25,7 +26,10 @@ function kept(ctx) {
 /** Erreur du serveur, ou pas de réseau (status 0). */
 const failure = ({ error, status }) => new Error(status ? `Refusé par le serveur : ${error.message}` : 'Pas de connexion : réessaie avec du réseau.');
 
-/** Adresse du calendrier. https : à copier ; webcal : l'iPhone propose directement de s'abonner. */
+/**
+ * Adresse du calendrier. https : à copier ; webcal : l'iPhone propose directement de s'abonner.
+ * Pas webcals: : d'autres projets signalent qu'iOS le refuse (décision de Luc, 29 déc. 2026).
+ */
 export const feedUrl = (token) => `${SUPABASE_URL}/functions/v1/calendrier/${token}.ics`;
 export const webcalUrl = (token) => feedUrl(token).replace(/^https:/, 'webcal:');
 

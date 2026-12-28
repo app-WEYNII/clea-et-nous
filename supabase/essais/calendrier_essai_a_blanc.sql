@@ -1,8 +1,8 @@
 -- =====================================================================
 -- Essai à blanc de 20261229_calendrier.sql (généré depuis ce fichier).
--- Un seul bloc DO : migration + deux foyers de TEST + 46 tests, puis une exception VOLONTAIRE qui
+-- Un seul bloc DO : migration + deux foyers de TEST + 61 tests, puis une exception VOLONTAIRE qui
 -- renvoie les résultats et annule TOUT (ni table, ni fonction, ni foyer, ni compte ne reste).
--- PAS ENCORE EXÉCUTÉ sur la base : attend que Luc soit devant l'écran.
+-- Exécuté le 29 déc. 2026 sur la base (Luc devant l'écran) : 61 tests, 0 écart, rien n'est resté.
 -- =====================================================================
 do $essai$
 declare
@@ -22,6 +22,8 @@ begin
 --      gardée ; le jeton est tiré par le téléphone et n'arrive jamais jusqu'à la base ;
 --   2. calendrier_rdv : la seule fonction que l'Edge Function « calendrier » peut appeler.
 --      Elle rend les RDV à venir : catégorie et heure, jamais les notes.
+-- PARENTS SEULEMENT, comme les notifications : la garde ne crée ni ne voit aucun lien, et le lien
+-- d'un compte qui n'est plus parent ne donne plus rien.
 -- =====================================================================
 
 -- Table occupée : on abandonne vite plutôt que de bloquer les téléphones.
@@ -54,28 +56,29 @@ create or replace trigger calendar_links_before_write
   before insert or update on public.calendar_links
   for each row execute function private.calendar_links_before_write();
 
--- Chacun ne voit et ne gère que le sien ; tous les rôles, comme « Ajouter à mon agenda ».
+-- Chacun ne voit et ne gère que le sien, et seulement tant qu'il est parent de ce foyer.
 alter table public.calendar_links enable row level security;
 revoke all on public.calendar_links from public, anon, authenticated, service_role;
 grant select, insert, update, delete on public.calendar_links to authenticated;
 
 drop policy if exists calendar_links_select on public.calendar_links;
 create policy calendar_links_select on public.calendar_links
-  for select to authenticated using (user_id = (select auth.uid()));
+  for select to authenticated using (user_id = (select auth.uid()) and private.is_parent(household_id));
 drop policy if exists calendar_links_insert on public.calendar_links;
 create policy calendar_links_insert on public.calendar_links
   for insert to authenticated
-  with check (user_id = (select auth.uid()) and private.is_member(household_id));
+  with check (user_id = (select auth.uid()) and private.is_parent(household_id));
 drop policy if exists calendar_links_update on public.calendar_links;
 create policy calendar_links_update on public.calendar_links
   for update to authenticated
-  using (user_id = (select auth.uid()))
-  with check (user_id = (select auth.uid()) and private.is_member(household_id));
+  using (user_id = (select auth.uid()) and private.is_parent(household_id))
+  with check (user_id = (select auth.uid()) and private.is_parent(household_id));
 drop policy if exists calendar_links_delete on public.calendar_links;
 create policy calendar_links_delete on public.calendar_links
-  for delete to authenticated using (user_id = (select auth.uid()));
+  for delete to authenticated using (user_id = (select auth.uid()) and private.is_parent(household_id));
 
--- 2. Les RDV du foyer pour cette empreinte. null : lien inconnu ou remplacé ; [] : aucun RDV à venir.
+-- 2. Les RDV du foyer pour cette empreinte. null : lien inconnu, remplacé, ou d'un compte
+--    qui n'est plus parent (le rôle est relu à chaque appel) ; [] : aucun RDV à venir.
 --    La différence compte : un calendrier vide effacerait les RDV du téléphone.
 --    Un RDV reste une heure après son début : c'est la durée affichée dans le calendrier.
 --    Rien d'autre que ces quatre valeurs : ni notes, ni commentaire, ni auteur, ni prénom.
@@ -96,6 +99,8 @@ as $$
        and e.deleted_at is null
        and e.started_at > now() - interval '1 hour')
     from public.calendar_links l
+    join public.household_members m
+      on m.household_id = l.household_id and m.user_id = l.user_id and m.role = 'parent'
    where l.token_hash = p_empreinte
 $$;
 revoke all on function public.calendrier_rdv(text) from public, anon, authenticated;
@@ -117,20 +122,27 @@ grant execute on function public.calendrier_rdv(text) to service_role;
   -- #F : ce que la fonction reçoit pour cette empreinte ; #V : ce qui a été lu ; #I : les RDV lus.
   foreach t slice 1 in array array[
     ['P', 'Parent : créer son lien', '#L P|{h1}', $q$select token_hash = '{h1}' from public.calendar_links where user_id = '{P}'$q$, 'true'],
-    ['G', 'Garde : créer le sien', '#L G|{h2}', $q$select count(*)::text from public.calendar_links where household_id = '{hh}'$q$, '2'],
+    ['G', 'Garde : créer un lien', '#L G|{h2}', '', 'refusé (42501)'],
+    ['G', 'Garde : créer un lien, écriture directe', $q$insert into public.calendar_links (household_id, user_id, token_hash) values ('{hh}', '{G}', '{h2}')$q$, '', 'refusé (42501)'],
+    ['G', 'Garde : voir un lien', '#N', '#V', '0'],
+    ['G', 'Garde : créer au nom du parent', '#L P|{h4}', '', 'refusé (42501)'],
+    ['P', '(la garde devient parent)', $q$update public.household_members set role = 'parent' where household_id = '{hh}' and user_id = '{G}'$q$, $q$select role from public.household_members where household_id = '{hh}' and user_id = '{G}'$q$, 'parent'],
+    ['G', '2e parent : créer le sien', '#L G|{h2}', $q$select count(*)::text from public.calendar_links where household_id = '{hh}'$q$, '2'],
     ['O', 'Parent d''un autre foyer : créer le sien, dans son foyer', $q$insert into public.calendar_links (household_id, token_hash) values ('{hh2}', '{h3}')$q$, $q$select user_id = '{O}' from public.calendar_links where household_id = '{hh2}'$q$, 'true'],
     ['P', 'Parent : ne voit que le sien', '#N', '#V', '1'],
-    ['G', 'Garde : ne voit que le sien', '#N', '#V', '1'],
+    ['G', '2e parent : ne voit que le sien', '#N', '#V', '1'],
     ['O', 'Autre foyer : ne voit que le sien', '#N', '#V', '1'],
     ['A', 'Sans connexion : lire', '#N', '', 'refusé (42501)'],
     ['A', 'Sans connexion : créer', '#L P|{h4}', '', 'refusé (42501)'],
-    ['G', 'Garde : créer au nom du parent', '#L P|{h4}', '', 'refusé (42501)'],
+    ['G', '2e parent : créer au nom de l''autre', '#L P|{h4}', '', 'refusé (42501)'],
     ['O', 'Hors foyer : créer un lien vers ce foyer', '#L O|{h4}', '', 'refusé (42501)'],
+    ['O', 'Hors foyer : la même, écriture directe', $q$insert into public.calendar_links (household_id, user_id, token_hash) values ('{hh}', '{O}', '{h4}')$q$, '', 'refusé (42501)'],
     ['O', 'Hors foyer : déplacer son lien vers ce foyer', $q$update public.calendar_links set household_id = '{hh}' where user_id = '{O}'$q$, '', 'refusé (42501)'],
-    ['G', 'Garde : changer le lien du parent', $q$update public.calendar_links set token_hash = '{h4}' where user_id = '{P}'$q$, $q$select token_hash = '{h1}' from public.calendar_links where user_id = '{P}'$q$, 'true'],
-    ['G', 'Garde : donner le sien au parent', $q$update public.calendar_links set user_id = '{P}' where user_id = '{G}'$q$, '', 'refusé (42501)'],
-    ['G', 'Garde : tout supprimer, sans filtre : le sien seulement', 'delete from public.calendar_links', $q$select string_agg(token_hash, ' ' order by token_hash) = '{h1} {h3}' from public.calendar_links where household_id in ('{hh}', '{hh2}')$q$, 'true'],
-    ['G', '(lien de la garde recréé)', '#L G|{h2}', '', 'accepté'],
+    ['G', '2e parent : changer le lien de l''autre', $q$update public.calendar_links set token_hash = '{h4}' where user_id = '{P}'$q$, $q$select token_hash = '{h1}' from public.calendar_links where user_id = '{P}'$q$, 'true'],
+    ['G', '2e parent : donner le sien à l''autre', $q$update public.calendar_links set user_id = '{P}' where user_id = '{G}'$q$, '', 'refusé (42501)'],
+    ['G', '2e parent : tout changer, sans filtre : le sien seulement', $q$update public.calendar_links set token_hash = '{h5}'$q$, $q$select string_agg(token_hash, ' ' order by token_hash) = '{h1} {h3} {h5}' from public.calendar_links where household_id in ('{hh}', '{hh2}')$q$, 'true'],
+    ['G', '2e parent : tout supprimer, sans filtre : le sien seulement', 'delete from public.calendar_links', $q$select string_agg(token_hash, ' ' order by token_hash) = '{h1} {h3}' from public.calendar_links where household_id in ('{hh}', '{hh2}')$q$, 'true'],
+    ['G', '(lien du 2e parent recréé)', '#L G|{h2}', '', 'accepté'],
     ['P', 'Empreinte trop courte', $q$update public.calendar_links set token_hash = repeat('a', 63) where user_id = '{P}'$q$, '', 'refusé (23514)'],
     ['P', 'Empreinte en majuscules', $q$update public.calendar_links set token_hash = repeat('A', 64) where user_id = '{P}'$q$, '', 'refusé (23514)'],
     ['P', 'Empreinte vide (null)', $q$update public.calendar_links set token_hash = null where user_id = '{P}'$q$, '', 'refusé (23502)'],
@@ -148,7 +160,7 @@ grant execute on function public.calendrier_rdv(text) to service_role;
       ('{e5}', '{hh}', '{b}', 'couche', now(), '{"pipi":true,"caca":false}', '{P}'),
       ('{e6}', '{hh2}', '{b2}', 'rdv', now() + interval '2 days', '{"categorie":"vaccin","notes":"SECRET"}', '{O}')$q$, '', 'accepté'],
     ['V', 'Lien du parent : RDV en cours et à venir, dans l''ordre', '#F h1', '#I', 'pmi, autre, pediatre'],
-    ['V', 'Lien de la garde : les mêmes', '#F h2', '#I', 'pmi, autre, pediatre'],
+    ['V', 'Lien du 2e parent : les mêmes', '#F h2', '#I', 'pmi, autre, pediatre'],
     ['V', 'Lien de l''autre foyer : les siens seulement', '#F h3', '#I', 'vaccin'],
     ['V', 'Jamais les notes, le commentaire, l''auteur ni le prénom', '#F h1', $q$select (current_setting('verif.lu') ~ 'SECRET|test|{P}|{G}|{b}|{hh}')::text$q$, 'false'],
     ['V', 'Quatre valeurs par RDV, rien d''autre', '#F h1', $q$select string_agg(distinct k, ', ' order by k) from jsonb_array_elements(current_setting('verif.lu')::jsonb) r, jsonb_object_keys(r) k$q$, 'categorie, debut, id, modifie'],
@@ -160,13 +172,21 @@ grant execute on function public.calendrier_rdv(text) to service_role;
     ['P', 'Nouveau lien : remplace l''ancien', '#L P|{h4}', $q$select count(*)::text from public.calendar_links where user_id = '{P}'$q$, '1'],
     ['V', 'Ancien lien : ne donne plus rien', '#F h1', '#V', 'inconnu'],
     ['V', 'Nouveau lien : les RDV', '#F h4', '#I', 'pmi, pediatre'],
+    ['P', '(le 2e parent redevient garde)', $q$update public.household_members set role = 'garde' where household_id = '{hh}' and user_id = '{G}'$q$, $q$select role from public.household_members where household_id = '{hh}' and user_id = '{G}'$q$, 'garde'],
+    ['V', 'Plus parent : son lien ne donne plus rien', '#F h2', '#V', 'inconnu'],
+    ['V', 'Le lien de l''autre parent continue', '#F h4', '#I', 'pmi, pediatre'],
+    ['G', 'Plus parent : ne voit plus son lien', '#N', '#V', '0'],
+    ['G', 'Plus parent : en créer un nouveau', '#L G|{h5}', '', 'refusé (42501)'],
+    ['G', 'Plus parent : en créer un nouveau, écriture directe', $q$insert into public.calendar_links (household_id, user_id, token_hash) values ('{hh}', '{G}', '{h5}')$q$, '', 'refusé (42501)'],
+    ['G', 'Plus parent : le changer ne fait rien', $q$update public.calendar_links set token_hash = '{h5}'$q$, $q$select token_hash = '{h2}' from public.calendar_links where user_id = '{G}'$q$, 'true'],
+    ['G', 'Plus parent : le supprimer ne fait rien', 'delete from public.calendar_links', $q$select token_hash = '{h2}' from public.calendar_links where user_id = '{G}'$q$, 'true'],
     ['P', 'Parent : appeler calendrier_rdv, même avec son empreinte', $q$select public.calendrier_rdv('{h4}')$q$, '', 'refusé (42501)'],
     ['A', 'Sans connexion : appeler calendrier_rdv', $q$select public.calendrier_rdv('{h4}')$q$, '', 'refusé (42501)'],
     ['V', 'Edge Function : lire la table des liens', 'select * from public.calendar_links', '', 'refusé (42501)'],
     ['V', 'Edge Function : lire les saisies', 'select * from public.events', '', 'refusé (42501)'],
-    ['P', 'Parent : retirer la garde du foyer', $q$delete from public.household_members where household_id = '{hh}' and user_id = '{G}'$q$, $q$select count(*)::text from public.calendar_links where user_id = '{G}'$q$, '0'],
+    ['P', 'Parent : retirer ce membre du foyer', $q$delete from public.household_members where household_id = '{hh}' and user_id = '{G}'$q$, $q$select count(*)::text from public.calendar_links where user_id = '{G}'$q$, '0'],
     ['V', 'Membre retiré : son lien ne donne plus rien', '#F h2', '#V', 'inconnu'],
-    ['S', 'Membre remis : l''ancien lien ne revient pas', $q$insert into public.household_members values ('{hh}', '{G}', 'garde', 'Garde test'); select set_config('verif.lu', coalesce(public.calendrier_rdv('{h2}')::text, 'inconnu'), true)$q$, '#V', 'inconnu'],
+    ['S', 'Membre remis, parent : l''ancien lien ne revient pas', $q$insert into public.household_members values ('{hh}', '{G}', 'parent', 'Garde test'); select set_config('verif.lu', coalesce(public.calendrier_rdv('{h2}')::text, 'inconnu'), true)$q$, '#V', 'inconnu'],
     ['P', 'Parent : supprimer son lien', $q$delete from public.calendar_links where user_id = '{P}'$q$, $q$select count(*)::text from public.calendar_links where household_id = '{hh}'$q$, '0']
   ]::text[] loop
     i := i + 1;

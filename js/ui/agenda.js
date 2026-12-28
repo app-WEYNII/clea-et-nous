@@ -1,6 +1,6 @@
 // Clea & Nous — « Ajouter à mon agenda » (bloc D4) : un RDV vers l'agenda du téléphone.
-// En premier, l'abonnement à tous les RDV (v34, abonnement.js) ; l'ajout de ce seul RDV reste en secours.
-// Tous les rôles (garde comprise). Pour un seul RDV, rien ne passe par un serveur : le fichier .ics et les
+// Un seul RDV : tous les rôles (garde comprise). Pour les parents, l'abonnement à tous les RDV vient en
+// premier (v34, abonnement.js) et ce seul RDV reste en secours. Pour un seul RDV, rien ne passe par un serveur : le fichier .ics et les
 // liens sont fabriqués ici (calc.js). Le lien Google Agenda ouvre le site de Google : seulement sur
 // choix explicite (accord de Luc du 11 déc. 2026), et en repli du lien Android.
 // - iPhone : « Ouvrir dans Calendrier » (fichier .ics en lien data:, que Safari remet à
@@ -86,15 +86,19 @@ export function addToAgenda(ctx, rdv) {
       googleOpt('Ouvre Google Agenda dans le navigateur.'),
     ];
   }
+  const parent = ctx.role === 'parent';
+  const subscription = parent ? [
+    choice({
+      testid: 'agenda-abonnement', iconName: 'agenda', label: subscriptionTitle(ctx), strong: true,
+      hint: isAndroid() ? 'Tous les RDV, tenus à jour : un lien pour Google Agenda.' : 'Tous les RDV, tenus à jour.',
+      run: () => openSubscription(ctx),
+    }),
+    h('p', { class: 'agenda-ou' }, 'Ou seulement ce rendez-vous'),
+  ] : [];
   sheet.body.append(
-    h('div', { class: 'agenda-opts' },
-      choice({
-        testid: 'agenda-abonnement', iconName: 'agenda', label: subscriptionTitle(ctx), strong: true,
-        hint: isAndroid() ? 'Tous les RDV, tenus à jour : un lien pour Google Agenda.' : 'Tous les RDV, tenus à jour.',
-        run: () => openSubscription(ctx),
-      }),
-      h('p', { class: 'agenda-ou' }, 'Ou seulement ce rendez-vous'),
-      ...options),
-    h('p', { class: 'sheet-note' }, 'Ce RDV seul : 1 h, avec une alerte 1 h avant. Une modification dans l\'app ne suit pas dans l\'agenda, et il y sera en double avec l\'abonnement.'));
+    h('div', { class: 'agenda-opts' }, ...subscription, ...options),
+    h('p', { class: 'sheet-note' }, parent
+      ? 'Ce RDV seul : 1 h, avec une alerte 1 h avant. Une modification dans l\'app ne suit pas dans l\'agenda, et il y sera en double avec l\'abonnement.'
+      : 'Durée indiquée : 1 h, avec une alerte 1 h avant. Une modification du RDV dans l\'app ne suit pas dans l\'agenda.'));
   return sheet;
 }
