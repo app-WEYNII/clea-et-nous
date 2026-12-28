@@ -1,7 +1,7 @@
 // Clea & Nous — V2, bloc A : santé. A : parent (iPhone 13) ; G : garde (Pixel 7).
 // Foyer « TEST e2e » uniquement. Rappels créés par REST (parent), supprimés à la fin.
 // - la garde donne la vitamine depuis le bandeau → le rappel disparaît chez le parent ;
-// - 2e prise du parent → avertissement : Annuler, puis « Enregistrer quand même » ;
+// - 2e prise du parent → avertissement : Annuler, puis « Ajouter une 2e prise » ; hors ligne, confirmation ;
 // - « Pas aujourd'hui » de la garde masque le bandeau chez le parent ;
 // - fièvre mise en évidence ; RDV futur sur l'accueil, mais ni dans la journée ni dans les stats ;
 // - soins en un tap ; écran Santé ; captures Pixel 7 bandeau sommeil + bandeau rappel (jour, nuit).
@@ -63,7 +63,7 @@ after(async () => {
 
 test('bandeau de rappel chez les deux ; la garde donne la vitamine → le rappel disparaît chez le parent', async () => {
   for (const x of [A, G]) await x.page.waitForSelector(BANNER(VITD), { timeout: TIMEOUT });
-  assert.match(await A.page.textContent(BANNER(VITD)), /Vitamine D \(e2e\) pas encore donnée aujourd'hui/);
+  assert.match(await A.page.textContent(BANNER(VITD)), /Vitamine D \(e2e\) : pas encore notée aujourd'hui/);
   await G.page.click(`${BANNER(VITD)} [data-testid=reminder-give]`);
   await waitText(G.page, '[data-testid=toast-text]', /Vitamine D \(e2e\) : prise enregistrée/);
   await G.page.waitForSelector(BANNER(VITD), { state: 'detached', timeout: TIMEOUT });
@@ -76,7 +76,7 @@ test('bandeau de rappel chez les deux ; la garde donne la vitamine → le rappel
   assert.equal(await A.page.getAttribute('[data-testid=hc-med]', 'data-ok'), 'true');
 });
 
-test('2e prise du parent le même jour : avertissement, Annuler, puis « Enregistrer quand même »', async () => {
+test('2e prise du parent le même jour : avertissement, Annuler, puis « Ajouter une 2e prise »', async () => {
   const give = async () => {
     await openPlus(A.page);
     await A.page.click('[data-testid=sante-medicament]');
@@ -85,7 +85,7 @@ test('2e prise du parent le même jour : avertissement, Annuler, puis « Enregis
   };
   await give();
   assert.match(await A.page.textContent('[data-testid=dose-warning]'),
-    /déjà donné aujourd'hui à \d{2}:\d{2} par Garde test\. Enregistrer quand même \?/);
+    /déjà notée à \d{2}:\d{2} par Garde test\. En ajouter une deuxième \?/);
   await checkLayout(A.page, 'avertissement double dose (iPhone 13)');
   await A.page.screenshot({ path: `${SHOTS}iphone-13-jour-double-dose.png`, animations: 'disabled' });
   await A.page.click('[data-testid=dose-cancel]');

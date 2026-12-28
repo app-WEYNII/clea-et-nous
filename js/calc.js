@@ -1528,6 +1528,37 @@ export function reminderDueMs(reminder, nowMs) {
   return parisWallToMs(p.y, p.mo, p.d, h, mi);
 }
 
+// Notifications d'un rappel (bloc F). L'envoi est calculé par la base (private.push_dues) ; ici, seulement
+// ce que montrent les Réglages. Mêmes règles : première à time_of_day, puis toutes les repeat_hours
+// jusqu'à end_time compris ; 0 = une seule.
+export const REPEAT_DEFAULT = 2;
+export const REMINDER_END_DEFAULT = '22:00';
+
+const clockMin = (t) => { const [h, mi] = String(t).split(':').map(Number); return h * 60 + mi; };
+
+/** Heures des notifications d'un rappel : ['08:00', '10:00', … '22:00']. */
+export function reminderSlots({ time_of_day, repeat_hours = REPEAT_DEFAULT, end_time = REMINDER_END_DEFAULT }) {
+  if (!time_of_day) return [];
+  const start = clockMin(time_of_day);
+  const out = [start];
+  if (repeat_hours > 0) for (let m = start + repeat_hours * 60; m <= clockMin(end_time); m += repeat_hours * 60) out.push(m);
+  return out.map((m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
+}
+
+/** « chaque jour à 08:00, puis toutes les 2 h jusqu'à 22:00 », « chaque jour à 08:00 ». */
+export function reminderHours(r) {
+  const slots = reminderSlots(r);
+  const first = `chaque jour à ${slots[0] || '00:00'}`;
+  if (slots.length < 2) return first;
+  return `${first}, puis toutes les ${r.repeat_hours ?? REPEAT_DEFAULT}${NBSP}h jusqu'à ${String(r.end_time ?? REMINDER_END_DEFAULT).slice(0, 5)}`;
+}
+
+/** Endroit où un tap sur une notification ouvre l'app : « rappel:<id> » ou « rdv:<id> » ; sinon null. */
+export function parseTarget(text) {
+  const m = /^(rappel|rdv):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(String(text ?? ''));
+  return m ? { kind: m[1], id: m[2] } : null;
+}
+
 /** « Pas aujourd'hui » de ce rappel pour le jour de Paris de nowMs, ou null. */
 export function skipOfDay(events, reminderId, nowMs) {
   return events.find((e) => e.type === 'rappel_saute' && !e.deleted_at && e.data?.reminder_id === reminderId
@@ -1973,7 +2004,8 @@ export function buildExport({ household, members = [], babies = [], reminders = 
       taille_naissance_cm: b.birth_length_cm ?? null,
     })),
     rappels: reminders.map((r) => ({
-      id: r.id, bebe: babyName(r.baby_id), libelle: r.label, dose: r.dose ?? null, heure: r.time_of_day ?? null, actif: Boolean(r.active),
+      id: r.id, bebe: babyName(r.baby_id), libelle: r.label, dose: r.dose ?? null, heure: r.time_of_day ?? null,
+      repetition_heures: r.repeat_hours ?? REPEAT_DEFAULT, heure_fin: r.end_time ?? REMINDER_END_DEFAULT, actif: Boolean(r.active),
     })),
     saisies,
   };

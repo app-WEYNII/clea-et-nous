@@ -18,8 +18,9 @@ export { devices, rest };
 /**
  * Sessions de test, serveur local, navigateur ; vérifie l'isolement du foyer de test.
  * @param {string} [channel] 'chrome' : le Google Chrome installé (le Chromium de Playwright n'a ni H.264 ni AAC)
+ * @param {Function} [patch] modifie un fichier servi par le serveur de test (server.mjs)
  */
-export async function setup(channel) {
+export async function setup(channel, patch) {
   const env = loadEnv();
   const parent = await passwordSession(env.E2E_PARENT_EMAIL, env.E2E_PASSWORD);
   const garde = await passwordSession(env.E2E_GARDE_EMAIL, env.E2E_PASSWORD);
@@ -31,7 +32,7 @@ export async function setup(channel) {
       `le compte ${s.user.email} doit appartenir uniquement au foyer de test`);
   }
   mkdirSync(SHOTS, { recursive: true });
-  const server = await startServer();
+  const server = await startServer(0, patch);
   // Navigateur en français : l'option locale ne règle que navigator.language et Intl ;
   // les champs natifs (heure, date) suivent la langue de Chromium lui-même.
   const browser = await chromium.launch({ channel, args: ['--lang=fr-FR'] });
@@ -67,13 +68,14 @@ export async function cleanTestHousehold(parentSession, ...authors) {
 
 /**
  * Ouvre l'app connectée avec une session de test.
- * @param {object} opts { device, theme: 'jour'|'nuit'|'auto', prepare: (ctx) => Promise avant l'ouverture }
+ * @param {object} opts { device, theme: 'jour'|'nuit'|'auto', prepare: (ctx) => Promise avant l'ouverture,
+ *   serviceWorkers: 'allow' pour garder le vrai service worker (notifications) }
  */
-export async function openApp(env, session, label, { device = {}, theme = 'jour', prepare = null } = {}) {
+export async function openApp(env, session, label, { device = {}, theme = 'jour', prepare = null, serviceWorkers = 'block' } = {}) {
   const { defaultBrowserType, ...deviceOptions } = device; // option propre à @playwright/test
   const ctx = await env.browser.newContext({
     ...deviceOptions,
-    serviceWorkers: 'block',     // le SW gênerait l'interception réseau des tests
+    serviceWorkers,              // bloqué par défaut : le SW gênerait l'interception réseau des tests
     locale: 'fr-FR',
     timezoneId: 'Europe/Paris',
   });

@@ -314,9 +314,12 @@ const toMs = (ts) => Date.parse(String(ts).replace(/(\.\d{3})\d+/, '$1'));
 
 let pulling = null;
 
-/** Récupère les events modifiés depuis le dernier sync (supprimés inclus). */
+/**
+ * Récupère les events modifiés depuis le dernier sync (supprimés inclus).
+ * @returns {Promise<boolean>} true si le serveur a bien répondu jusqu'au bout
+ */
 export function pullDelta() {
-  if (!sb || !navigator.onLine) return Promise.resolve();
+  if (!sb || !navigator.onLine) return Promise.resolve(false);
   if (!pulling) pulling = doPull().finally(() => { pulling = null; });
   return pulling;
 }
@@ -340,10 +343,10 @@ async function doPull() {
     if (error) {
       if (!status) setNetwork(false);
       console.warn('Sync delta interrompue', error.message);
-      return;
+      return false;
     }
     setNetwork(true);
-    if (hh !== householdId) return; // déconnexion pendant le chargement
+    if (hh !== householdId) return false; // déconnexion pendant le chargement
     changed += await store.applyRemote(data);
     for (const r of data) if (!max || toMs(r.updated_at) > toMs(max)) max = r.updated_at;
     if (data.length < PAGE_SIZE) break;
@@ -351,6 +354,7 @@ async function doPull() {
 
   if (max) await store.metaSet(key, max);
   if (changed) emitChange();
+  return true;
 }
 
 // ---------- Realtime ----------

@@ -16,6 +16,7 @@ Le reste de mes conventions reste valable : JS vanilla, pas de framework, pas de
 - Supabase, projet dédié `clea-et-nous` (région Paris) : Auth, Postgres, Realtime, Storage (bucket privé « avatars » : photo du bébé).
 - `vendor/mediabunny.js` (1.66.8, MPL-2.0, licence à côté) : lecture et écriture de MP4 pour les vidéos des souvenirs, sur le téléphone. Chargée à la demande par `js/video.js` seulement, jamais au démarrage ; dans le précache (hors ligne).
 - `@supabase/supabase-js` **copié dans `vendor/`** (build autonome, version figée et notée en commentaire), jamais chargé depuis un CDN : il doit être en cache pour le hors-ligne, et l'app ne contacte aucun service tiers autre que Supabase.
+- Notifications (v33) : `pg_cron`, `pg_net` et une Edge Function (`supabase/functions/notifier`, Web Crypto seulement, aucune dépendance). Voir « Notifications ».
 - Graphiques en SVG fait main, aucune librairie.
 - Hébergement GitHub Pages sous un sous-chemin (`/clea-et-nous/`) : **tous les chemins sont relatifs** (manifest `start_url` et `scope`, service worker, imports).
 
@@ -26,7 +27,7 @@ style.css
 manifest.json
 sw.js
 design/              # DESIGN.md + maquettes de référence (jamais servies par l'app)
-config.js            # URL Supabase + clé publishable (publique, protégée par RLS). JAMAIS de clé secrète / service_role.
+config.js            # URL Supabase + clé publishable (publique, protégée par RLS) + clé VAPID PUBLIQUE. JAMAIS de clé secrète / service_role / VAPID privée.
 vendor/supabase.js
 js/
   app.js             # démarrage, routage, rôle, paramètre ?action=
@@ -38,12 +39,15 @@ js/
   photo.js           # photo du bébé : compression, Storage, cache IndexedDB
   souvenirs.js       # photos et vidéos des souvenirs (bloc E) : compression des photos, file d'envoi, cache IndexedDB
   video.js           # courtes vidéos : compression sur le téléphone (WebCodecs, vendor/mediabunny.js), couleurs, vignette
-  ui/                # un module par écran ; anneau.js : anneau de la journée ; glisser.js : geste « glisser le doigt » (anneau, poignée des photos) ; ranger.js : ranger une liste en la glissant ; photo-viewer.js : photos et vidéos en plein écran ; video-ajout.js : choisir ou filmer une vidéo, extrait, avancement ; calendrier.js : calendrier (bloc D3) ; agenda.js : « Ajouter à mon agenda » (bloc D4) ; icons.js : icônes SVG au trait ; notices.js : avis du serveur ; wake-prompt.js : « elle est réveillée ? » ; sante.js : santé (bloc A) ; croissance.js : croissance (bloc B) ; export.js, impression.js : export et impression (bloc C) ; journal.js : journal et souvenirs (bloc E)
+  push.js            # notifications : abonnement de CE téléphone (l'affichage et le tap sont dans sw.js)
+  ui/                # un module par écran ; notifications.js : réglage « Notifications sur ce téléphone », ouverture au bon endroit ; anneau.js : anneau de la journée ; glisser.js : geste « glisser le doigt » (anneau, poignée des photos) ; ranger.js : ranger une liste en la glissant ; photo-viewer.js : photos et vidéos en plein écran ; video-ajout.js : choisir ou filmer une vidéo, extrait, avancement ; calendrier.js : calendrier (bloc D3) ; agenda.js : « Ajouter à mon agenda » (bloc D4) ; icons.js : icônes SVG au trait ; notices.js : avis du serveur ; wake-prompt.js : « elle est réveillée ? » ; sante.js : santé (bloc A) ; croissance.js : croissance (bloc B) ; export.js, impression.js : export et impression (bloc C) ; journal.js : journal et souvenirs (bloc E)
 icons/
 supabase/
   schema.sql         # script complet et rejouable
   migrations/        # migrations appliquées depuis la V2 (additives ; leur contenu est aussi dans schema.sql)
     _proposition/    # brouillons NON appliqués, en attente du « go » (jamais repris dans schema.sql)
+  functions/notifier/ # Edge Function : index.js (Deno), traitement.js (les deux appels), webpush.js (chiffrement, VAPID)
+  outils/cles-vapid.mjs # crée la paire de clés VAPID : la publique dans config.js, la paire dans le presse-papiers
   seed.example.sql   # création du foyer + rattachement des comptes (seed.sql réel : ignoré par git)
   verif_rls.sql      # vérifications des droits par rôle
   essais/            # essais à blanc d'une migration (un bloc DO annulé à la fin : rien ne reste)
@@ -62,6 +66,7 @@ package.json         # dépendances de DÉVELOPPEMENT (playwright, bcryptjs) ; l
 - Les fichiers e2e partagent le même foyer et le nettoient : ils tournent **l'un après l'autre**, jamais en parallèle.
 - `E2E_STORAGE=simule npm run e2e` : **vidéos** des souvenirs gardées en mémoire (`tests/e2e/storage-simule.mjs`), a servi avant la migration `20261227_souvenirs_videos`. Sans la variable (cas normal) : le vrai Storage. Les droits ne sont jamais simulés : ils se vérifient en SQL.
 - `videos.e2e.mjs` et `videos-ajout.e2e.mjs` tournent dans le **Google Chrome installé** (`setup('chrome')`) : le Chromium de Playwright n'a ni H.264 ni AAC. Vidéos fabriquées par le test (`video-test.mjs`), aucune vraie vidéo dans le dépôt. Pas d'essai sur un vrai téléphone Android au 27 déc. 2026.
+- `notifications.e2e.mjs` (Chrome installé : le Chromium de Playwright n'affiche pas de notifications) : l'abonnement du navigateur et la fonction sont **toujours simulés** (`push-simule.mjs`), la table et ses droits sont réels. `E2E_PUSH=simule` simule aussi la table : a servi avant la migration.
 - Horloge figée (`ctx.clock.setFixedTime`, minuteurs réels) pour ce qui dépend de l'heure (anneau à 20 h 01, semaine de couches) : toujours une heure **passée**, sinon la session de test expire.
 - `captures.e2e.mjs` : capture de chaque écran en iPhone 13 et Pixel 7, de jour et de nuit (plein écran, comme l'app installée), dans `test-results/`, à comparer aux maquettes.
 
@@ -106,8 +111,9 @@ Une table `events` unique pour tout ce qui est daté.
   - `created_by` (défaut `auth.uid()`), `created_at`
   - `updated_at` **posé par un trigger serveur** à chaque insert/update. Il sert à la sync delta : ne jamais se fier à l'horloge du téléphone.
   - `deleted_at` null : **suppression douce uniquement**, jamais de DELETE
-- `reminders` : id, household_id, baby_id, label, dose, time_of_day, active (bandeau de rappel, V2)
-- `push_subscriptions` : créée vide pour plus tard. Ne rien coder dessus.
+- `reminders` : id, household_id, baby_id, label, dose, time_of_day (heure de début), active, repeat_hours (0 à 4, défaut 2 ; 0 : jamais), end_time (défaut 22:00)
+- `push_subscriptions` : un abonnement par compte et par téléphone (`device_id`, créé par l'app). **Parents seulement.** Adresses d'Apple, Google, Mozilla et Microsoft seulement (CHECK).
+- `private.push_log` : journal d'envoi, invisible de l'API ; index unique `(device_id, cle)` : jamais deux fois la même notification sur le même téléphone
 
 ### Types d'événements et contenu de `data`
 Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 caractères dans l'app, 500 en base), affiché sous la saisie dans la journée.
@@ -159,12 +165,14 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
   - **aucune policy delete**.
 - Storage, bucket **privé** `avatars` (JPEG, 100 Ko max) : lecture si membre, dépôt et remplacement (upsert = select + insert + update) si parent, aucune suppression. `private.avatar_household(name)` ne reconnaît que le chemin exact `<household_id>/<baby_id>.jpg` d'un bébé existant.
 - **Suppression en cascade** (`events_cascade`, AFTER UPDATE, appliquée le 12 déc. 2026) : supprimer une saisie retire ses réveils, réponses et réactions, quel qu'en soit l'auteur ; « Annuler » (deleted_at remis à null) remet **exactement** ce que cette suppression a retiré (même `deleted_at` **et** même `closed_at`, heure serveur qu'aucun client ne choisit : ce qui avait été retiré à part reste retiré). Le trigger `events_before_write` laisse passer ces mises à jour seulement depuis un trigger (`pg_trigger_depth() > 1`), sur un réveil, une réponse ou une réaction, et si seule `deleted_at` change. Rien côté app : les lignes retirées arrivent par la sync (updated_at posé).
-- Vérifications par rôle : `supabase/verif_rls.sql` (214 tests : photo, échanges, sommeil, santé, croissance, souvenirs, cascade, souvenirs à plusieurs photos et vidéos compris ; 214/214 le 27 déc. 2026 : 1 à 137 par le notebook, 138 à 214 en direct). Il dépasse la taille d'un appel MCP confortable : il tourne aussi depuis le notebook Supabase « verif_rls (Clea & Nous) » (version compacte, résumé et écarts).
+- Vérifications par rôle : `supabase/verif_rls.sql` (331 tests : photo, échanges, sommeil, santé, croissance, souvenirs, cascade, souvenirs à plusieurs photos et vidéos, notifications compris ; 331/331 le 28 déc. 2026 : 1 à 137 par le notebook, 138 à 331 en direct). Il dépasse la taille d'un appel MCP confortable : il tourne aussi depuis le notebook Supabase « verif_rls (Clea & Nous) » (version compacte, résumé et écarts).
 - Realtime : ajouter `events`, `babies`, `households` et `reminders` à la publication `supabase_realtime`.
-- `push_subscriptions` : aucun droit, et une policy **restrictive** `push_subscriptions_aucun_acces` (refus explicite, appliquée le 10 déc. 2026). **⚠️ La SUPPRIMER le jour où les push sont implémentées** : une policy restrictive s'ajoute (AND) à toutes les autres et bloquerait toute nouvelle policy sur cette table.
+- `push_subscriptions` : chacun ne voit et ne gère que les siens ; s'abonner est réservé aux **parents** (`is_parent`). Un abonnement de garde qui existerait déjà (parent devenu garde) ne reçoit rien. La policy restrictive du 10 déc. 2026 a disparu avec la migration du 28 déc. 2026.
+- `public.push_prendre` et `public.push_resultats` : EXECUTE à `service_role` seulement (l'Edge Function), et refusées sans le secret d'appel.
 
 ### Alertes de sécurité Supabase
 - `auth_leaked_password_protection` (WARN) : **acceptée**. La protection contre les mots de passe divulgués (HaveIBeenPwned) n'existe qu'à partir du plan Pro ; l'organisation est sur le plan gratuit. Compensations : l'app ne se connecte que par code ; minimum de 16 caractères (minuscules, majuscules, chiffres) réglé dans le tableau de bord (Auth › Providers › Email) ; les comptes réels n'ont pas de mot de passe connu (voir ci-dessous).
+- `rls_enabled_no_policy` sur `private.push_log` (INFO) : **voulue**. Schéma privé, aucun droit accordé : seules les fonctions de la base y touchent.
 - Comptes réels : leur mot de passe (posé à la création dans le tableau de bord) a été remplacé par un mot de passe aléatoire que personne ne connaît (les 3 premiers le 10 déc. 2026, le 4e le 27 déc. 2026). Tout nouveau compte suit la même règle (procédure « Ajouter un compte »). Les seuls mots de passe connus sont ceux des comptes de test (`@clea-test.invalid`, foyer « TEST e2e », dans `.env.test`).
 - Toute migration sur la prod : plan validé **et** accord explicite pour la migration, SQL montré avant.
 
@@ -230,7 +238,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Barre flottante : **Tétée / Biberon / Couche / Dodo / +** (Dodo devient « Réveil » quand elle dort).
 - **Bandeau de sommeil** (V2, bloc 0) : tant qu'elle dort, un bandeau indigo permanent au-dessus de la barre : « Sieste 1:12:05 · dormi 58 min · 1 réveil », boutons **Réveillée** (réveil noté, le sommeil continue) / **Rendormie** et **Terminer**. Compteur à la seconde, calculé à partir des heures enregistrées (jamais un minuteur local) : juste après réouverture et identique sur tous les téléphones. Tous les rôles, garde comprise. Un tap sur le texte ouvre la page Sommeil.
 - **« Elle est réveillée ? »** : une tétée (lancée ou passée), un biberon, une couche ou un bain noté **pendant un sommeil, sans réveil ouvert**, n'est jamais bloqué ; son toast (10 s au lieu de 5) demande « Sommeil en cours : elle est réveillée ? » [Noter un réveil] (réveil ouvert à l'heure de la saisie) / [Non, elle dort]. Sans réponse, la question reste dans le bandeau **du téléphone qui a fait la saisie** (« Saisie à 03:12 : réveillée ? Oui / Non », mémorisée dans le `localStorage`) jusqu'à une réponse, la fin du sommeil, l'annulation de la saisie ou un réveil noté ailleurs. Rien n'est demandé si l'heure de la saisie précède l'endormissement ou tombe dans un réveil déjà noté. Tous les rôles. Calcul : `suggestsAwake`, `wakingPrompt`, `pendingWakingPrompt` (`tests/calc-wake-prompt.test.js`) ; interface : `js/ui/wake-prompt.js` ; e2e : `reveil-question.e2e.mjs`.
-- **Bandeau de rappel** (V2, bloc A) : une fois l'heure du rappel passée, tant que rien n'est noté aujourd'hui (jour de Paris) : « Vitamine D pas encore donnée aujourd'hui · 1 goutte · rappel à 09:00 » [Donnée] [Pas aujourd'hui]. Au-dessus du bandeau de sommeil, dans le conteneur `.banners` dont la hauteur (`--banners-h`, mesurée par ResizeObserver) réserve la place sous les cartes et place les toasts au-dessus.
+- **Bandeau de rappel** (V2, bloc A) : une fois l'heure du rappel passée, tant que rien n'est noté aujourd'hui (jour de Paris) : « Vitamine D : pas encore notée aujourd'hui · 1 goutte · rappel à 09:00 » [Donnée] [Pas aujourd'hui]. Tous les rôles. Au-dessus du bandeau de sommeil, dans le conteneur `.banners` dont la hauteur (`--banners-h`, mesurée par ResizeObserver) réserve la place sous les cartes et place les toasts au-dessus.
 - **Carte Santé** (bloc D2, entre Sommeil / Couche et « Aujourd'hui » ; un tap ouvre l'écran Santé ; tous les rôles) : trois cases, gris neutre.
   - **Température** : la dernière des 24 h (« 37,2 °C · à 12:41 »), en couleur d'alerte à ≥ 38 °C ; sinon « — · rien en 24 h ».
   - **Médicament du jour** : un rappel → « Vitamine D · Donnée ✓ · 09:02 · Maman » (vert), « À donner · rappel à 09:00 » ou « Pas aujourd'hui · par Mamie » ; plusieurs rappels → « Rappels · 1/2 faits · Fer à donner » ; sans rappel → la dernière prise des 24 h ; **deux prises du même médicament le même jour : prioritaire, en couleur d'alerte** (« 2 prises · aujourd'hui »).
@@ -260,8 +268,8 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Gris neutre ; **couleur d'alerte réservée** à la fièvre (≥ 38 °C) et à deux prises du même médicament le même jour. Aucune mention médicale.
 - Température à la virgule, limites de l'app 34–43 °C (`parseCelsius`, `temperatureError`, `isFever`).
 - Médicament : un tap sur un rappel actif ou un médicament récent (7 jours), sinon nom + dose. Une prise par un rappel porte `reminder_id`. Correspondance des prises : `reminder_id` d'abord, sinon le nom sans majuscules, accents ni espaces (`normName`, `isTakeOf`).
-- **Anti double dose** : une 2e prise du même médicament le même jour de Paris (depuis le bandeau ou la saisie) demande « Déjà donné aujourd'hui à 09:02 par Maman. Enregistrer quand même ? » (après un coup d'œil au serveur, 1,5 s au plus). Hors ligne, deux prises → « 2 prises aujourd'hui » en couleur d'alerte.
-- Rappels : Réglages › Rappels (**parents**) ; libellé, dose, une heure par jour ; « Désactiver » plutôt que supprimer. Écrits directement sur le serveur (réglages rares) ; chargés avec le contexte (`ctx.reminders`, gardés hors ligne), Realtime sur `reminders`. Garde : lecture seule.
+- **Anti double dose** : « Donnée » (bandeau, notification) et la saisie relisent d'abord le serveur (4 s au plus, « Vérification… »). Déjà notée le même jour de Paris : « Déjà notée à 09:02 par Maman », et une 2e prise demande confirmation. Pas de réseau : l'app dit qu'elle n'a pas pu vérifier et demande aussi confirmation. On écrit « **pas encore notée** », jamais « pas donnée ». Hors ligne, deux prises → « 2 prises aujourd'hui » en couleur d'alerte.
+- Rappels : Réglages › Rappels (**parents**) ; libellé, dose, début (08:00), répétition (2 h par défaut ; 1, 2, 3, 4 h ou jamais), fin (22:00) ; « Désactiver » plutôt que supprimer. Le bandeau apparaît dès l'heure de début ; la répétition ne sert qu'aux notifications. Écrits directement sur le serveur (réglages rares) ; chargés avec le contexte (`ctx.reminders`, gardés hors ligne), Realtime sur `reminders`. Garde : lecture seule.
 - « Pas aujourd'hui » (`rappel_saute`) : visible par tous (« Vitamine D : pas aujourd'hui · par Mamie »), masque le bandeau pour la journée, n'entre dans aucun total. Déjà noté ailleurs (23505) : l'app reprend celui-là et le dit (avis d'information).
 - RDV : date future possible ; n'apparaît dans la journée qu'une fois passé (`eventsOnDay(…, now)`). **RDV futurs et « Pas aujourd'hui » n'entrent dans aucun calcul** : résumé 24 h, récap de la journée, stats 7 jours, « Qui a fait quoi », date de première saisie (`firstEventMs(events, now)`). Tests : `tests/calc-sante.test.js` ; e2e : `tests/e2e/sante.e2e.mjs`.
 
@@ -282,6 +290,18 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
   - Fichier : un VEVENT, heures en UTC, durée 1 h (un RDV n'a pas de fin en base), alerte 1 h avant, `UID` = id de la saisie, texte échappé, lignes repliées à 75 octets (`buildIcs`, `googleCalendarUrl`, `androidCalendarIntent` ; `tests/calc-agenda.test.js`). Une modification ultérieure du RDV ne suit pas dans l'agenda (dit dans la feuille).
   - **À confirmer sur les vrais téléphones** (Playwright ne peut pas le prouver) : la remise du `data:` à Calendrier sur iPhone (app installée, iOS 26) et l'ouverture de l'agenda par l'`intent:` sur Android. Garder ce qui marche, retirer le reste.
 
+## Notifications (V3, bloc F, v33 : `js/push.js`, `js/ui/notifications.js`, `supabase/functions/notifier`)
+- Migration `20261228_notifications` appliquée le 28 déc. 2026 (essai à blanc 117/117 puis go). **Deux cas seulement**, et **parents seulement** (décision du 28 déc. 2026) : la garde ne voit ni le réglage ni l'essai, le bandeau dans l'app lui reste.
+- **Médicament** : à chaque créneau du rappel (08:00, 10:00… jusqu'à la fin comprise), tant que ni prise ni « Pas aujourd'hui » n'est noté ce jour de Paris : « Vitamine D : pas encore notée aujourd'hui ». Une prise compte comme dans `isTakeOf` ; `private.nom_normalise` est la copie SQL de `normName` (**les changer ensemble**, test de parité dans `tests/calc-rappels.test.js`).
+- **RDV** : la veille à 19:00, puis 1 h avant (« Demain 10:30 · RDV pédiatre »). Jamais les notes. Déplacé : annoncé de nouveau (l'heure est dans la clé d'envoi) ; supprimé : plus rien.
+- **Rien n'est planifié** : toutes les 5 min, `private.push_tick` recalcule ce qui est dû (`push_dues`) et n'appelle la fonction que s'il y a un envoi. Créneau manqué de plus de 20 min : perdu. Durée de vie courte (10 min à 1 h) ; même `tag` : la nouvelle remplace l'ancienne.
+- **Jamais deux fois** : la réservation dans `push_log` précède l'envoi. 404 / 410 : abonnement supprimé ; 429 / 5xx : réservation rendue, nouvel essai au passage suivant ; pas de réponse : pas de renvoi (elle est peut-être arrivée).
+- **Secrets, jamais dans le dépôt ni dans un message** : le secret d'appel est tiré par Postgres et reste dans le Vault (`push_appel`) ; la fonction le transmet, la base compare. La paire VAPID est le secret `VAPID_KEYS` (`<publique>.<privée>`) de la fonction. La changer (`cles-vapid.mjs --remplacer`) réabonne les téléphones à leur prochaine ouverture.
+- `verify_jwt` est désactivé sur `notifier` (pg_cron n'a pas de jeton) : chaque appel est vérifié par le secret ou, pour « Envoyer un essai », par le jeton du compte et la RLS. Redéployer : les 3 fichiers, `entrypoint_path` `index.js`, `verify_jwt` à false.
+- **Sur le téléphone** : Réglages › Cet appareil, désactivé par défaut, un réglage par téléphone. iPhone : app installée seulement (sinon l'app le dit). Un tap ouvre le rappel (« Donnée » / « Pas aujourd'hui ») ou le calendrier au jour du RDV (`./?ouvrir=…`). Une notification qui n'est plus vraie est retirée à l'ouverture de l'app. Déconnexion : téléphone désabonné.
+- Surveiller : `cron.job_run_details`, `private.push_log`, journaux de la fonction. Tout arrêter : `select cron.unschedule('clea-notifications')`. Ménage chaque nuit (7 jours de passages, 60 jours de journal).
+- Tests : `tests/webpush.test.js` (exemple de la RFC 8291), `tests/calc-rappels.test.js`, e2e `notifications.e2e.mjs`.
+
 ## Croissance (V2, bloc B : `js/ui/croissance.js`)
 - Saisie depuis « + › Pesée / mesure » (tous les rôles) : poids en kg à la virgule, taille et périmètre crânien en cm, date (aujourd'hui par défaut, jamais dans le futur) ; une seule valeur suffit. Toast « Pesée enregistrée · 3,400 kg (+180 g en 7 j) », sans « Modifier l'heure » (la date se règle dans la saisie) ; modification depuis la journée ou l'écran Croissance (date comprise).
 - Écran Croissance (depuis Santé, « Voir les courbes ») : pour le poids, la taille et le périmètre crânien, la dernière valeur, l'écart avec la précédente (« +180 g en 7 j depuis la précédente », jours de Paris) et une courbe SVG faite main ; puis la liste des mesures. Écran Santé : section Croissance (dernière valeur + écart de chaque mesure).
@@ -292,7 +312,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 
 ## Export et impression (V2, bloc C : `js/ui/export.js`, `js/ui/impression.js`)
 - Réglages › Export et impression : **parents seulement** (la garde n'a pas l'entrée). Pas de migration : c'est une lecture de la base locale, après un coup d'œil au serveur (3 s au plus), donc possible hors ligne.
-- **Export JSON** (`buildExport`, `exportFileName` dans `calc.js`) : `clea-et-nous-AAAA-MM-JJ.json` ; foyer, membres (nom affiché et rôle), bébé (sans photo), rappels, saisies (id, type, bébé, début, fin, celui qui l'a fait par son nom, `notee_par` si un autre l'a notée, data). **Sans** saisies supprimées, réactions ni image (d'un souvenir, seules les légendes restent : `photos: [{ legende }]`, jamais d'id, de version ni de chemin) ; **avec** notes, commentaires et réponses (leur `cible` renvoie à l'id exporté). Jamais d'e-mail ni d'identifiant de compte. Envoi par la feuille de partage (`navigator.canShare` avec un fichier), sinon téléchargement.
+- **Export JSON** (`buildExport`, `exportFileName` dans `calc.js`) : `clea-et-nous-AAAA-MM-JJ.json` ; foyer, membres (nom affiché et rôle), bébé (sans photo), rappels (répétition et heure de fin comprises), saisies (id, type, bébé, début, fin, celui qui l'a fait par son nom, `notee_par` si un autre l'a notée, data). **Sans** saisies supprimées, réactions ni image (d'un souvenir, seules les légendes restent : `photos: [{ legende }]`, jamais d'id, de version ni de chemin) ; **avec** notes, commentaires et réponses (leur `cible` renvoie à l'id exporté). Jamais d'e-mail ni d'identifiant de compte. Envoi par la feuille de partage (`navigator.canShare` avec un fichier), sinon téléchargement.
 - **« 7 jours pour le pédiatre »** (`weekReport`, `periodEndMs`) : 7 jours calendaires de Paris jusqu'à aujourd'hui, ou jusqu'au jour choisi (« 7 jours, jusqu'au »). Jour par jour (repas, ml, temps dormi nuit / siestes, réveils, pipis, cacas : les calculs des stats rappelés avec la fin de période), puis températures (fièvre en gras), médicaments, croissance, RDV (et ceux des 14 jours suivants), soins, notes et commentaires avec leurs réponses. Aperçu à l'écran (thème du téléphone), impression par `window.print()` : CSS `@media print`, A4, noir sur blanc, seul le rapport. Tests : `tests/calc-export.test.js` ; e2e : `tests/e2e/export-impression.e2e.mjs` (PDF A4 dans `test-results/semaine-pediatre.pdf`).
 - Import (restauration) : **hors périmètre**.
 
@@ -330,13 +350,14 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Santé : saisit température, médicament, RDV, soins et mesures de croissance (modifie les siens), « Donnée » et « Pas aujourd'hui » depuis le bandeau ; rappels en lecture seule.
 - Voit la photo de Cléa, mais ne peut pas la changer.
 - Ajoute des souvenirs avec photo ; ne modifie que les siens.
+- Pas de notifications (v33 : parents seulement) ; le bandeau de rappel reste.
 - Ni export ni impression ; le bouton rond Réglages n'ouvre que « Cet appareil » (affichage, déconnexion).
 
 ## PWA
 - `manifest.json` : `name` et `short_name` « Clea & Nous », `lang` « fr », `display` « standalone », `start_url` et `scope` relatifs, couleurs du mode nuit (`#000` : l'écran de lancement ne doit pas éblouir la nuit), icônes 192 / 512 + maskable, `apple-touch-icon` 180 et favicon 32 dans le HTML.
 - Icônes (bébé endormi, 13 déc. 2026) : PNG opaques. La maskable est **dérivée** de `icon-1024` (image réduite à 72 % sur son propre fond flouté) : les pictos du bord tiennent dans la zone sûre (disque de 80 %). iOS garde l'icône prise à l'installation : pour la changer, supprimer la PWA de l'écran d'accueil puis la réinstaller (outbox vide d'abord).
 - `shortcuts` (Android) : Biberon, Couche, Dodo, Tétée → `./?action=…`. Au démarrage, l'app lit le paramètre et ouvre directement la saisie.
-- **Version** : à chaque mise en ligne, `CACHE` (`sw.js`) et `VERSION` (`js/version.js`) changent ensemble. « Version 32 » tout en bas des Réglages (garde comprise) dit quelle version tourne sur un téléphone.
+- **Version** : à chaque mise en ligne, `CACHE` (`sw.js`) et `VERSION` (`js/version.js`) changent ensemble. « Version 33 » tout en bas des Réglages (garde comprise) dit quelle version tourne sur un téléphone.
 - `sw.js` : réseau d'abord avec repli sur le cache (comme mes autres PWA). Précache de l'app shell **et** de `vendor/supabase.js`. Les URL `./?action=*` sont servies depuis le cache hors ligne. **Ne jamais mettre en cache les requêtes vers Supabase.**
 - Dans le HTML, écrire `Clea &amp; Nous`.
 - **Zone de la barre d'état (bloc D1)** :
@@ -349,12 +370,12 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
   - Correctif vérifié sur iPhone (v21, 11 déc. 2026) ; le diagnostic provisoire de Réglages › Cet appareil est retiré.
 
 ## Hors périmètre (ne pas coder sans demande explicite)
-Notifications push, import / restauration d'un export, photos dans les notes (V3), sélecteur multi-bébés dans l'interface (V3, mais `baby_id` présent partout dès maintenant), code d'invitation, librairies de graphiques, frameworks.
+Autres notifications que les deux de la v33 (tétée ou sommeil oublié, fièvre, échanges), notifications pour la garde, import / restauration d'un export, photos dans les notes (V3), sélecteur multi-bébés dans l'interface (V3, mais `baby_id` présent partout dès maintenant), code d'invitation, librairies de graphiques, frameworks.
 
 ## Feuille de route
 - **V1** (à utiliser dès la maternité) : connexion, foyer, couches, tétée, biberon, tire-lait, sommeil, accueil, timeline modifiable, hors-ligne, mode nuit, mode garde, raccourcis Android, réglages minimum.
 - **V2** (en 4 blocs, voir `PROMPTS.md`) : **0) sommeil** (bandeau, réveils sans clore le sommeil, temps dormi — fait), santé (température, médicaments avec rappels en bandeau, RDV, soins), croissance avec courbe SVG, vue 7 jours, export JSON, impression/PDF de la semaine (CSS print + `window.print()`).
-- **V3** : **E) journal et « premières fois »** avec photo (fait, migration appliquée le 12 déc. 2026) ; F) push **reportées** (plan dans `PROMPTS.md`) ; sélecteur multi-bébés.
+- **V3** : **E) journal et « premières fois »** avec photo (fait, migration appliquée le 12 déc. 2026) ; **F) notifications**, réduites à deux cas et aux parents (v33, 28 déc. 2026) ; les RDV dans le calendrier de l'iPhone par abonnement (v34, à venir) ; sélecteur multi-bébés.
 
 ## Méthode de travail
 - Une phase à la fois (voir `PROMPTS.md`) ; ne pas anticiper la suivante.

@@ -172,9 +172,11 @@ Suite du 27 déc. 2026, v32 (sans migration) : anneau de l'accueil toujours de 0
 Suite du 27 déc. 2026 (sans migration) : photos rangées en les glissant, couverture au choix.
 Migration appliquée le 12 déc. 2026, reprise dans `schema.sql` ; `verif_rls` 137/137 (avec la cascade, appliquée le même jour). Reste : test sur les vrais téléphones (choix de la photo dans la galerie et à l'appareil, iPhone et Android).
 
-### Bloc F : notifications push — REPORTÉ (décision du 12 déc. 2026)
-Rien n'est codé. La policy restrictive `push_subscriptions_aucun_acces` reste en place (la supprimer le jour où l'on reprend ce bloc, avant toute nouvelle policy).
-Plan, pour reprendre plus tard :
+### Bloc F : notifications push — réduit à deux cas (v33, 28 déc. 2026)
+Arbitrages de Luc : médicament pas encore noté (créneaux réguliers, réglables) et rendez-vous (la veille à 19:00, puis 1 h avant), **parents seulement**, désactivées par défaut, un réglage par téléphone ; jamais les notes d'un RDV ; pas de rattrapage au-delà de 20 min ; « pas encore notée », jamais « pas donnée ». Migration `20261228_notifications` appliquée le même jour. Voir CLAUDE.md, « Notifications ».
+Ensuite, v34 : les RDV dans le calendrier de l'iPhone, par abonnement à un fichier .ics.
+
+Plan complet du 12 déc. 2026, pour mémoire (les autres cas restent hors périmètre) :
 - **Cas** (chacun activable par appareil) :
   - rappel de médicament non donné : heure du rappel + 30 min, tant que ni « Donnée » ni « Pas aujourd'hui » ;
   - tétée en cours depuis plus de 60 min (chrono oublié) ;

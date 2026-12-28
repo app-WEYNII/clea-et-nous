@@ -19,7 +19,7 @@ import {
   DAY, toMs, formatClock, formatWhen, relativeLabel, parisParts, parisWallToMs,
   parseCelsius, temperatureError, formatCelsius, isFever, takesOnDay, activeReminders, reminderStatus,
   medicationSummary, recentMedications, upcomingRdvs, formatRdvWhen, lastSoin, daysAgoLabel,
-  SOIN_LABEL, RDV_LABEL, skipOfDay,
+  SOIN_LABEL, RDV_LABEL, skipOfDay, sameParisDay,
 } from '../calc.js';
 
 const remindersOf = (ctx) => ctx.reminders || [];
@@ -27,12 +27,12 @@ const babyIdOf = (ctx) => ctx.babies[0]?.id;
 const by = (ctx, e) => { const n = doerName(ctx, e); return n ? ` par ${n}` : ''; };
 const pad = (n) => String(n).padStart(2, '0');
 
-/** « dernière prise à 09:02 par Maman (il y a 3 h) », « pas encore donnée ». */
+/** « dernière prise à 09:02 par Maman (il y a 3 h) », « pas encore notée aujourd'hui » (jamais « pas donnée »). */
 export function takeLine(ctx, g, now) {
   if (!g.last) {
     if (!g.reminder) return 'pas de prise récente';
     const st = reminderStatus(g.reminder, [], now);
-    return st.state === 'a-venir' ? `rappel à ${formatClock(st.dueMs)}` : "pas encore donnée aujourd'hui";
+    return st.state === 'a-venir' ? `rappel à ${formatClock(st.dueMs)}` : "pas encore notée aujourd'hui";
   }
   const t = toMs(g.last.started_at);
   return `dernière prise ${formatWhen(t, now)}${by(ctx, g.last)} (${relativeLabel(now - t)})`;
@@ -40,22 +40,27 @@ export function takeLine(ctx, g, now) {
 
 // ---------- médicament : prise, anti double dose ----------
 
-/** Les events locaux, après un coup d'œil au serveur (une prise faite ailleurs), 1,5 s au plus. */
+/**
+ * Les events locaux, après avoir demandé au serveur les prises notées ailleurs (4 s au plus : un
+ * téléphone qu'on vient de réveiller par une notification met un moment à retrouver le réseau).
+ * @returns {Promise<{ events: object[], verified: boolean }>} verified : le serveur a répondu
+ */
 async function freshEvents(ctx) {
-  if (navigator.onLine) await Promise.race([sync.pullDelta(), new Promise((r) => { setTimeout(r, 1500); })]);
-  return store.listEvents(ctx.householdId);
+  const verified = await Promise.race([sync.pullDelta(), new Promise((r) => { setTimeout(() => r(false), 4000); })]).catch(() => false);
+  return { events: await store.listEvents(ctx.householdId), verified: verified === true };
 }
 
-/** « Déjà donné aujourd'hui à 9:02 par Maman. Enregistrer quand même ? » → true / false. */
-function confirmSecondDose(ctx, nom, takes) {
+/** « à 09:02 par Maman, à 10:15 par Papa » */
+const takesList = (ctx, takes) => takes.map((e) => `à ${formatClock(toMs(e.started_at))}${by(ctx, e)}`).join(', ');
+
+/** Une question avant d'enregistrer une prise → true / false (fermée sans réponse : false). */
+function confirmDose({ title, text, yes }) {
   return new Promise((resolve) => {
     let answered = false;
     const done = (v) => { if (!answered) { answered = true; resolve(v); } };
-    const sheet = openSheet({ title: "Déjà donné aujourd'hui", testid: 'sheet-dose', onClose: () => done(false) });
-    const list = takes.map((e) => `à ${formatClock(toMs(e.started_at))}${by(ctx, e)}`).join(', ');
+    const sheet = openSheet({ title, testid: 'sheet-dose', onClose: () => done(false) });
     sheet.body.append(
-      h('p', { class: 'sheet-note', 'data-testid': 'dose-warning' },
-        `${nom} : déjà donné aujourd'hui ${list}. Enregistrer quand même ?`),
+      h('p', { class: 'sheet-note', 'data-testid': 'dose-warning' }, text),
       h('div', { class: 'btn-pair' },
         h('button', {
           type: 'button', class: 'btn btn-neutral', 'data-testid': 'dose-cancel',
@@ -64,20 +69,33 @@ function confirmSecondDose(ctx, nom, takes) {
         h('button', {
           type: 'button', class: 'btn btn-danger', 'data-testid': 'dose-confirm',
           onclick: () => { done(true); sheet.close(); },
-        }, 'Enregistrer quand même')));
+        }, yes)));
   });
 }
 
 /**
  * Enregistre une prise (depuis le bandeau, un rappel ou un médicament récent, ou à la main).
- * Une 2e prise du même médicament le même jour demande confirmation.
+ * Les prises du jour sont d'abord revérifiées sur le serveur. Déjà notée : « Déjà notée à 09:02 par
+ * Maman », et rien n'est ajouté sans confirmation. Vérification impossible (pas de réseau) : on le dit,
+ * et on demande aussi.
  * @returns {Promise<object|null>} la saisie, ou null si on a renoncé
  */
 export async function giveMedication(ctx, { nom, dose, reminderId = null }, atMs = Date.now()) {
   const name = String(nom || '').trim();
-  const events = await freshEvents(ctx);
+  const { events, verified } = await freshEvents(ctx);
   const takes = takesOnDay(events, { reminderId, nom: name }, atMs, Date.now());
-  if (takes.length && !(await confirmSecondDose(ctx, name, takes))) return null;
+  if (takes.length) {
+    const today = sameParisDay(atMs, Date.now());
+    if (!(await confirmDose({
+      title: today ? "Déjà notée aujourd'hui" : 'Déjà notée ce jour-là',
+      text: `${name} : déjà notée ${takesList(ctx, takes)}. En ajouter une ${takes.length === 1 ? 'deuxième' : 'autre'} ?`,
+      yes: takes.length === 1 ? 'Ajouter une 2e prise' : 'Ajouter une prise',
+    }))) return null;
+  } else if (!verified && !(await confirmDose({
+    title: 'Vérification impossible',
+    text: `Pas de réseau : ${name} a peut-être déjà été notée sur un autre téléphone. Enregistrer quand même ?`,
+    yes: 'Enregistrer quand même',
+  }))) return null;
   const data = { nom: name };
   if (String(dose || '').trim()) data.dose = String(dose).trim();
   if (reminderId) data.reminder_id = reminderId;
@@ -94,6 +112,48 @@ export async function skipReminder(ctx, reminder) {
   });
   showToast({ message: `${reminder.label} : pas aujourd'hui`, event: row, onUndo: () => sync.softDelete(row.id) });
   return row;
+}
+
+/**
+ * Ouvert par un tap sur la notification d'un rappel : où en est-on, MAINTENANT ? (la notification a pu
+ * attendre une heure sur l'écran). Revérifie sur le serveur avant de proposer « Donnée ».
+ */
+export function openReminderCheck(ctx, reminderId) {
+  const reminder = remindersOf(ctx).find((r) => r.id === reminderId);
+  const sheet = openSheet({ title: reminder?.label || 'Rappel', subtitle: reminder?.dose || '', testid: 'sheet-rappel-du-jour', onClose: () => stop() });
+  const text = h('p', { class: 'sheet-note', role: 'status', 'data-testid': 'rappel-etat' }, 'Vérification…');
+  const actions = h('div', { class: 'btn-pair' });
+  sheet.body.append(text, actions);
+  let ready = false;
+  const stop = sync.onChange(() => { if (ready) render(); }); // notée ailleurs pendant qu'on regarde
+
+  const button = (testid, label, strong, run) => h('button', {
+    type: 'button', class: `btn ${strong ? 'btn-primary' : 'btn-neutral'}`, 'data-testid': testid, onclick: run,
+  }, label);
+  // La feuille se ferme d'abord : « Donnée » peut en ouvrir une autre (déjà notée ailleurs).
+  const give = () => { sheet.close(); giveMedication(ctx, { nom: reminder.label, dose: reminder.dose, reminderId: reminder.id }); };
+  const skip = () => { sheet.close(); skipReminder(ctx, reminder); };
+
+  async function render() {
+    const st = reminderStatus(reminder, await store.listEvents(ctx.householdId), Date.now());
+    text.dataset.state = st.state;
+    if (st.state === 'donne') {
+      text.textContent = `Déjà notée ${takesList(ctx, st.takes)}.`;
+      actions.replaceChildren(button('rappel-2e-prise', 'Ajouter une prise', false, give), button('rappel-fermer', 'Fermer', true, sheet.close));
+    } else if (st.state === 'saute') {
+      text.textContent = `Pas aujourd'hui, noté${by(ctx, st.skip)}.`;
+      actions.replaceChildren(button('rappel-donnee', 'Donnée', false, give), button('rappel-fermer', 'Fermer', true, sheet.close));
+    } else {
+      text.textContent = "Pas encore notée aujourd'hui.";
+      actions.replaceChildren(button('rappel-pas-aujourdhui', "Pas aujourd'hui", false, skip), button('rappel-donnee', 'Donnée', true, give));
+    }
+  }
+
+  if (!reminder?.active) {
+    text.textContent = "Ce rappel n'est plus actif.";
+    return;
+  }
+  freshEvents(ctx).then(() => { ready = true; return render(); });
 }
 
 // ---------- saisies ----------

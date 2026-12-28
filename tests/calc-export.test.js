@@ -51,7 +51,7 @@ describe('export JSON', () => {
     assert.equal(out.format, EXPORT_VERSION);
     assert.equal(out.exporte_le, iso(NOW));
     assert.deepEqual(out.foyer, { nom: 'Famille', nuit_debut: '20:00:00', nuit_fin: '07:00:00', rappel_repas_heures: 3 });
-    assert.deepEqual(out.rappels, [{ id: 'r1', bebe: 'Cléa', libelle: 'Vitamine D', dose: '1 goutte', heure: '09:00:00', actif: true }]);
+    assert.deepEqual(out.rappels, [{ id: 'r1', bebe: 'Cléa', libelle: 'Vitamine D', dose: '1 goutte', heure: '09:00:00', repetition_heures: 2, heure_fin: '22:00', actif: true }]);
     assert.equal(exportFileName(NOW), 'clea-et-nous-2026-12-10.json');
     assert.equal(exportFileName(at(1, 0, 30, 1)), 'clea-et-nous-2026-01-01.json', 'jour de Paris, pas UTC');
   });

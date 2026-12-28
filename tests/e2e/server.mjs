@@ -15,8 +15,8 @@ const TYPES = {
 // (le dossier supabase/ à la racine, mais pas vendor/supabase.js)
 const FORBIDDEN = /(^|[\\/])(\.env[^\\/]*|\.git|node_modules)([\\/]|$)|^supabase[\\/]/;
 
-/** Démarre le serveur ; port 0 = port libre au hasard. */
-export function startServer(port = 0) {
+/** Démarre le serveur ; port 0 = port libre au hasard. patch(chemin, contenu) : modifie un fichier servi. */
+export function startServer(port = 0, patch = null) {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     if (!url.pathname.startsWith(PREFIX)) { res.writeHead(404).end(); return; }
@@ -25,7 +25,8 @@ export function startServer(port = 0) {
     const file = path.resolve(ROOT, rel);
     if (!file.startsWith(ROOT + path.sep) || FORBIDDEN.test(rel)) { res.writeHead(403).end(); return; }
     try {
-      const body = await readFile(file);
+      let body = await readFile(file);
+      if (patch) body = patch(rel, body) ?? body;
       res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
       res.end(body);
     } catch { res.writeHead(404).end('404'); }

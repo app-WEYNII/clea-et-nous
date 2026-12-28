@@ -1,7 +1,7 @@
 // Clea & Nous — réglages.
 // Parents : fiche de Cléa, plage nuit, seuil d'alerte des repas, prénom affiché. Enregistrés
 // directement sur le serveur (réseau requis) : ce sont des réglages rares, pas des saisies.
-// Tout le monde (garde comprise) : « Cet appareil » — affichage Auto / Jour / Nuit, déconnexion.
+// Tout le monde (garde comprise) : « Cet appareil » — affichage Auto / Jour / Nuit, déconnexion ; notifications pour les parents.
 
 import { h } from './dom.js';
 import { icon } from './icons.js';
@@ -10,8 +10,12 @@ import { segmented } from './entries.js';
 import { openSheet } from './sheet.js';
 import { supabase } from '../auth.js';
 import * as sync from '../sync.js';
-import { parisParts, parisWallToMs, kgInput, parseKg, parseCm, weightError, lengthError } from '../calc.js';
+import {
+  parisParts, parisWallToMs, kgInput, parseKg, parseCm, weightError, lengthError,
+  reminderSlots, reminderHours, REPEAT_DEFAULT, REMINDER_END_DEFAULT,
+} from '../calc.js';
 import { getThemeMode, setThemeMode } from '../theme.js';
+import { notificationsField } from './notifications.js';
 import { compressPhoto, uploadPhoto, fillAvatar } from '../photo.js';
 import { exportData } from './export.js';
 import { openImpression } from './impression.js';
@@ -55,6 +59,7 @@ export function openReglages(ctx, { onSignOut }) {
   const device = section('Cet appareil',
     segmented('Affichage', [['auto', 'Auto'], ['jour', 'Jour'], ['nuit', 'Nuit']], getThemeMode(), setThemeMode, 'theme'),
     h('p', { class: 'field-hint' }, `Auto : affichage tamisé de ${hh.night_start.slice(0, 5)} à ${hh.night_end.slice(0, 5)}. Réglage propre à ce téléphone.`),
+    parent ? notificationsField(ctx) : null,
     h('button', {
       type: 'button', class: 'btn btn-neutral btn-wide', 'data-testid': 'signout',
       onclick: async () => {
@@ -179,7 +184,8 @@ function exportSection(ctx) {
 }
 
 // ---------- rappels (parents) ----------
-// Une heure par jour ; le bandeau s'affiche une fois l'heure passée, tant que rien n'est noté.
+// Une heure de début ; le bandeau s'affiche une fois l'heure passée, tant que rien n'est noté. Répétition
+// et heure de fin ne servent qu'aux notifications (téléphones qui les ont activées).
 // « Désactiver » plutôt que supprimer : les prises passées gardent leur rappel.
 
 function remindersSection(ctx) {
@@ -190,8 +196,8 @@ function remindersSection(ctx) {
     list.replaceChildren(...(all.length ? all.map((r) => h('li', { class: 'sante-row', 'data-testid': 'reg-rappel', 'data-id': r.id, 'data-active': String(r.active) },
       h('button', { type: 'button', class: 'sante-btn', onclick: () => openReminder(ctx, r, draw) },
         h('span', { class: 'sante-text' }, [r.label, r.dose].filter(Boolean).join(' · ')),
-        h('span', { class: 'sante-sub' }, r.active ? `chaque jour à ${String(r.time_of_day || '00:00').slice(0, 5)}` : 'désactivé'))))
-      : [h('li', { class: 'sante-empty' }, 'Aucun rappel. Par exemple : Vitamine D, chaque jour à 9:00.')]));
+        h('span', { class: 'sante-sub' }, r.active ? reminderHours(r) : 'désactivé'))))
+      : [h('li', { class: 'sante-empty' }, 'Aucun rappel. Par exemple : Vitamine D, chaque jour à 08:00.')]));
   };
   draw();
   return section('Rappels',
@@ -206,7 +212,19 @@ function openReminder(ctx, reminder, redraw) {
   const sheet = openSheet({ title: reminder ? 'Rappel' : 'Nouveau rappel', subtitle: 'Visible par toute la famille', testid: 'sheet-rappel' });
   const label = input({ type: 'text', maxlength: '100', autocomplete: 'off', placeholder: 'Vitamine D', value: reminder?.label || '', 'data-testid': 'rappel-libelle' });
   const dose = input({ type: 'text', maxlength: '100', autocomplete: 'off', placeholder: '1 goutte', value: reminder?.dose || '', 'data-testid': 'rappel-dose' });
-  const time = input({ type: 'time', value: String(reminder?.time_of_day || '09:00').slice(0, 5), 'data-testid': 'rappel-heure' });
+  const time = input({ type: 'time', value: String(reminder?.time_of_day || '08:00').slice(0, 5), 'data-testid': 'rappel-heure' });
+  const end = input({ type: 'time', value: String(reminder?.end_time || REMINDER_END_DEFAULT).slice(0, 5), 'data-testid': 'rappel-fin' });
+  let repeat = reminder?.repeat_hours ?? REPEAT_DEFAULT;
+  const endField = field("Jusqu'à", end);
+  const preview = h('p', { class: 'field-hint', role: 'status', 'data-testid': 'rappel-apercu' });
+  const refresh = () => {
+    endField.hidden = repeat === 0;
+    const slots = time.value ? reminderSlots({ time_of_day: time.value, repeat_hours: repeat, end_time: end.value || time.value }) : [];
+    const list = slots.length > 5 ? [...slots.slice(0, 3), '…', slots.at(-1)] : slots;
+    preview.textContent = slots.length
+      ? `Notification à ${list.join(', ').replace(', …, ', '… ')}, tant que rien n'est noté dans la journée.` : '';
+  };
+  for (const el of [time, end]) el.addEventListener('input', refresh);
   const status = h('p', { class: 'form-status', role: 'status', 'data-testid': 'rappel-statut' });
 
   const write = async (fields) => {
@@ -230,12 +248,21 @@ function openReminder(ctx, reminder, redraw) {
     const l = label.value.trim();
     if (!l) { status.textContent = 'Indique le nom du rappel.'; status.dataset.kind = 'error'; return; }
     if (!time.value) { status.textContent = "Indique l'heure du rappel."; status.dataset.kind = 'error'; return; }
-    write({ label: l, dose: dose.value.trim() || null, time_of_day: time.value, ...(reminder ? {} : { active: true }) });
+    const timed = repeat > 0;
+    if (timed && !end.value) { status.textContent = "Indique jusqu'à quelle heure répéter."; status.dataset.kind = 'error'; return; }
+    if (timed && end.value < time.value) { status.textContent = "L'heure de fin doit être après l'heure de début."; status.dataset.kind = 'error'; return; }
+    write({
+      label: l, dose: dose.value.trim() || null, time_of_day: time.value, repeat_hours: repeat,
+      ...(timed ? { end_time: end.value } : {}), ...(reminder ? {} : { active: true }),
+    });
   };
 
   sheet.body.append(
     field('Médicament ou soin', label),
-    h('div', { class: 'field-row' }, field('Dose', dose), field('Chaque jour à', time)),
+    field('Dose', dose),
+    segmented('Répéter', [[1, '1 h'], [2, '2 h'], [3, '3 h'], [4, '4 h'], [0, 'Jamais']], repeat, (v) => { repeat = Number(v); refresh(); }, 'rappel-repeter'),
+    h('div', { class: 'field-row' }, field('Chaque jour à partir de', time), endField),
+    preview,
     status,
     h('div', { class: 'btn-pair' },
       reminder
@@ -245,6 +272,7 @@ function openReminder(ctx, reminder, redraw) {
         }, reminder.active ? 'Désactiver' : 'Réactiver')
         : null,
       h('button', { type: 'button', class: 'btn btn-primary', 'data-testid': 'rappel-enregistrer', onclick: save }, 'Enregistrer')));
+  refresh();
 }
 
 /**

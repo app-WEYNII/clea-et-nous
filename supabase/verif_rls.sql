@@ -1,15 +1,17 @@
 -- =====================================================================
 -- Clea & Nous — vérification des règles d'accès (RLS, droits, index uniques)
 -- Rejouable. Crée un foyer de TEST et 3 faux comptes (@example.invalid),
--- simule chaque rôle, puis supprime tout ce qu'il a créé. 214 tests (bloc E et cascade compris).
--- Les tests 138 à 174 exigent la migration 20261226_souvenirs_photos ; 175 à 214 : 20261227_souvenirs_videos.
+-- simule chaque rôle, puis supprime tout ce qu'il a créé. 331 tests (bloc E, cascade et notifications compris).
+-- Les tests 138 à 174 exigent la migration 20261226_souvenirs_photos ; 175 à 214 : 20261227_souvenirs_videos ;
+-- 215 à 331 : 20261228_notifications.
 -- Résultat : une ligne par test (attendu / obtenu / ok).
 -- =====================================================================
 
 create temp table if not exists verif (n int, test text, attendu text, obtenu text, ok boolean);
 truncate verif;
 
-do $$
+-- « $verif$ » et pas « $$ » : deux tests contiennent « $d$$q$ », qui fermerait le bloc.
+do $verif$
 declare
   P  constant uuid := 'aaaaaaaa-0000-4000-8000-0000000000a1';  -- parent
   G  constant uuid := 'aaaaaaaa-0000-4000-8000-0000000000a2';  -- garde
@@ -1906,6 +1908,187 @@ begin
   end;
   reset role;
 
+  -- ---------- Notifications (migration 20261228_notifications) ----------
+  -- Les tests de l'essai à blanc, dans deux foyers à part. Tout est annulé à la fin du bloc, appel pg_net compris.
+  -- « length(endpoint) < 60 » : seulement les faux abonnements d'ici, jamais un vrai téléphone (adresse bien plus longue).
+  declare
+    hh uuid := gen_random_uuid(); b uuid := gen_random_uuid(); b3 uuid := gen_random_uuid();
+    hh2 uuid := gen_random_uuid(); b2 uuid := gen_random_uuid();
+    M uuid := gen_random_uuid(); ids jsonb; k text; x text;
+  begin
+    insert into public.households (id, name) values (hh, 'TEST notifications'), (hh2, 'TEST notifications 2');
+    insert into public.babies (id, household_id, first_name) values (b, hh, 'Bébé test'), (b3, hh, 'Jumeau test'), (b2, hh2, 'Bébé test 2');
+    insert into auth.users (id, instance_id, aud, role, email)
+      values (M, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'essai-parent2@example.invalid');
+    insert into public.household_members values (hh, P, 'parent', 'Parent test'), (hh, M, 'parent', 'Parent test 2'), (hh, G, 'garde', 'Garde test');
+    -- {nom} → identifiant : {r} rappel, {e} saisie, {d1} à {d3} téléphones.
+    ids := jsonb_build_object('hh', hh, 'hh2', hh2, 'b', b, 'b2', b2, 'b3', b3, 'P', P, 'M', M, 'G', G, 'O', O, 'r', gen_random_uuid(),
+      'e', gen_random_uuid(), 'd1', gen_random_uuid(), 'd2', gen_random_uuid(), 'd3', gen_random_uuid());
+
+    -- Rôle (P parent, M deuxième parent, G garde, O hors foyer, A sans connexion, V Edge Function, S base), test, action, lecture, attendu.
+    -- Abréviations, développées plus bas. Actions : {RAZ} remise à zéro ; #E remise à zéro puis une saisie ; #S régler le
+    -- rappel ; #A abonner ; #C préparer un compte rendu du service de push ; #G le transmettre.
+    -- Lectures : #D rappels dus (heure de Paris) ; #N combien ; #U combien (heure UTC) ; #V RDV dus ; #R réserver ; #J état.
+    foreach t slice 1 in array array[
+      ['P', 'Rappel créé par un téléphone en v32 (sans les nouvelles colonnes)', $q$insert into public.reminders (id, household_id, baby_id, label, dose, time_of_day, active) values ('{r}', '{hh}', '{b}', 'Vitamine D', '1 goutte', '08:00', true)$q$, $q$select repeat_hours || ' h, ' || end_time from public.reminders where id = '{r}'$q$, '2 h, 22:00:00'],
+      ['P', 'Répétition de 5 h', '#S repeat_hours = 5', '', 'refusé (23514)'],
+      ['P', 'Répétition vide', '#S repeat_hours = null', '', 'refusé (23502)'],
+      ['G', 'Garde : changer la répétition', '#S repeat_hours = 4', $q$select repeat_hours::text from public.reminders where id = '{r}'$q$, '2'],
+      ['S', 'Créneau 07:59:59 (une seconde avant)', '', '#D 2027-03-10 07:59:59', 'rien'],
+      ['S', $q$Créneau 08:00 (à l'heure)$q$, '', '#D 2027-03-10 08:00', $q$Vitamine D : pas encore notée aujourd'hui | Rappel de 08:00 · 1 goutte$q$],
+      ['S', 'Créneau 08:20 (20 min de retard)', '', '#D 2027-03-10 08:20', $q$Vitamine D : pas encore notée aujourd'hui | Rappel de 08:00 · 1 goutte$q$],
+      ['S', 'Créneau 08:20:01 (plus de 20 min : perdu)', '', '#D 2027-03-10 08:20:01', 'rien'],
+      ['S', 'Créneau 09:00 (entre deux)', '', '#D 2027-03-10 09:00', 'rien'],
+      ['S', 'Créneau 10:05 (2e)', '', '#D 2027-03-10 10:05', $q$Vitamine D : pas encore notée aujourd'hui | Rappel de 10:00 · 1 goutte$q$],
+      ['S', 'Créneau 12:00 (3e)', '', '#D 2027-03-10 12:00', $q$Vitamine D : pas encore notée aujourd'hui | Rappel de 12:00 · 1 goutte$q$],
+      ['S', 'Créneau 22:00 (fin comprise)', '', '#D 2027-03-10 22:00', $q$Vitamine D : pas encore notée aujourd'hui | Rappel de 22:00 · 1 goutte$q$],
+      ['S', 'Créneau 23:59 (après la fin)', '', '#D 2027-03-10 23:59', 'rien'],
+      ['S', 'Clé, étiquette, destination, durée de vie', '', $q$select concat_ws(' ', cle, tag, ouvrir, ttl) from private.push_dues('2027-03-10 10:05 Europe/Paris') where household_id = '{hh}'$q$, 'rappel:{r}:2027-03-10T10:00 rappel-{r} rappel:{r} 600'],
+      ['S', 'Jamais répéter : 8 h', '#S repeat_hours = 0', '#N 2027-03-10 08:05', '1'],
+      ['S', 'Jamais répéter : 10 h', '', '#N 2027-03-10 10:05', '0'],
+      ['S', $q$Toutes les 3 h jusqu'à 19 h : 17 h$q$, $q$#S repeat_hours = 3, end_time = '19:00'$q$, '#N 2027-03-10 17:00', '1'],
+      ['S', $q$Toutes les 3 h jusqu'à 19 h : 20 h$q$, '', '#N 2027-03-10 20:00', '0'],
+      ['S', 'Début 23 h, fin 22 h (créé en v32) : une seule', $q$#S repeat_hours = 2, end_time = '22:00', time_of_day = '23:00'$q$, '#D 2027-03-10 23:05', $q$Vitamine D : pas encore notée aujourd'hui | Rappel de 23:00 · 1 goutte$q$],
+      ['S', 'Sans heure', '#S time_of_day = null', '#N 2027-03-10 08:00', '0'],
+      ['S', 'Rappel désactivé', $q$#S time_of_day = '08:00', active = false$q$, '#N 2027-03-10 08:00', '0'],
+      ['S', $q$Changement d'heure : veille de l'été, 8 h = 7 h UTC$q$, '{RAZ}', '#U 2027-03-27 07:00', '1'],
+      ['S', $q$Changement d'heure : passage à l'été, 8 h = 6 h UTC$q$, '{RAZ}', '#U 2027-03-28 06:00', '1'],
+      ['S', $q$Changement d'heure : passage à l'été, 7 h UTC = 9 h$q$, '{RAZ}', '#U 2027-03-28 07:00', '0'],
+      ['S', $q$Changement d'heure : veille de l'hiver, 8 h = 6 h UTC$q$, '{RAZ}', '#U 2027-10-30 06:00', '1'],
+      ['S', $q$Changement d'heure : passage à l'hiver, 8 h = 7 h UTC$q$, '{RAZ}', '#U 2027-10-31 07:00', '1'],
+      ['S', $q$Changement d'heure : passage à l'hiver, 6 h UTC = 7 h$q$, '{RAZ}', '#U 2027-10-31 06:00', '0'],
+      ['S', 'Prise par le rappel (autre nom)', '#E medicament|2027-03-10 08:10|{"nom":"Autre nom","reminder_id":"{r}"}', '#N 2027-03-10 10:00', '0'],
+      ['S', 'Prise par le nom : majuscules, accents, espaces', '#E medicament|2027-03-10 08:10|{"nom":" VITÀMINE  d"}', '#N 2027-03-10 10:00', '0'],
+      ['S', 'Prise notée : de nouveau le lendemain', '', '#N 2027-03-11 08:00', '1'],
+      ['S', 'Prise supprimée : ne compte plus', $q$update public.events set deleted_at = now() where id = '{e}'$q$, '#N 2027-03-10 10:00', '1'],
+      ['S', 'Prise de la veille à 23:59', '#E medicament|2027-03-09 23:59|{"nom":"Vitamine D"}', '#N 2027-03-10 08:00', '1'],
+      ['S', 'Prise de 00:01', '#E medicament|2027-03-10 00:01|{"nom":"Vitamine D"}', '#N 2027-03-10 08:00', '0'],
+      ['S', 'Autre médicament', '#E medicament|2027-03-10 08:10|{"nom":"Fer"}', '#N 2027-03-10 10:00', '1'],
+      ['S', $q$Prise d'un autre bébé$q$, '#E medicament|2027-03-10 08:10|{"nom":"Vitamine D"}|b3', '#N 2027-03-10 10:00', '1'],
+      ['S', $q$Prise d'un autre foyer$q$, '#E medicament|2027-03-10 08:10|{"nom":"Vitamine D"}|b2|hh2', '#N 2027-03-10 10:00', '1'],
+      ['S', $q$« Pas aujourd'hui »$q$, $q$delete from public.events where id = '{e}'; #E rappel_saute|2027-03-10 08:10|{"reminder_id":"{r}"}$q$, '#N 2027-03-10 10:00', '0'],
+      ['S', $q$« Pas aujourd'hui » : de nouveau le lendemain$q$, '', '#N 2027-03-11 08:00', '1'],
+      ['S', 'Même nom : Doliprane = dolipràne', '', $q$select (private.nom_normalise('Doliprane') = private.nom_normalise('dolipràne'))::text$q$, 'true'],
+      ['S', 'Même nom : Uvéstérol D = UVESTEROL d', '', $q$select (private.nom_normalise('Uvéstérol D') = private.nom_normalise('UVESTEROL d'))::text$q$, 'true'],
+      ['S', 'Même nom : Fer  (gouttes) = fer (Gouttes)', '', $q$select (private.nom_normalise('Fer  (gouttes)') = private.nom_normalise('fer (Gouttes)'))::text$q$, 'true'],
+      ['S', 'RDV de 10:30, le 09 à 18:59', '#E rdv|2027-03-10 10:30|{"categorie":"pediatre","notes":"SECRET"}', '#V 2027-03-09 18:59', 'rien'],
+      ['S', 'RDV de 10:30, le 09 à 19:00', '', '#V 2027-03-09 19:00', 'Demain 10:30 · RDV pédiatre | '],
+      ['S', 'RDV de 10:30, le 09 à 19:20', '', '#V 2027-03-09 19:20', 'Demain 10:30 · RDV pédiatre | '],
+      ['S', 'RDV de 10:30, le 09 à 19:21', '', '#V 2027-03-09 19:21', 'rien'],
+      ['S', 'RDV de 10:30, le 10 à 09:29', '', '#V 2027-03-10 09:29', 'rien'],
+      ['S', 'RDV de 10:30, le 10 à 09:30', '', '#V 2027-03-10 09:30', $q$Aujourd'hui 10:30 · RDV pédiatre | Dans moins d'une heure$q$],
+      ['S', 'RDV de 10:30, le 10 à 09:51', '', '#V 2027-03-10 09:51', 'rien'],
+      ['S', 'RDV de 10:30, le 10 à 10:30', '', '#V 2027-03-10 10:30', 'rien'],
+      ['S', 'RDV : les notes ne sortent jamais', '', $q$select (to_jsonb(d)::text like '%SECRET%')::text from private.push_dues('2027-03-09 19:00 Europe/Paris') d where household_id = '{hh}' and cle like 'rdv%'$q$, 'false'],
+      ['S', 'RDV déplacé : nouvelle heure', $q$update public.events set started_at = '2027-03-12 11:15 Europe/Paris' where id = '{e}'$q$, '#V 2027-03-11 19:00', 'Demain 11:15 · RDV pédiatre | '],
+      ['S', $q$RDV déplacé : plus rien à l'ancienne$q$, '', '#V 2027-03-10 09:30', 'rien'],
+      ['S', 'RDV supprimé', $q$update public.events set deleted_at = now() where id = '{e}'$q$, '#V 2027-03-11 19:00', 'rien'],
+      ['S', 'RDV à 00:30 : 1 h avant, encore « demain »', '#E rdv|2027-03-10 00:30|{"categorie":"vaccin","notes":"SECRET"}', '#V 2027-03-09 23:30', $q$Demain 00:30 · RDV vaccin | Dans moins d'une heure$q$],
+      ['S', 'RDV « autre »', '#E rdv|2027-03-10 10:30|{"categorie":"autre","notes":"SECRET"}', '#V 2027-03-09 19:00', 'Demain 10:30 · Rendez-vous | '],
+      ['S', $q$RDV le jour du passage à l'été$q$, '#E rdv|2027-03-28 10:30|{"categorie":"pmi","notes":"SECRET"}', '#V 2027-03-27 19:00', 'Demain 10:30 · RDV PMI | '],
+      ['P', 'Parent : abonner son téléphone', '#A P|d1|https://web.push.apple.com/p1', '', 'accepté'],
+      ['M', 'Deuxième parent : abonner son téléphone', '#A M|d2|https://fcm.googleapis.com/fcm/send/m1', '', 'accepté'],
+      ['G', $q$Garde : s'abonner$q$, '#A G|d3|https://fcm.googleapis.com/fcm/send/garde', '', 'refusé (42501)'],
+      ['P', 'Parent : ne voit que le sien', $q$select set_config('verif.lu', count(*)::text, true) from public.push_subscriptions$q$, $q$select current_setting('verif.lu')$q$, '1'],
+      ['M', 'Deuxième parent : ne voit que le sien', $q$select set_config('verif.lu', count(*)::text, true) from public.push_subscriptions$q$, $q$select current_setting('verif.lu')$q$, '1'],
+      ['G', 'Garde : ne voit rien', $q$select set_config('verif.lu', count(*)::text, true) from public.push_subscriptions$q$, $q$select current_setting('verif.lu')$q$, '0'],
+      ['O', 'Hors foyer : ne voit rien', $q$select set_config('verif.lu', count(*)::text, true) from public.push_subscriptions$q$, $q$select current_setting('verif.lu')$q$, '0'],
+      ['A', 'Sans connexion : lire', $q$select set_config('verif.lu', count(*)::text, true) from public.push_subscriptions$q$, '', 'refusé (42501)'],
+      ['G', $q$Garde : abonner au nom d'un parent$q$, '#A P|d3|https://fcm.googleapis.com/fcm/send/x', '', 'refusé (42501)'],
+      ['M', $q$Deuxième parent : abonner au nom de l'autre$q$, '#A P|d3|https://fcm.googleapis.com/fcm/send/x', '', 'refusé (42501)'],
+      ['O', $q$Hors foyer : s'abonner à ce foyer$q$, '#A O|d3|https://fcm.googleapis.com/fcm/send/x', '', 'refusé (42501)'],
+      ['M', $q$Deuxième parent : changer celui de l'autre$q$, $q$update public.push_subscriptions set endpoint = 'https://fcm.googleapis.com/fcm/send/vole' where device_id = '{d1}'$q$, $q$select endpoint from public.push_subscriptions where device_id = '{d1}'$q$, 'https://web.push.apple.com/p1'],
+      ['M', $q$Deuxième parent : donner le sien à l'autre$q$, $q$update public.push_subscriptions set user_id = '{P}' where device_id = '{d2}'$q$, '', 'refusé (42501)'],
+      ['M', $q$Deuxième parent : supprimer celui de l'autre$q$, $q$delete from public.push_subscriptions where device_id = '{d1}'$q$, $q$select count(*)::text from public.push_subscriptions where device_id = '{d1}'$q$, '1'],
+      ['M', 'Nouvelle adresse, même téléphone : remplacée', '#A M|d2|https://fcm.googleapis.com/fcm/send/m2|on conflict (user_id, device_id) do update set endpoint = excluded.endpoint', $q$select string_agg(endpoint, ' ') from public.push_subscriptions where user_id = '{M}'$q$, 'https://fcm.googleapis.com/fcm/send/m2'],
+      ['M', 'Adresse déjà prise par un autre compte', '#A M|d3|https://web.push.apple.com/p1', '', 'refusé (23505)'],
+      ['M', 'Adresse refusée : autre site', '#A M|d3|https://exemple.invalid/x', '', 'refusé (23514)'],
+      ['M', 'Adresse refusée : sans https', '#A M|d3|http://fcm.googleapis.com/x', '', 'refusé (23514)'],
+      ['M', 'Adresse refusée : faux domaine', '#A M|d3|https://fcm.googleapis.com.exemple.invalid/x', '', 'refusé (23514)'],
+      ['M', 'Adresse refusée : domaine dans le chemin', '#A M|d3|https://exemple.invalid/fcm.googleapis.com/x', '', 'refusé (23514)'],
+      ['M', 'Adresse refusée : identifiant et port', '#A M|d3|https://a@fcm.googleapis.com:80/x', '', 'refusé (23514)'],
+      ['M', 'Adresse refusée : domaine voisin', '#A M|d3|https://xpush.apple.com/x', '', 'refusé (23514)'],
+      ['P', 'Parent : push_prendre', $q$select * from public.push_prendre('x')$q$, '', 'refusé (42501)'],
+      ['P', 'Parent : push_resultats', $q$select public.push_resultats('x', '[]')$q$, '', 'refusé (42501)'],
+      ['A', 'Sans connexion : push_prendre', $q$select * from public.push_prendre('x')$q$, '', 'refusé (42501)'],
+      ['A', 'Sans connexion : push_resultats', $q$select public.push_resultats('x', '[]')$q$, '', 'refusé (42501)'],
+      ['P', 'Parent : lire le journal', 'select * from private.push_log', '', 'refusé (42501)'],
+      ['P', 'Parent : lancer un passage', 'select private.push_tick()', '', 'refusé (42501)'],
+      ['P', $q$Parent : lire le secret d'appel$q$, 'select * from vault.decrypted_secrets', '', 'refusé (42501)'],
+      ['P', 'Parent : lire les tâches cron', 'select * from cron.job', '', 'refusé (42501)'],
+      ['V', 'Edge Function : mauvais secret', $q$select * from public.push_prendre(repeat('0', 64))$q$, '', 'refusé (42501)'],
+      ['V', 'Edge Function : sans secret', 'select * from public.push_prendre(null)', '', 'refusé (42501)'],
+      ['S', 'Envoi de 8 h : une fois par téléphone', '{RAZ}', '#R 2027-03-10 08:00', '2'],
+      ['S', 'Passage de 8 h 05 : rien de nouveau', '', '#R 2027-03-10 08:05', '0'],
+      ['S', 'Créneau de 10 h : les deux', '', '#R 2027-03-10 10:00', '2'],
+      ['S', 'Même téléphone, deux comptes : une seule fois', '{RAZ}; #A P|d2|https://fcm.googleapis.com/fcm/send/partage', $q$select count(*) || ' dont ' || count(*) filter (where endpoint = 'https://fcm.googleapis.com/fcm/send/partage' or endpoint = 'https://fcm.googleapis.com/fcm/send/m2') || ' sur ce téléphone' from private.push_reserver('2027-03-10 08:00 Europe/Paris') where length(endpoint) < 60$q$, '2 dont 1 sur ce téléphone'],
+      ['S', 'Membre retiré du foyer : plus rien', $q${RAZ}; delete from public.push_subscriptions where endpoint = 'https://fcm.googleapis.com/fcm/send/partage'; delete from public.household_members where user_id = '{M}'$q$, '#R 2027-03-10 08:00', '1'],
+      ['S', 'Parent devenu garde : plus rien', $q${RAZ}; insert into public.household_members values ('{hh}', '{M}', 'garde', 'Parent test 2')$q$, '#R 2027-03-10 08:00', '1'],
+      ['S', '(redevenu parent)', $q$update public.household_members set role = 'parent' where user_id = '{M}'$q$, $q$select count(*)::text from public.push_subscriptions where household_id = '{hh}'$q$, '2'],
+      ['S', 'Abonnement de garde déjà présent : ne reçoit rien', '{RAZ}; #A G|d3|https://fcm.googleapis.com/fcm/send/garde', $q$select count(*) || ' dont ' || count(*) filter (where endpoint = 'https://fcm.googleapis.com/fcm/send/garde') || ' pour la garde' from private.push_reserver('2027-03-10 08:00 Europe/Paris') where length(endpoint) < 60$q$, '2 dont 0 pour la garde'],
+      ['S', 'Abonnement de garde seul dans le foyer : rien à envoyer', $q${RAZ}; update public.household_members set role = 'garde' where household_id = '{hh}'$q$, $q$select count(*)::text from private.push_a_envoyer('2027-03-10 08:00 Europe/Paris') where household_id = '{hh}'$q$, '0'],
+      ['S', '(parents remis)', $q$update public.household_members set role = 'parent' where user_id in ('{P}', '{M}')$q$, $q$select count(*)::text from public.household_members where household_id = '{hh}' and role = 'parent'$q$, '2'],
+      ['G', 'Garde : modifier un abonnement déjà présent', $q$update public.push_subscriptions set endpoint = 'https://fcm.googleapis.com/fcm/send/garde2' where device_id = '{d3}'$q$, '', 'refusé (42501)'],
+      ['G', 'Garde : retirer un abonnement déjà présent', $q$delete from public.push_subscriptions where device_id = '{d3}'$q$, $q$select count(*)::text from public.push_subscriptions where device_id = '{d3}'$q$, '0'],
+      ['S', 'Rappel dû maintenant, vrai secret chargé', $q${RAZ}; #S time_of_day = date_trunc('minute', now() at time zone 'Europe/Paris')::time, repeat_hours = 0; select set_config('verif.secret', decrypted_secret, true) from vault.decrypted_secrets where name = 'push_appel'$q$, $q$select length(current_setting('verif.secret'))::text$q$, '64'],
+      ['S', 'Passage : un seul appel, vers notifier, avec le secret', 'select private.push_tick()', $q$select count(*) || ' ' || bool_and(url = 'https://ctddwfmvetoootnmzcib.supabase.co/functions/v1/notifier') || ' ' || bool_and(headers->>'x-appel-secret' = current_setting('verif.secret')) from net.http_request_queue$q$, '1 true true'],
+      ['S', 'Passage sans rien à envoyer : aucun appel', '', $q$select coalesce(private.push_tick('2027-03-10 02:00 Europe/Paris')::text, 'aucun')$q$, 'aucun'],
+      ['V', 'Edge Function : prend les envois', $q$select set_config('verif.lu', count(*)::text, true) from public.push_prendre(current_setting('verif.secret')) where length(endpoint) < 60$q$, $q$select current_setting('verif.lu')$q$, '2'],
+      ['V', 'Edge Function : 2e appel, rien', $q$select set_config('verif.lu', count(*)::text, true) from public.push_prendre(current_setting('verif.secret')) where length(endpoint) < 60$q$, $q$select current_setting('verif.lu')$q$, '0'],
+      ['S', '(service en panne)', '#C 503', '', 'accepté'],
+      ['V', '503 : réservation rendue', '#G', '#J', '1 abonnement, 0 au journal, statut -'],
+      ['V', '503 : nouvel essai au passage suivant', $q$select set_config('verif.lu', count(*)::text, true) from public.push_prendre(current_setting('verif.secret')) where length(endpoint) < 60$q$, $q$select current_setting('verif.lu')$q$, '1'],
+      ['S', '(pas de réponse)', '#C null', '', 'accepté'],
+      ['V', 'Pas de réponse : peut-être reçue, pas renvoyée', '#G', '#J', '1 abonnement, 1 au journal, statut -'],
+      ['S', '(410, adresse changée depuis)', '#C 410 x', '', 'accepté'],
+      ['V', $q$410 sur l'ancienne adresse : le nouvel abonnement reste$q$, '#G', '#J', '1 abonnement, 1 au journal, statut 410'],
+      ['S', '(410, adresse actuelle)', '#C 410', '', 'accepté'],
+      ['V', 'Abonnement expiré : supprimé', '#G', '#J', '0 abonnement, 1 au journal, statut 410'],
+      ['P', 'Parent : se désabonner', $q$delete from public.push_subscriptions where device_id = '{d1}'$q$, $q$select count(*)::text from public.push_subscriptions where household_id = '{hh}'$q$, '0'],
+      ['S', 'Tâches cron', '', $q$select string_agg(jobname || ' ' || schedule, ', ' order by jobname) from cron.job$q$, 'clea-notifications */5 * * * *, clea-notifications-menage 17 3 * * *'],
+      ['S', 'Ménage', 'select private.push_menage()', '', 'accepté']
+    ]::text[] loop
+      x := '';
+      foreach k in array regexp_split_to_array(t[3], '; (?=[#a-z{])') loop
+        x := x || case left(k, 2)
+          when '#E' then format($q$ {RAZ}; insert into public.events (id, household_id, baby_id, type, started_at, data, created_by) values ('{e}', '{%s}', '{%s}', '%s', '%s Europe/Paris', '%s', '{P}');$q$,
+            coalesce(nullif(split_part(k, '|', 5), ''), 'hh'), coalesce(nullif(split_part(k, '|', 4), ''), 'b'), substr(split_part(k, '|', 1), 4), split_part(k, '|', 2), split_part(k, '|', 3))
+          when '#S' then format($q$ update public.reminders set %s where id = '{r}';$q$, substr(k, 4))
+          when '#A' then format($q$ insert into public.push_subscriptions (household_id, user_id, device_id, endpoint, p256dh, auth) values ('{hh}', '{%s}', '{%s}', '%s', repeat('A', 87), repeat('b', 22)) %s;$q$,
+            substr(split_part(k, '|', 1), 4), split_part(k, '|', 2), split_part(k, '|', 3), split_part(k, '|', 4))
+          when '#C' then format($q$ select set_config('verif.r', jsonb_agg(jsonb_build_object('envoi', l.id, 'statut', %s, 'endpoint', s.endpoint || '%s'))::text, true) from private.push_log l join public.push_subscriptions s on s.id = l.subscription_id where l.device_id = '{d2}';$q$, split_part(k, ' ', 2), split_part(k, ' ', 3))
+          when '#G' then $q$ select public.push_resultats(current_setting('verif.secret'), current_setting('verif.r')::jsonb);$q$
+          else k || ';' end;
+      end loop;
+      t[3] := replace(x, '{RAZ}', $q$delete from public.events where household_id in ('{hh}', '{hh2}'); delete from private.push_log where household_id = '{hh}'; update public.reminders set active = true, time_of_day = '08:00', repeat_hours = 2, end_time = '22:00' where id = '{r}'$q$);
+      k := substr(t[4], 4);
+      t[4] := case left(t[4], 2)
+        when '#D' then format($q$select coalesce(string_agg(titre || ' | ' || texte, ' + '), 'rien') from private.push_dues('%s Europe/Paris') where household_id = '{hh}' and cle like 'rappel%%'$q$, k)
+        when '#V' then format($q$select coalesce(string_agg(titre || ' | ' || texte, ' + '), 'rien') from private.push_dues('%s Europe/Paris') where household_id = '{hh}' and cle like 'rdv%%'$q$, k)
+        when '#N' then format($q$select count(*)::text from private.push_dues('%s Europe/Paris') where household_id = '{hh}'$q$, k)
+        when '#U' then format($q$select count(*)::text from private.push_dues('%s UTC') where household_id = '{hh}'$q$, k)
+        when '#R' then format($q$select count(*)::text from private.push_reserver('%s Europe/Paris') where length(endpoint) < 60$q$, k)
+        when '#J' then $q$select (select count(*) from public.push_subscriptions where device_id = '{d2}') || ' abonnement, ' || (select count(*) || ' au journal, statut ' || coalesce(max(statut)::text, '-') from private.push_log where device_id = '{d2}')$q$
+        else t[4] end;
+      for k in select jsonb_object_keys(ids) loop
+        t[3] := replace(t[3], '{' || k || '}', ids->>k); t[4] := replace(t[4], '{' || k || '}', ids->>k); t[5] := replace(t[5], '{' || k || '}', ids->>k);
+      end loop;
+      begin
+        perform set_config('request.jwt.claims', json_build_object('sub', case t[1] when 'P' then P when 'M' then M when 'G' then G when 'O' then O end, 'role', 'authenticated')::text, true);
+        if t[1] in ('P', 'M', 'G', 'O') then set local role authenticated; elsif t[1] = 'A' then set local role anon; elsif t[1] = 'V' then set local role service_role; end if;
+        if t[3] <> ';' then execute t[3]; end if;
+        res := 'accepté';
+      exception when others then res := 'refusé (' || sqlstate || ')' || case when t[5] like 'refusé%' then '' else ' ' || sqlerrm end;
+      end;
+      reset role;
+      if res = 'accepté' and t[4] <> '' then execute t[4] into res; end if;
+      r_test := r_test || ('Notifications : ' || t[2]); r_att := r_att || t[5]; r_obt := r_obt || coalesce(res, 'null');
+    end loop;
+    raise exception 'annulation des notifications' using errcode = 'P0001';
+  exception when sqlstate 'P0001' then null;
+  end;
+  reset role;
+
   -- ---------- Résultats puis nettoyage (en postgres) ----------
   reset role;
   perform set_config('request.jwt.claims', '', true);
@@ -1919,6 +2102,6 @@ begin
   delete from public.households        where id in (hh, hh2);
   delete from auth.users               where id in (P, G, O);
 end;
-$$;
+$verif$;
 
 select n, test, attendu, obtenu, ok from verif order by n;

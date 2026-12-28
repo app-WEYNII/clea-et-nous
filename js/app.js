@@ -14,6 +14,7 @@ import { h } from './ui/dom.js';
 import { mountNotices, unmountNotices } from './ui/notices.js';
 import { startPhotoSync, stopPhotoSync, onPhotoFailure } from './souvenirs.js';
 import { showNotice } from './ui/toast.js';
+import { startNotifications, stopNotifications } from './ui/notifications.js';
 
 // Photos ou vidéos de souvenir refusées par le serveur : on le dit (jamais de retour silencieux).
 onPhotoFailure(({ status, count, videos }) => {
@@ -90,12 +91,14 @@ async function startApp(userId) {
   renderHome(root, ctx, { onSignOut: () => teardown() });
 
   // Raccourci Android (./?action=…) : on l'exécute une fois, puis on nettoie l'adresse
-  // pour qu'un rechargement ne le rejoue pas.
-  const action = new URLSearchParams(location.search).get('action');
-  if (action) {
-    history.replaceState(null, '', location.pathname);
-    runShortcut(action);
-  }
+  // pour qu'un rechargement ne le rejoue pas. Pareil pour un tap sur une notification
+  // (./?ouvrir=rappel:<id> ou rdv:<id>).
+  const params = new URLSearchParams(location.search);
+  const action = params.get('action');
+  const opened = params.get('ouvrir');
+  if (action || opened) history.replaceState(null, '', location.pathname);
+  if (action) runShortcut(action);
+  startNotifications(() => current, opened);
 }
 
 /**
@@ -154,6 +157,7 @@ async function teardown() {
   unmountSyncStatus();
   unmountNotices();
   stopPhotoSync();
+  await stopNotifications(); // avant signOut : il faut encore la session pour retirer l'abonnement
   await sync.stop();
   await signOut();
   await store.clearAll();

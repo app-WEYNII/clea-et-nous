@@ -375,7 +375,12 @@ function updateSleepBanner() {
 // ni « Pas aujourd'hui ». Une prise notée sur n'importe quel téléphone le fait disparaître.
 
 function reminderBanner({ reminder, dueMs }) {
-  const busy = (btn, run) => async () => { btn.disabled = true; try { await run(); } finally { btn.disabled = false; } };
+  const busy = (btn, run) => async () => {
+    const label = btn.textContent;
+    btn.disabled = true;
+    const slow = setTimeout(() => { btn.textContent = 'Vérification…'; }, 400); // réseau lent : on voit qu'il se passe quelque chose
+    try { await run(); } finally { clearTimeout(slow); btn.textContent = label; btn.disabled = false; }
+  };
   const give = h('button', { type: 'button', class: 'rb-btn rb-btn-strong', 'data-testid': 'reminder-give' }, 'Donnée');
   give.addEventListener('click', busy(give, () => giveMedication(ctx, { nom: reminder.label, dose: reminder.dose, reminderId: reminder.id })));
   const skip = h('button', { type: 'button', class: 'rb-btn', 'data-testid': 'reminder-skip' }, "Pas aujourd'hui");
@@ -384,7 +389,7 @@ function reminderBanner({ reminder, dueMs }) {
     class: 'reminder-banner', 'data-testid': 'reminder-banner', 'data-id': reminder.id, 'aria-label': `Rappel : ${reminder.label}`,
   },
   h('span', { class: 'rb-icon' }, icon('pilule', 22)),
-  h('span', { class: 'rb-title' }, `${reminder.label} pas encore donnée aujourd'hui`),
+  h('span', { class: 'rb-title' }, `${reminder.label} : pas encore notée aujourd'hui`),
   h('span', { class: 'rb-detail' }, [reminder.dose, `rappel à ${formatClock(dueMs)}`].filter(Boolean).join(' · ')),
   h('div', { class: 'rb-actions' }, give, skip));
 }
