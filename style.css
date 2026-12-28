@@ -1795,13 +1795,16 @@ button.reply-quote { text-decoration: underline; text-decoration-color: var(--li
   color: var(--neutral-ink);
   font: inherit;
   text-align: left;
+  text-decoration: none;
 }
+.agenda-ou { margin: 6px 0 0; font-size: 15px; font-weight: 700; color: var(--ink-2); }
 .agenda-opt-strong { background: var(--ink); color: var(--surface); }
 :root[data-theme="nuit"] .agenda-opt-strong { background: var(--line-strong); color: var(--ink); }
 .agenda-ico { display: flex; flex: none; }
 .agenda-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .agenda-label { font-size: 16px; font-weight: 700; }
 .agenda-hint { font-size: 13px; opacity: 0.8; }
+.abo-notes { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 4px; padding-left: 18px; font-size: 14px; color: var(--ink-2); }
 
 /* Écran Santé */
 .sante { display: flex; flex-direction: column; gap: 14px; }

@@ -1,9 +1,9 @@
 -- =====================================================================
 -- Clea & Nous — vérification des règles d'accès (RLS, droits, index uniques)
 -- Rejouable. Crée un foyer de TEST et 3 faux comptes (@example.invalid),
--- simule chaque rôle, puis supprime tout ce qu'il a créé. 331 tests (bloc E, cascade et notifications compris).
+-- simule chaque rôle, puis supprime tout ce qu'il a créé. 377 tests (bloc E, cascade, notifications et calendrier compris).
 -- Les tests 138 à 174 exigent la migration 20261226_souvenirs_photos ; 175 à 214 : 20261227_souvenirs_videos ;
--- 215 à 331 : 20261228_notifications.
+-- 215 à 331 : 20261228_notifications ; 332 à 377 : 20261229_calendrier (PAS ENCORE APPLIQUÉE).
 -- Résultat : une ligne par test (attendu / obtenu / ok).
 -- =====================================================================
 
@@ -2085,6 +2085,105 @@ begin
       r_test := r_test || ('Notifications : ' || t[2]); r_att := r_att || t[5]; r_obt := r_obt || coalesce(res, 'null');
     end loop;
     raise exception 'annulation des notifications' using errcode = 'P0001';
+  exception when sqlstate 'P0001' then null;
+  end;
+  reset role;
+
+  -- ---------- ABONNEMENT AU CALENDRIER (332 à 377) ----------
+  -- Migration 20261229_calendrier. Dans deux foyers à part, tout est annulé à la fin du bloc.
+  -- P parent, G garde, O parent d'un autre foyer, A sans connexion, V l'Edge Function (service_role), S postgres.
+  -- #L compte|empreinte : créer le lien ou le remplacer, comme l'app ; #N : compter les liens visibles ;
+  -- #F : ce que la fonction reçoit pour cette empreinte ; #V : ce qui a été lu ; #I : les RDV lus.
+  declare
+    hh uuid := gen_random_uuid(); b uuid := gen_random_uuid(); b3 uuid := gen_random_uuid();
+    hh2 uuid := gen_random_uuid(); b2 uuid := gen_random_uuid(); ids jsonb; k text;
+  begin
+    insert into public.households (id, name) values (hh, 'TEST calendrier'), (hh2, 'TEST calendrier 2');
+    insert into public.babies (id, household_id, first_name) values (b, hh, 'Bébé test'), (b3, hh, 'Jumeau test'), (b2, hh2, 'Bébé test 2');
+    insert into public.household_members values (hh, P, 'parent', 'Parent test'), (hh, G, 'garde', 'Garde test'), (hh2, O, 'parent', 'Autre test');
+    ids := jsonb_build_object('hh', hh, 'hh2', hh2, 'b', b, 'b2', b2, 'b3', b3, 'P', P, 'G', G, 'O', O,
+      'h1', repeat('1', 64), 'h2', repeat('2', 64), 'h3', repeat('3', 64), 'h4', repeat('4', 64), 'h5', repeat('5', 64),
+      'e1', gen_random_uuid(), 'e2', gen_random_uuid(), 'e3', gen_random_uuid(), 'e4', gen_random_uuid(), 'e5', gen_random_uuid(), 'e6', gen_random_uuid());
+    foreach t slice 1 in array array[
+      ['P', 'Parent : créer son lien', '#L P|{h1}', $q$select token_hash = '{h1}' from public.calendar_links where user_id = '{P}'$q$, 'true'],
+      ['G', 'Garde : créer le sien', '#L G|{h2}', $q$select count(*)::text from public.calendar_links where household_id = '{hh}'$q$, '2'],
+      ['O', 'Parent d''un autre foyer : créer le sien, dans son foyer', $q$insert into public.calendar_links (household_id, token_hash) values ('{hh2}', '{h3}')$q$, $q$select user_id = '{O}' from public.calendar_links where household_id = '{hh2}'$q$, 'true'],
+      ['P', 'Parent : ne voit que le sien', '#N', '#V', '1'],
+      ['G', 'Garde : ne voit que le sien', '#N', '#V', '1'],
+      ['O', 'Autre foyer : ne voit que le sien', '#N', '#V', '1'],
+      ['A', 'Sans connexion : lire', '#N', '', 'refusé (42501)'],
+      ['A', 'Sans connexion : créer', '#L P|{h4}', '', 'refusé (42501)'],
+      ['G', 'Garde : créer au nom du parent', '#L P|{h4}', '', 'refusé (42501)'],
+      ['O', 'Hors foyer : créer un lien vers ce foyer', '#L O|{h4}', '', 'refusé (42501)'],
+      ['O', 'Hors foyer : déplacer son lien vers ce foyer', $q$update public.calendar_links set household_id = '{hh}' where user_id = '{O}'$q$, '', 'refusé (42501)'],
+      ['G', 'Garde : changer le lien du parent', $q$update public.calendar_links set token_hash = '{h4}' where user_id = '{P}'$q$, $q$select token_hash = '{h1}' from public.calendar_links where user_id = '{P}'$q$, 'true'],
+      ['G', 'Garde : donner le sien au parent', $q$update public.calendar_links set user_id = '{P}' where user_id = '{G}'$q$, '', 'refusé (42501)'],
+      ['G', 'Garde : tout supprimer, sans filtre : le sien seulement', 'delete from public.calendar_links', $q$select string_agg(token_hash, ' ' order by token_hash) = '{h1} {h3}' from public.calendar_links where household_id in ('{hh}', '{hh2}')$q$, 'true'],
+      ['G', '(lien de la garde recréé)', '#L G|{h2}', '', 'accepté'],
+      ['P', 'Empreinte trop courte', $q$update public.calendar_links set token_hash = repeat('a', 63) where user_id = '{P}'$q$, '', 'refusé (23514)'],
+      ['P', 'Empreinte en majuscules', $q$update public.calendar_links set token_hash = repeat('A', 64) where user_id = '{P}'$q$, '', 'refusé (23514)'],
+      ['P', 'Empreinte vide (null)', $q$update public.calendar_links set token_hash = null where user_id = '{P}'$q$, '', 'refusé (23502)'],
+      ['P', 'Empreinte déjà prise', $q$update public.calendar_links set token_hash = '{h2}' where user_id = '{P}'$q$, '', 'refusé (23505)'],
+      ['P', 'Date de création : celle du serveur', $q$update public.calendar_links set created_at = '2020-01-01' where user_id = '{P}'$q$, $q$select created_at = now() from public.calendar_links where user_id = '{P}'$q$, 'true'],
+      ['S', 'Colonnes : une empreinte, jamais le jeton', '', $q$select string_agg(column_name, ', ' order by ordinal_position) from information_schema.columns where table_schema = 'public' and table_name = 'calendar_links'$q$, 'household_id, user_id, token_hash, created_at'],
+      ['S', 'Table absente du Realtime', '', $q$select count(*)::text from pg_publication_tables where tablename = 'calendar_links'$q$, '0'],
+      ['S', 'Aucun droit pour anon ni service_role ; pas de TRUNCATE', '', $q$select concat_ws(' ', has_table_privilege('anon', 'public.calendar_links', 'select, insert, update, delete, truncate'), has_table_privilege('service_role', 'public.calendar_links', 'select, insert, update, delete, truncate'), has_table_privilege('authenticated', 'public.calendar_links', 'truncate, references, trigger'))$q$, 'f f f'],
+      ['V', 'Aucun RDV : liste vide', '#F h1', '#V', '[]'],
+      ['S', '(saisies de test)', $q$insert into public.events (id, household_id, baby_id, type, started_at, data, created_by) values
+        ('{e1}', '{hh}', '{b}', 'rdv', now() + interval '3 days', '{"categorie":"pediatre","notes":"SECRET","commentaire":"SECRET"}', '{P}'),
+        ('{e2}', '{hh}', '{b3}', 'rdv', now() + interval '1 day', '{"categorie":"autre","notes":"SECRET","fait_par":"{G}"}', '{G}'),
+        ('{e3}', '{hh}', '{b}', 'rdv', now() - interval '59 minutes', '{"categorie":"pmi"}', '{P}'),
+        ('{e4}', '{hh}', '{b}', 'rdv', now() - interval '61 minutes', '{"categorie":"pmi"}', '{P}'),
+        ('{e5}', '{hh}', '{b}', 'couche', now(), '{"pipi":true,"caca":false}', '{P}'),
+        ('{e6}', '{hh2}', '{b2}', 'rdv', now() + interval '2 days', '{"categorie":"vaccin","notes":"SECRET"}', '{O}')$q$, '', 'accepté'],
+      ['V', 'Lien du parent : RDV en cours et à venir, dans l''ordre', '#F h1', '#I', 'pmi, autre, pediatre'],
+      ['V', 'Lien de la garde : les mêmes', '#F h2', '#I', 'pmi, autre, pediatre'],
+      ['V', 'Lien de l''autre foyer : les siens seulement', '#F h3', '#I', 'vaccin'],
+      ['V', 'Jamais les notes, le commentaire, l''auteur ni le prénom', '#F h1', $q$select (current_setting('verif.lu') ~ 'SECRET|test|{P}|{G}|{b}|{hh}')::text$q$, 'false'],
+      ['V', 'Quatre valeurs par RDV, rien d''autre', '#F h1', $q$select string_agg(distinct k, ', ' order by k) from jsonb_array_elements(current_setting('verif.lu')::jsonb) r, jsonb_object_keys(r) k$q$, 'categorie, debut, id, modifie'],
+      ['V', 'Heure et dernière modification exactes', '#F h1', $q$select bool_and((r->>'debut')::timestamptz = e.started_at and (r->>'modifie')::timestamptz = e.updated_at)::text from jsonb_array_elements(current_setting('verif.lu')::jsonb) r join public.events e on e.id = (r->>'id')::uuid$q$, 'true'],
+      ['P', '(RDV déplacé au lendemain de l''autre, un autre supprimé)', $q$update public.events set started_at = now() + interval '12 hours' where id = '{e1}'; update public.events set deleted_at = now() where id = '{e2}'$q$, '', 'accepté'],
+      ['V', 'RDV déplacé et RDV supprimé : le calendrier suit', '#F h1', $q$select string_agg((r->>'categorie') || ' ' || round(extract(epoch from (r->>'debut')::timestamptz - now()) / 3600)::text, ', ' order by o) from jsonb_array_elements(current_setting('verif.lu')::jsonb) with ordinality as x(r, o)$q$, 'pmi -1, pediatre 12'],
+      ['V', 'Lien inconnu : null, pas une liste vide', '#F h5', '#V', 'inconnu'],
+      ['V', 'Sans empreinte', $q$select set_config('verif.lu', coalesce(public.calendrier_rdv(null)::text, 'inconnu'), true)$q$, '#V', 'inconnu'],
+      ['P', 'Nouveau lien : remplace l''ancien', '#L P|{h4}', $q$select count(*)::text from public.calendar_links where user_id = '{P}'$q$, '1'],
+      ['V', 'Ancien lien : ne donne plus rien', '#F h1', '#V', 'inconnu'],
+      ['V', 'Nouveau lien : les RDV', '#F h4', '#I', 'pmi, pediatre'],
+      ['P', 'Parent : appeler calendrier_rdv, même avec son empreinte', $q$select public.calendrier_rdv('{h4}')$q$, '', 'refusé (42501)'],
+      ['A', 'Sans connexion : appeler calendrier_rdv', $q$select public.calendrier_rdv('{h4}')$q$, '', 'refusé (42501)'],
+      ['V', 'Edge Function : lire la table des liens', 'select * from public.calendar_links', '', 'refusé (42501)'],
+      ['V', 'Edge Function : lire les saisies', 'select * from public.events', '', 'refusé (42501)'],
+      ['P', 'Parent : retirer la garde du foyer', $q$delete from public.household_members where household_id = '{hh}' and user_id = '{G}'$q$, $q$select count(*)::text from public.calendar_links where user_id = '{G}'$q$, '0'],
+      ['V', 'Membre retiré : son lien ne donne plus rien', '#F h2', '#V', 'inconnu'],
+      ['S', 'Membre remis : l''ancien lien ne revient pas', $q$insert into public.household_members values ('{hh}', '{G}', 'garde', 'Garde test'); select set_config('verif.lu', coalesce(public.calendrier_rdv('{h2}')::text, 'inconnu'), true)$q$, '#V', 'inconnu'],
+      ['P', 'Parent : supprimer son lien', $q$delete from public.calendar_links where user_id = '{P}'$q$, $q$select count(*)::text from public.calendar_links where household_id = '{hh}'$q$, '0']
+    ]::text[] loop
+      t[3] := case left(t[3], 2)
+        when '#L' then format($q$insert into public.calendar_links (household_id, user_id, token_hash) values ('{hh}', '{%s}', '%s') on conflict (household_id, user_id) do update set token_hash = excluded.token_hash$q$,
+          substr(split_part(t[3], '|', 1), 4), split_part(t[3], '|', 2))
+        when '#N' then $q$select set_config('verif.lu', count(*)::text, true) from public.calendar_links$q$
+        when '#F' then format($q$select set_config('verif.lu', coalesce(public.calendrier_rdv('{%s}')::text, 'inconnu'), true)$q$, substr(t[3], 4))
+        else t[3] end;
+      t[4] := case t[4]
+        when '#V' then $q$select current_setting('verif.lu')$q$
+        when '#I' then $q$select string_agg(r->>'categorie', ', ' order by o) from jsonb_array_elements(current_setting('verif.lu')::jsonb) with ordinality as x(r, o)$q$
+        else t[4] end;
+      for k in select jsonb_object_keys(ids) loop
+        t[3] := replace(t[3], '{' || k || '}', ids->>k); t[4] := replace(t[4], '{' || k || '}', ids->>k);
+      end loop;
+      begin
+        perform set_config('request.jwt.claims', json_build_object('sub', case t[1] when 'P' then P when 'G' then G when 'O' then O end, 'role', 'authenticated')::text, true);
+        if t[1] in ('P', 'G', 'O') then set local role authenticated; elsif t[1] = 'A' then set local role anon; elsif t[1] = 'V' then set local role service_role; end if;
+        if t[3] <> '' then execute t[3]; end if;
+        res := 'accepté';
+        reset role;
+        if t[4] <> '' then execute t[4] into res; end if;
+      exception when others then res := 'refusé (' || sqlstate || ')' || case when t[5] like 'refusé%' then '' else ' ' || sqlerrm end;
+      end;
+      reset role;
+      r_test := r_test || ('Calendrier : ' || t[2]); r_att := r_att || t[5]; r_obt := r_obt || coalesce(res, 'null');
+    end loop;
+    raise exception 'annulation du calendrier' using errcode = 'P0001';
   exception when sqlstate 'P0001' then null;
   end;
   reset role;

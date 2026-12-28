@@ -40,13 +40,15 @@ js/
   souvenirs.js       # photos et vidéos des souvenirs (bloc E) : compression des photos, file d'envoi, cache IndexedDB
   video.js           # courtes vidéos : compression sur le téléphone (WebCodecs, vendor/mediabunny.js), couleurs, vignette
   push.js            # notifications : abonnement de CE téléphone (l'affichage et le tap sont dans sw.js)
-  ui/                # un module par écran ; notifications.js : réglage « Notifications sur ce téléphone », ouverture au bon endroit ; anneau.js : anneau de la journée ; glisser.js : geste « glisser le doigt » (anneau, poignée des photos) ; ranger.js : ranger une liste en la glissant ; photo-viewer.js : photos et vidéos en plein écran ; video-ajout.js : choisir ou filmer une vidéo, extrait, avancement ; calendrier.js : calendrier (bloc D3) ; agenda.js : « Ajouter à mon agenda » (bloc D4) ; icons.js : icônes SVG au trait ; notices.js : avis du serveur ; wake-prompt.js : « elle est réveillée ? » ; sante.js : santé (bloc A) ; croissance.js : croissance (bloc B) ; export.js, impression.js : export et impression (bloc C) ; journal.js : journal et souvenirs (bloc E)
+  abonnement.js      # abonnement au calendrier des RDV (v34) : le lien secret de ce compte
+  ui/                # un module par écran ; notifications.js : réglage « Notifications sur ce téléphone », ouverture au bon endroit ; anneau.js : anneau de la journée ; glisser.js : geste « glisser le doigt » (anneau, poignée des photos) ; ranger.js : ranger une liste en la glissant ; photo-viewer.js : photos et vidéos en plein écran ; video-ajout.js : choisir ou filmer une vidéo, extrait, avancement ; calendrier.js : calendrier (bloc D3) ; agenda.js : « Ajouter à mon agenda » (bloc D4) ; abonnement.js : « S'abonner au calendrier de Cléa » (v34) ; icons.js : icônes SVG au trait ; notices.js : avis du serveur ; wake-prompt.js : « elle est réveillée ? » ; sante.js : santé (bloc A) ; croissance.js : croissance (bloc B) ; export.js, impression.js : export et impression (bloc C) ; journal.js : journal et souvenirs (bloc E)
 icons/
 supabase/
   schema.sql         # script complet et rejouable
   migrations/        # migrations appliquées depuis la V2 (additives ; leur contenu est aussi dans schema.sql)
     _proposition/    # brouillons NON appliqués, en attente du « go » (jamais repris dans schema.sql)
   functions/notifier/ # Edge Function : index.js (Deno), traitement.js (les deux appels), webpush.js (chiffrement, VAPID)
+  functions/calendrier/ # Edge Function (v34) : index.js (Deno), traitement.js (le fichier .ics servi)
   outils/cles-vapid.mjs # crée la paire de clés VAPID : la publique dans config.js, la paire dans le presse-papiers
   seed.example.sql   # création du foyer + rattachement des comptes (seed.sql réel : ignoré par git)
   verif_rls.sql      # vérifications des droits par rôle
@@ -67,6 +69,7 @@ package.json         # dépendances de DÉVELOPPEMENT (playwright, bcryptjs) ; l
 - `E2E_STORAGE=simule npm run e2e` : **vidéos** des souvenirs gardées en mémoire (`tests/e2e/storage-simule.mjs`), a servi avant la migration `20261227_souvenirs_videos`. Sans la variable (cas normal) : le vrai Storage. Les droits ne sont jamais simulés : ils se vérifient en SQL.
 - `videos.e2e.mjs` et `videos-ajout.e2e.mjs` tournent dans le **Google Chrome installé** (`setup('chrome')`) : le Chromium de Playwright n'a ni H.264 ni AAC. Vidéos fabriquées par le test (`video-test.mjs`), aucune vraie vidéo dans le dépôt. Pas d'essai sur un vrai téléphone Android au 27 déc. 2026.
 - `notifications.e2e.mjs` (Chrome installé : le Chromium de Playwright n'affiche pas de notifications) : l'abonnement du navigateur et la fonction sont **toujours simulés** (`push-simule.mjs`), la table et ses droits sont réels. `E2E_PUSH=simule` simule aussi la table : a servi avant la migration.
+- `abonnement.e2e.mjs` : `E2E_CALENDRIER=simule npm run e2e` garde la table `calendar_links` en mémoire et lance ici le vrai code de la fonction `calendrier` (`calendrier-simule.mjs`) : **obligatoire tant que la migration de la v34 n'est pas appliquée**. Sans la variable : la vraie table et la vraie fonction.
 - Horloge figée (`ctx.clock.setFixedTime`, minuteurs réels) pour ce qui dépend de l'heure (anneau à 20 h 01, semaine de couches) : toujours une heure **passée**, sinon la session de test expire.
 - `captures.e2e.mjs` : capture de chaque écran en iPhone 13 et Pixel 7, de jour et de nuit (plein écran, comme l'app installée), dans `test-results/`, à comparer aux maquettes.
 
@@ -113,6 +116,7 @@ Une table `events` unique pour tout ce qui est daté.
   - `deleted_at` null : **suppression douce uniquement**, jamais de DELETE
 - `reminders` : id, household_id, baby_id, label, dose, time_of_day (heure de début), active, repeat_hours (0 à 4, défaut 2 ; 0 : jamais), end_time (défaut 22:00)
 - `push_subscriptions` : un abonnement par compte et par téléphone (`device_id`, créé par l'app). **Parents seulement.** Adresses d'Apple, Google, Mozilla et Microsoft seulement (CHECK).
+- `calendar_links` (v34, **migration proposée, pas encore appliquée**) : un lien d'abonnement par compte et par foyer, **l'empreinte (SHA-256) du jeton seulement**. Clé étrangère vers `household_members` : un membre retiré perd son lien
 - `private.push_log` : journal d'envoi, invisible de l'API ; index unique `(device_id, cle)` : jamais deux fois la même notification sur le même téléphone
 
 ### Types d'événements et contenu de `data`
@@ -169,6 +173,8 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Realtime : ajouter `events`, `babies`, `households` et `reminders` à la publication `supabase_realtime`.
 - `push_subscriptions` : chacun ne voit et ne gère que les siens ; s'abonner est réservé aux **parents** (`is_parent`). Un abonnement de garde qui existerait déjà (parent devenu garde) ne reçoit rien. La policy restrictive du 10 déc. 2026 a disparu avec la migration du 28 déc. 2026.
 - `public.push_prendre` et `public.push_resultats` : EXECUTE à `service_role` seulement (l'Edge Function), et refusées sans le secret d'appel.
+
+- `calendar_links` (v34, proposée) : chacun ne voit et ne gère que le sien, tous les rôles ; `public.calendrier_rdv` : EXECUTE à `service_role` seulement (l'Edge Function). `verif_rls` 332 à 377 l'exigent.
 
 ### Alertes de sécurité Supabase
 - `auth_leaked_password_protection` (WARN) : **acceptée**. La protection contre les mots de passe divulgués (HaveIBeenPwned) n'existe qu'à partir du plan Pro ; l'organisation est sur le plan gratuit. Compensations : l'app ne se connecte que par code ; minimum de 16 caractères (minuscules, majuscules, chiffres) réglé dans le tableau de bord (Auth › Providers › Email) ; les comptes réels n'ont pas de mot de passe connu (voir ci-dessous).
@@ -282,13 +288,26 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - **« Prochains RDV »** : tous, sans limite ; un tap sélectionne le jour dans la grille.
 - Calculs en dates murales de Paris (changements d'heure) : `monthGrid`, `calendarMarks`, `calendarDay`, `calendarRange`, `daysUntilLabel`… (`tests/calc-calendrier.test.js`) ; e2e : `tests/e2e/calendrier.e2e.mjs`.
 - Aucune migration : lecture de la base locale, et les RDV créés passent par la saisie existante.
-- **« Ajouter à mon agenda »** (bloc D4, `js/ui/agenda.js`) : bouton sous chaque RDV **à venir** du détail du jour, **tous les rôles** (garde comprise, décision du 11 déc. 2026). Une feuille propose selon le téléphone :
+- **« Ajouter à mon agenda »** (bloc D4, `js/ui/agenda.js`) : bouton sous chaque RDV **à venir** du détail du jour, **tous les rôles** (garde comprise, décision du 11 déc. 2026). En premier, l'abonnement à tous les RDV (v34, ci-dessous) ; en secours, ce RDV seul, avec l'annonce du doublon. Pour ce RDV seul, la feuille propose selon le téléphone :
   - iPhone : « Ouvrir dans Calendrier » (le .ics en lien `data:text/calendar`) et « Partager le fichier » (`navigator.share`, sinon téléchargement) ;
   - Android : « Agenda du téléphone » (lien `intent:` ACTION_INSERT pré-rempli, avec `browser_fallback_url` vers Google Agenda), « Google Agenda (site) », « Fichier .ics » (l'app Google Agenda n'importe pas les .ics) ;
   - ailleurs : fichier .ics et Google Agenda.
   - **Exception à « aucun service tiers »** : le lien Google Agenda ouvre `calendar.google.com` avec le titre, l'heure et les notes du RDV, **seulement sur choix explicite** (accord de Luc du 11 déc. 2026 : le RDV finit dans Google Agenda de toute façon). L'app elle-même ne contacte toujours que Supabase.
   - Fichier : un VEVENT, heures en UTC, durée 1 h (un RDV n'a pas de fin en base), alerte 1 h avant, `UID` = id de la saisie, texte échappé, lignes repliées à 75 octets (`buildIcs`, `googleCalendarUrl`, `androidCalendarIntent` ; `tests/calc-agenda.test.js`). Une modification ultérieure du RDV ne suit pas dans l'agenda (dit dans la feuille).
   - **À confirmer sur les vrais téléphones** (Playwright ne peut pas le prouver) : la remise du `data:` à Calendrier sur iPhone (app installée, iOS 26) et l'ouverture de l'agenda par l'`intent:` sur Android. Garder ce qui marche, retirer le reste.
+
+## Abonnement au calendrier (v34 : `js/abonnement.js`, `js/ui/abonnement.js`, `supabase/functions/calendrier`)
+- **État : préparée, rien n'est en ligne.** Migration proposée : `supabase/migrations/_proposition/20261229_calendrier.sql` ; essai à blanc : `supabase/essais/calendrier_essai_a_blanc.sql` (46 tests), à lancer quand Luc est devant l'écran. Ordre après son go : migration, fonction, `verif_rls`, e2e, push.
+- « S'abonner au calendrier de Cléa » : Réglages (tous les rôles) et « Ajouter à mon agenda ». L'app Calendrier relit toute seule `…/functions/v1/calendrier/<jeton>.ics` : un RDV ajouté, modifié ou supprimé suit, au rythme du téléphone (parfois plusieurs heures).
+- **Lien secret, un par compte** : 256 bits tirés sur le téléphone (`crypto.getRandomValues`) ; la base n'a que l'empreinte et ne peut pas le redonner. Le téléphone qui l'a créé le garde (`localStorage`, effacé à la déconnexion). Un autre téléphone du même compte le dit et **ne remplace jamais le lien sans confirmation** : « Créer un nouveau lien » arrête l'ancien partout.
+- **Titre et heure seulement**, parce que le lien n'a pas de mot de passe : ni notes, ni prénom, ni auteur. Le format impose en plus un identifiant technique et la date de dernière modification. Calendrier nommé « Clea & Nous ». RDV à venir, et en cours pendant l'heure affichée ; un RDV passé disparaît de l'agenda, pas de l'app.
+- Lien inconnu ou remplacé : 404. Base en panne : 503, **jamais un calendrier vide** (il effacerait les RDV du téléphone).
+- `verify_jwt` désactivé sur `calendrier` (l'app Calendrier ne sait pas se connecter). Aucun secret à créer. Déployer : les 2 fichiers, `entrypoint_path` `index.js`.
+- **Les journaux de Supabase contiennent l'adresse complète des appels, donc le jeton** : ne jamais les recopier dans un message ni un fichier ; lire `status_code`, pas l'URL.
+- L'alerte 1 h avant est dans le fichier mais le téléphone peut la retirer : ce sont les notifications (v33) qui préviennent.
+- iPhone : lien `webcal:`, sinon « Copier le lien » et ajout à la main (chemin d'Apple pour iOS 26, dit dans la feuille). Android : l'app Google Agenda ne sait pas s'abonner (aide de Google, déc. 2026) ; copier le lien, puis l'ajouter depuis un ordinateur.
+- **À confirmer sur l'iPhone** : l'ouverture de `webcal:` depuis l'app installée. iOS peut faire sa première requête en `http:` avant la redirection vers `https:` (non vérifiable d'ici) ; le lien copié est en `https:`.
+- Tests : `tests/calendrier-abonnement.test.js`, e2e `abonnement.e2e.mjs`.
 
 ## Notifications (V3, bloc F, v33 : `js/push.js`, `js/ui/notifications.js`, `supabase/functions/notifier`)
 - Migration `20261228_notifications` appliquée le 28 déc. 2026 (essai à blanc 117/117 puis go). **Deux cas seulement**, et **parents seulement** (décision du 28 déc. 2026) : la garde ne voit ni le réglage ni l'essai, le bandeau dans l'app lui reste.
@@ -351,7 +370,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - Voit la photo de Cléa, mais ne peut pas la changer.
 - Ajoute des souvenirs avec photo ; ne modifie que les siens.
 - Pas de notifications (v33 : parents seulement) ; le bandeau de rappel reste.
-- Ni export ni impression ; le bouton rond Réglages n'ouvre que « Cet appareil » (affichage, déconnexion).
+- Ni export ni impression ; le bouton rond Réglages n'ouvre que l'abonnement au calendrier (v34) et « Cet appareil » (affichage, déconnexion).
 
 ## PWA
 - `manifest.json` : `name` et `short_name` « Clea & Nous », `lang` « fr », `display` « standalone », `start_url` et `scope` relatifs, couleurs du mode nuit (`#000` : l'écran de lancement ne doit pas éblouir la nuit), icônes 192 / 512 + maskable, `apple-touch-icon` 180 et favicon 32 dans le HTML.
@@ -375,7 +394,7 @@ Autres notifications que les deux de la v33 (tétée ou sommeil oublié, fièvre
 ## Feuille de route
 - **V1** (à utiliser dès la maternité) : connexion, foyer, couches, tétée, biberon, tire-lait, sommeil, accueil, timeline modifiable, hors-ligne, mode nuit, mode garde, raccourcis Android, réglages minimum.
 - **V2** (en 4 blocs, voir `PROMPTS.md`) : **0) sommeil** (bandeau, réveils sans clore le sommeil, temps dormi — fait), santé (température, médicaments avec rappels en bandeau, RDV, soins), croissance avec courbe SVG, vue 7 jours, export JSON, impression/PDF de la semaine (CSS print + `window.print()`).
-- **V3** : **E) journal et « premières fois »** avec photo (fait, migration appliquée le 12 déc. 2026) ; **F) notifications**, réduites à deux cas et aux parents (v33, 28 déc. 2026) ; les RDV dans le calendrier de l'iPhone par abonnement (v34, à venir) ; sélecteur multi-bébés.
+- **V3** : **E) journal et « premières fois »** avec photo (fait, migration appliquée le 12 déc. 2026) ; **F) notifications**, réduites à deux cas et aux parents (v33, 28 déc. 2026) ; les RDV dans le calendrier de l'iPhone par abonnement (v34, préparée, pas encore en ligne) ; sélecteur multi-bébés.
 
 ## Méthode de travail
 - Une phase à la fois (voir `PROMPTS.md`) ; ne pas anticiper la suivante.

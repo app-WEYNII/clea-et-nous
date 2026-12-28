@@ -4,7 +4,7 @@
 // n'est donc JAMAIS mis en cache, ni intercepté.
 
 // Même numéro que VERSION dans js/version.js (affiché dans les Réglages).
-const CACHE = 'clea-et-nous-v33';
+const CACHE = 'clea-et-nous-v34';
 // Où ouvrir l'app après un tap sur une notification (une seule entrée, voir notificationclick).
 const A_OUVRIR = 'clea-et-nous-a-ouvrir';
 
@@ -17,6 +17,7 @@ const PRECACHE = [
   './config.js',
   './vendor/supabase.js',
   './vendor/mediabunny.js',
+  './js/abonnement.js',
   './js/app.js',
   './js/auth.js',
   './js/auth-errors.js',
@@ -50,6 +51,7 @@ const PRECACHE = [
   './js/ui/glisser.js',
   './js/ui/ranger.js',
   './js/ui/calendrier.js',
+  './js/ui/abonnement.js',
   './js/ui/agenda.js',
   './js/ui/export.js',
   './js/ui/impression.js',

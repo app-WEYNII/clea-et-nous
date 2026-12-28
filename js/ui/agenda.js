@@ -1,6 +1,7 @@
 // Clea & Nous — « Ajouter à mon agenda » (bloc D4) : un RDV vers l'agenda du téléphone.
-// Tous les rôles (garde comprise). Rien ne passe par un serveur : le fichier .ics et les liens
-// sont fabriqués ici (calc.js). Le lien Google Agenda ouvre le site de Google : seulement sur
+// En premier, l'abonnement à tous les RDV (v34, abonnement.js) ; l'ajout de ce seul RDV reste en secours.
+// Tous les rôles (garde comprise). Pour un seul RDV, rien ne passe par un serveur : le fichier .ics et les
+// liens sont fabriqués ici (calc.js). Le lien Google Agenda ouvre le site de Google : seulement sur
 // choix explicite (accord de Luc du 11 déc. 2026), et en repli du lien Android.
 // - iPhone : « Ouvrir dans Calendrier » (fichier .ics en lien data:, que Safari remet à
 //   Calendrier) ; « Partager le fichier » (feuille de partage) ;
@@ -11,15 +12,12 @@
 // les téléphones (voir CLAUDE.md, bloc D4).
 
 import { h } from './dom.js';
-import { icon } from './icons.js';
 import { openSheet } from './sheet.js';
 import { babyName } from './sommeil.js';
+import { choice, openSubscription, subscriptionTitle, isIOS, isAndroid } from './abonnement.js';
 import {
   toMs, buildIcs, icsFileName, googleCalendarUrl, androidCalendarIntent, agendaTitle, formatRdvWhen,
 } from '../calc.js';
-
-const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const isAndroid = () => /Android/i.test(navigator.userAgent);
 
 /** Partage du fichier si le téléphone l'accepte, sinon téléchargement. → 'partage' | 'annule' | 'telechargement'. */
 async function shareOrDownload(ics, name, title) {
@@ -53,12 +51,7 @@ export function addToAgenda(ctx, rdv) {
     title: 'Ajouter à mon agenda', subtitle: `${title} · ${formatRdvWhen(toMs(rdv.started_at), Date.now())}`, testid: 'sheet-agenda',
   });
 
-  const option = (testid, iconName, label, hint, run, strong = false) => h('button', {
-    type: 'button', class: `agenda-opt${strong ? ' agenda-opt-strong' : ''}`, 'data-testid': testid,
-    onclick: async () => { await run(); },
-  },
-  h('span', { class: 'agenda-ico' }, icon(iconName, 22)),
-  h('span', { class: 'agenda-txt' }, h('span', { class: 'agenda-label' }, label), h('span', { class: 'agenda-hint' }, hint)));
+  const option = (testid, iconName, label, hint, run) => choice({ testid, iconName, label, hint, run });
 
   const fileOpt = (label, hint) => option('agenda-fichier', 'note', label, hint, async () => {
     const how = await shareOrDownload(ics, file, title);
@@ -75,7 +68,7 @@ export function addToAgenda(ctx, rdv) {
       option('agenda-ios', 'calendrier', 'Ouvrir dans Calendrier', "L'iPhone propose d'ajouter l'événement.", () => {
         location.href = `data:text/calendar;charset=utf-8,${encodeURIComponent(ics)}`;
         sheet.close();
-      }, true),
+      }),
       fileOpt('Partager le fichier', 'Feuille de partage : Calendrier, Mail, Fichiers…'),
     ];
   } else if (isAndroid()) {
@@ -83,7 +76,7 @@ export function addToAgenda(ctx, rdv) {
       option('agenda-android', 'calendrier', 'Agenda du téléphone', "Nouvel événement pré-rempli dans l'agenda.", () => {
         location.href = androidCalendarIntent(rdv, name, google);
         sheet.close();
-      }, true),
+      }),
       googleOpt('Si l\'agenda du téléphone ne s\'ouvre pas.'),
       fileOpt('Fichier .ics', 'Pour un autre agenda (Samsung, Outlook…).'),
     ];
@@ -94,7 +87,14 @@ export function addToAgenda(ctx, rdv) {
     ];
   }
   sheet.body.append(
-    h('div', { class: 'agenda-opts' }, ...options),
-    h('p', { class: 'sheet-note' }, 'Durée indiquée : 1 h, avec une alerte 1 h avant. Une modification du RDV dans l\'app ne suit pas dans l\'agenda.'));
+    h('div', { class: 'agenda-opts' },
+      choice({
+        testid: 'agenda-abonnement', iconName: 'agenda', label: subscriptionTitle(ctx), strong: true,
+        hint: isAndroid() ? 'Tous les RDV, tenus à jour : un lien pour Google Agenda.' : 'Tous les RDV, tenus à jour.',
+        run: () => openSubscription(ctx),
+      }),
+      h('p', { class: 'agenda-ou' }, 'Ou seulement ce rendez-vous'),
+      ...options),
+    h('p', { class: 'sheet-note' }, 'Ce RDV seul : 1 h, avec une alerte 1 h avant. Une modification dans l\'app ne suit pas dans l\'agenda, et il y sera en double avec l\'abonnement.'));
   return sheet;
 }

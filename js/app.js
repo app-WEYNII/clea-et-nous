@@ -15,6 +15,7 @@ import { mountNotices, unmountNotices } from './ui/notices.js';
 import { startPhotoSync, stopPhotoSync, onPhotoFailure } from './souvenirs.js';
 import { showNotice } from './ui/toast.js';
 import { startNotifications, stopNotifications } from './ui/notifications.js';
+import { forgetLink } from './abonnement.js';
 
 // Photos ou vidéos de souvenir refusées par le serveur : on le dit (jamais de retour silencieux).
 onPhotoFailure(({ status, count, videos }) => {
@@ -161,6 +162,7 @@ async function teardown() {
   await sync.stop();
   await signOut();
   await store.clearAll();
+  forgetLink();
   tearingDown = false;
   showLogin();
 }
