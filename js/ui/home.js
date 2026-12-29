@@ -11,7 +11,7 @@ import {
   lastEvent, lastMeal, daySummary, elapsedParts, formatElapsed, feedingLevel, describeCouche, describeEvent,
   toMs, ongoing, nextBreast, lastSein, teteeState, formatChrono, formatDuration, formatClock, formatWhen,
   awakeMs, nightBounds, nightWakings, parisDay, dayBounds, plural, isEntry, sleepState, HOUR,
-  isFever, healthCard, RDV_TITLE, healthCardText, babyAge, ringData,
+  isFever, healthCard, rdvHeading, healthCardText, babyAge, ringData,
 } from '../calc.js';
 import { ringButton, ringKey, ringIsRead } from './anneau.js';
 import { bottomBlock } from './bloc-bas.js';
@@ -418,7 +418,7 @@ function santeCard(events, now) {
       : cell('hc-poids', null, t.poids, () => openCroissance(ctx)),
     cell('hc-med', 'pilule', t.med, () => openSante(ctx)),
     cell('hc-rdv', 'calendrier', t.rdv, () => openCalendrier(ctx, rdv ? { day: parisDay(toMs(rdv.started_at)) } : {}),
-      { more: rdv ? RDV_TITLE[rdv.data?.categorie] : '' }));
+      { more: rdv ? rdvHeading(rdv.data) : '' }));
 }
 
 /**

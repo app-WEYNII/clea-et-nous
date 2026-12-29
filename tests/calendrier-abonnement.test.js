@@ -4,7 +4,7 @@ import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createHandler, feed } from '../supabase/functions/calendrier/traitement.js';
-import { buildIcs, agendaTitle, parisWallToMs, RDV_LABEL } from '../js/calc.js';
+import { buildIcs, agendaTitle, parisWallToMs } from '../js/calc.js';
 
 const ID = '0b7e1c9a-1111-4222-8333-444455556666';
 const TOKEN = 'ab'.repeat(32);
@@ -36,8 +36,9 @@ describe('fichier servi', () => {
   });
 
   test('mêmes titres, identifiant, heures et alerte que le fichier d\'un seul RDV (calc.js)', () => {
-    for (const categorie of [...Object.keys(RDV_LABEL), 'inconnue', null]) {
-      const one = { id: ID, type: 'rdv', started_at: rdv().debut, data: { categorie: categorie in RDV_LABEL ? categorie : 'autre' } };
+    const known = ['pediatre', 'pmi', 'vaccin', 'autre'];
+    for (const categorie of [...known, 'inconnue', null]) {
+      const one = { id: ID, type: 'rdv', started_at: rdv().debut, data: { categorie: known.includes(categorie) ? categorie : 'autre' } };
       const mine = lines(feed([rdv({ categorie })]));
       assert.ok(mine.includes(`SUMMARY:${agendaTitle(one)}`), String(categorie));
       const single = lines(buildIcs(one)).filter((l) => /^(UID|DTSTART|DTEND|SUMMARY|DESCRIPTION|TRIGGER|ACTION|VERSION|PRODID)/.test(l));

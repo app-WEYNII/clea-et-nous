@@ -3,7 +3,8 @@
 //   GET …/functions/v1/calendrier/<jeton>.ics
 // L'app Calendrier ne sait pas se connecter : le secret est dans l'adresse (verify_jwt désactivé). La base
 // ne garde que l'empreinte du jeton. Sans mot de passe, on n'y met que le titre et l'heure : jamais les
-// notes, ni le prénom, ni qui l'a noté.
+// notes, ni le prénom, ni qui l'a noté. Le titre d'un RDV « autre » est un texte écrit dans l'app
+// (« ostéopathe ») : échappé et replié, il ne peut pas ajouter de ligne au fichier.
 // Journaux : ce code n'y écrit ni l'adresse ni un RDV, mais Supabase y enregistre l'adresse complète de
 // chaque appel, jeton compris. Ne jamais les recopier ; pour surveiller, lire status_code, pas l'adresse.
 
@@ -23,10 +24,37 @@ const TIMEZONE = [
   'END:VTIMEZONE',
 ];
 
+/**
+ * « RDV pédiatre », « RDV ostéopathe » (« autre » avec precision, sans doubler un « RDV » déjà écrit),
+ * « Rendez-vous ». La même règle que private.rdv_titre (schema.sql) et rdvTitle (calc.js).
+ */
+function rdvTitle(categorie, precision) {
+  if (categorie !== 'autre') return TITLES[categorie] || 'Rendez-vous';
+  const name = String(precision ?? '').trim().replace(/^(rdv|rendez[- ]vous)([ :-]+|$)/i, '').trim();
+  return name ? `RDV ${name}` : 'Rendez-vous';
+}
+
+/**
+ * Texte échappé (RFC 5545) : barre oblique inverse, point-virgule, virgule, et tout ce qu'un agenda pourrait
+ * prendre pour une fin de ligne. Les autres caractères de contrôle, interdits, sont retirés. Comme icsText (calc.js).
+ */
+const escapeText = (s) => s.replace(/[\\;,]/g, '\\$&').replace(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/g, '\\n').replace(/\p{Cc}/gu, '');
+
+/** Ligne repliée à 75 octets, sans couper un caractère ; la suite commence par une espace. Comme icsFold (calc.js). */
+function fold(line) {
+  const size = (s) => new TextEncoder().encode(s).length;
+  const parts = [''];
+  for (const char of line) {
+    if (size(parts.at(-1)) + size(char) > (parts.length > 1 ? 74 : 75)) parts.push('');
+    parts[parts.length - 1] += char;
+  }
+  return parts.join('\r\n ');
+}
+
 /** Un RDV. Même identifiant que le fichier .ics d'un seul RDV (buildIcs, calc.js), même durée, même alerte. */
-function rdvEvent({ id, categorie, debut, modifie }) {
+function rdvEvent({ id, categorie, precision, debut, modifie }) {
   const start = Date.parse(debut);
-  const title = TITLES[categorie] || 'Rendez-vous';
+  const title = escapeText(rdvTitle(categorie, precision));
   const changed = icsDate(Date.parse(modifie));
   return [
     'BEGIN:VEVENT',
@@ -42,7 +70,7 @@ function rdvEvent({ id, categorie, debut, modifie }) {
   ];
 }
 
-/** Le calendrier entier. Toutes les lignes sont fixes et courtes : rien à échapper ni à replier. */
+/** Le calendrier entier. Seul le titre d'un RDV est un texte libre. */
 export function feed(rdvs) {
   return `${[
     'BEGIN:VCALENDAR',
@@ -57,7 +85,7 @@ export function feed(rdvs) {
     ...TIMEZONE,
     ...rdvs.flatMap(rdvEvent),
     'END:VCALENDAR',
-  ].join('\r\n')}\r\n`;
+  ].map(fold).join('\r\n')}\r\n`;
 }
 
 /** Empreinte gardée en base : SHA-256 du jeton, en hexadécimal (la même que js/abonnement.js). */

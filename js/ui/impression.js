@@ -11,7 +11,7 @@ import * as sync from '../sync.js';
 import * as store from '../store.js';
 import {
   toMs, formatClock, formatDuration, formatCelsius, isFever, describeGrowth, describeEvent, formatGrowth, formatGain,
-  GROWTH, RDV_LABEL, SOIN_LABEL, ageAt, parisParts, periodEndMs, weekReport, plural,
+  GROWTH, rdvName, SOIN_LABEL, ageAt, parisParts, periodEndMs, weekReport, plural,
 } from '../calc.js';
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -115,7 +115,7 @@ export function openImpression(ctx) {
         mesures.length ? h('p', { class: 'pr-sub' }, 'Mesures de ces 7 jours :') : null,
         mesures.length ? h('ul', { class: 'pr-list' }, ...mesures) : null),
       section('Rendez-vous', 'impr-rdv', r.rdvs.map((e) => li(
-        h('strong', {}, `${toMs(e.started_at) > nowMs ? 'À venir · ' : ''}${RDV_LABEL[e.data?.categorie] || 'autre'}`),
+        h('strong', {}, `${toMs(e.started_at) > nowMs ? 'À venir · ' : ''}${rdvName(e.data) || 'rendez-vous'}`),
         ` · ${when(toMs(e.started_at))}${e.data?.notes ? ` · ${e.data.notes}` : ''}`))),
       section('Soins', 'impr-soins', r.soins.map((e) => li(`${SOIN_LABEL[e.data?.soin] || 'Soin'} · ${when(toMs(e.started_at))}${by(e)}`))),
       section('Notes et commentaires', 'impr-notes', [

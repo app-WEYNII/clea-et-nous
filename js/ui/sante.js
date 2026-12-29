@@ -19,7 +19,7 @@ import {
   DAY, toMs, formatClock, formatWhen, relativeLabel, parisParts, parisWallToMs,
   parseCelsius, temperatureError, formatCelsius, isFever, takesOnDay, activeReminders, reminderStatus,
   medicationSummary, recentMedications, upcomingRdvs, formatRdvWhen, lastSoin, daysAgoLabel,
-  SOIN_LABEL, RDV_LABEL, skipOfDay, sameParisDay,
+  SOIN_LABEL, RDV_PRECISION_MAX, cleanPrecision, rdvName, rdvTitle, skipOfDay, sameParisDay,
 } from '../calc.js';
 
 const remindersOf = (ctx) => ctx.reminders || [];
@@ -226,10 +226,40 @@ export async function openMedication(ctx) {
 /** Valeur d'un <input type="date"> pour le jour de Paris de ms. */
 const dateValue = (ms) => { const p = parisParts(ms); return `${p.y}-${pad(p.mo)}-${pad(p.d)}`; };
 
+/**
+ * « Avec » (la catégorie) et, pour « Autre », « Quel rendez-vous ? » (facultatif). Saisie et modification.
+ * Ce que l'on a écrit reste dans le champ si l'on change de catégorie puis revient ; n'est enregistré qu'avec « Autre ».
+ * @returns {{ el: HTMLElement, read: () => { categorie: string, precision?: string } }}
+ */
+export function rdvFields(data, testid) {
+  let { categorie } = data;
+  // Pas de majuscule automatique : « RDV ostéopathe », pas « RDV Ostéopathe ».
+  const input = h('input', {
+    type: 'text', class: 'input', maxlength: String(RDV_PRECISION_MAX), placeholder: 'Facultatif : ostéopathe, ORL…', autocomplete: 'off', autocapitalize: 'none',
+    id: `${testid}-precision`, 'aria-describedby': `${testid}-precision-aide`, 'data-testid': `${testid}-precision`,
+  });
+  input.value = data.precision || '';
+  const more = h('div', { class: 'field' },
+    h('label', { class: 'field-label', for: input.id }, 'Quel rendez-vous ?'),
+    input,
+    h('p', { class: 'field-hint', id: `${testid}-precision-aide` }, 'Visible dans le calendrier et les notifications'));
+  const show = () => { more.hidden = categorie !== 'autre'; };
+  show();
+  return {
+    el: h('div', { class: 'field-stack' },
+      segmented('Avec', [['pediatre', 'Pédiatre'], ['pmi', 'PMI'], ['vaccin', 'Vaccin'], ['autre', 'Autre']], categorie, (v) => { categorie = v; show(); }, `${testid}-cat`),
+      more),
+    read: () => {
+      const precision = categorie === 'autre' ? cleanPrecision(input.value) : '';
+      return { categorie, ...(precision ? { precision } : {}) };
+    },
+  };
+}
+
 /** Saisie d'un RDV ; date : « 2026-12-22 » pour pré-remplir le jour (depuis le calendrier). */
 export function openRdv(ctx, { date: day = null } = {}) {
   const sheet = openSheet({ title: 'Rendez-vous', subtitle: 'À venir ou passé', testid: 'sheet-rdv' });
-  let categorie = 'pediatre';
+  const what = rdvFields({ categorie: 'pediatre' }, 'rdv');
   const date = h('input', { type: 'date', class: 'input', value: day || dateValue(Date.now()), 'aria-label': 'Date', 'data-testid': 'rdv-date' });
   const time = h('input', { type: 'time', class: 'input', value: '', 'aria-label': 'Heure', 'data-testid': 'rdv-heure' });
   const notes = h('textarea', { class: 'input textarea', rows: '3', maxlength: '1000', placeholder: 'Notes (facultatif)', 'aria-label': 'Notes', 'data-testid': 'rdv-notes' });
@@ -239,13 +269,13 @@ export function openRdv(ctx, { date: day = null } = {}) {
     const t = /^(\d{2}):(\d{2})/.exec(time.value);
     if (!d || !t) { error.textContent = 'Indique la date et l\'heure du rendez-vous.'; return; }
     const ms = parisWallToMs(+d[1], +d[2], +d[3], +t[1], +t[2]);
-    const data = { categorie };
+    const data = what.read();
     if (notes.value.trim()) data.notes = notes.value.trim();
     sheet.close();
-    await record(ctx, { type: 'rdv', data }, `RDV ${RDV_LABEL[categorie]} noté · ${formatRdvWhen(ms, Date.now())}`, ms, { changeTime: false });
+    await record(ctx, { type: 'rdv', data }, `${rdvTitle(data)} noté · ${formatRdvWhen(ms, Date.now())}`, ms, { changeTime: false });
   };
   sheet.body.append(
-    segmented('Avec', [['pediatre', 'Pédiatre'], ['pmi', 'PMI'], ['vaccin', 'Vaccin'], ['autre', 'Autre']], categorie, (v) => { categorie = v; }, 'rdv-cat'),
+    what.el,
     h('div', { class: 'field-row' },
       h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Date'), date),
       h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Heure'), time)),
@@ -320,7 +350,7 @@ export function openSante(ctx) {
       .map((e) => row(e, 'sante-temp', formatCelsius(e.data?.celsius), `${formatWhen(toMs(e.started_at), now)}${by(ctx, e)}`,
         { alert: isFever(e.data?.celsius) }));
 
-    const rdvRow = (e) => row(e, 'sante-rdv', `${RDV_LABEL[e.data?.categorie] || 'autre'} · ${formatRdvWhen(toMs(e.started_at), now)}`,
+    const rdvRow = (e) => row(e, 'sante-rdv', `${rdvName(e.data) || 'rendez-vous'} · ${formatRdvWhen(toMs(e.started_at), now)}`,
       [e.data?.notes, by(ctx, e).trim()].filter(Boolean).join(' · '));
     // Les 3 prochains (tous sont dans le calendrier), puis ceux des 7 derniers jours.
     const upcoming = upcomingRdvs(events, now);

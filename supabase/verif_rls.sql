@@ -2147,7 +2147,7 @@ begin
       ['V', 'Lien du 2e parent : les mêmes', '#F h2', '#I', 'pmi, autre, pediatre'],
       ['V', 'Lien de l''autre foyer : les siens seulement', '#F h3', '#I', 'vaccin'],
       ['V', 'Jamais les notes, le commentaire, l''auteur ni le prénom', '#F h1', $q$select (current_setting('verif.lu') ~ 'SECRET|test|{P}|{G}|{b}|{hh}')::text$q$, 'false'],
-      ['V', 'Quatre valeurs par RDV, rien d''autre', '#F h1', $q$select string_agg(distinct k, ', ' order by k) from jsonb_array_elements(current_setting('verif.lu')::jsonb) r, jsonb_object_keys(r) k$q$, 'categorie, debut, id, modifie'],
+      ['V', 'Cinq valeurs par RDV, rien d''autre', '#F h1', $q$select string_agg(distinct k, ', ' order by k) from jsonb_array_elements(current_setting('verif.lu')::jsonb) r, jsonb_object_keys(r) k$q$, 'categorie, debut, id, modifie, precision'],
       ['V', 'Heure et dernière modification exactes', '#F h1', $q$select bool_and((r->>'debut')::timestamptz = e.started_at and (r->>'modifie')::timestamptz = e.updated_at)::text from jsonb_array_elements(current_setting('verif.lu')::jsonb) r join public.events e on e.id = (r->>'id')::uuid$q$, 'true'],
       ['P', '(RDV déplacé au lendemain de l''autre, un autre supprimé)', $q$update public.events set started_at = now() + interval '12 hours' where id = '{e1}'; update public.events set deleted_at = now() where id = '{e2}'$q$, '', 'accepté'],
       ['V', 'RDV déplacé et RDV supprimé : le calendrier suit', '#F h1', $q$select string_agg((r->>'categorie') || ' ' || round(extract(epoch from (r->>'debut')::timestamptz - now()) / 3600)::text, ', ' order by o) from jsonb_array_elements(current_setting('verif.lu')::jsonb) with ordinality as x(r, o)$q$, 'pmi -1, pediatre 12'],
@@ -2199,6 +2199,133 @@ begin
       r_test := r_test || ('Calendrier : ' || t[2]); r_att := r_att || t[5]; r_obt := r_obt || coalesce(res, 'null');
     end loop;
     raise exception 'annulation du calendrier' using errcode = 'P0001';
+  exception when sqlstate 'P0001' then null;
+  end;
+  reset role;
+
+  -- ---------- PRÉCISION D'UN RDV « AUTRE » (393 à 468) ----------
+  -- Migration 20261230_rdv_precision. Dans deux foyers à part, tout est annulé à la fin du bloc.
+  -- P parent, G garde, O parent d'un autre foyer, A sans connexion, V l'Edge Function (service_role), S postgres.
+  -- #R id|données : noter un RDV (x : id au hasard, daté d'un an) ; #E type|données : une autre saisie ; #P id : relire
+  -- sa précision ; #T données : son titre ; #D instant : notifications dues ; #F : ce que reçoit l'Edge Function.
+  declare
+    hh uuid := gen_random_uuid(); b uuid := gen_random_uuid(); hh2 uuid := gen_random_uuid(); b2 uuid := gen_random_uuid();
+    quand timestamptz; ids jsonb; k text;
+  begin
+    insert into public.households (id, name) values (hh, 'TEST précision'), (hh2, 'TEST précision 2');
+    insert into public.babies (id, household_id, first_name) values (b, hh, 'Bébé test'), (b2, hh2, 'Bébé test 2');
+    insert into public.household_members values (hh, P, 'parent', 'Parent test'), (hh, G, 'garde', 'Garde test'), (hh2, O, 'parent', 'Autre test');
+    quand := ((now() at time zone 'Europe/Paris')::date + 2 + time '10:30') at time zone 'Europe/Paris';
+    ids := jsonb_build_object('hh', hh, 'b', b, 'P', P, 'G', G, 'O', O, 'h1', md5(P::text) || md5(G::text), 'quand', quand,
+      'veille', ((quand at time zone 'Europe/Paris')::date - 1 + time '19:00') at time zone 'Europe/Paris', 'heure', quand - interval '1 hour',
+      'e1', gen_random_uuid(), 'e2', gen_random_uuid(), 'e3', gen_random_uuid(), 'e4', gen_random_uuid(), 'e5', gen_random_uuid());
+    foreach t slice 1 in array array[
+      ['P', 'Parent : « autre » avec une précision', '#R e1|{"categorie":"autre","precision":"ostéopathe","notes":"SECRET"}', '#P e1', 'ostéopathe'],
+      ['G', 'Garde : « autre » avec une précision', '#R e2|{"categorie":"autre","precision":"RDV kiné"}', '#P e2', 'RDV kiné'],
+      ['P', 'Sans précision : comme avant', '#R e3|{"categorie":"autre"}', '#P e3', 'aucune'],
+      ['P', 'Pédiatre, une précision restée là (téléphone pas à jour) : acceptée', '#R e4|{"categorie":"pediatre","precision":"SECRET"}', '#P e4', 'SECRET'],
+      ['P', '60 caractères', '#R x|{"categorie":"autre","precision":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}', '', 'accepté'],
+      ['P', '61 caractères', '#R x|{"categorie":"autre","precision":"ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}', '', 'refusé (23514)'],
+      ['P', '60 émojis', '#R x|{"categorie":"autre","precision":"👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶"}', '', 'accepté'],
+      ['P', 'Texte vide', '#R x|{"categorie":"autre","precision":""}', '', 'accepté'],
+      ['P', 'Virgule, point-virgule, barre oblique inverse, guillemets', $q$#R e5|{"categorie":"autre","precision":"a, b; c\\d \"e\" 'f'"}$q$, '#P e5', 'a, b; c\d "e" ''f'''],
+      ['P', '(ce RDV est supprimé)', $q$update public.events set deleted_at = now() where id = '{e5}'$q$, '', 'accepté'],
+      ['P', 'Refusé : retour à la ligne (LF)', '#R x|{"categorie":"autre","precision":"ostéo\nEND:VEVENT"}', '', 'refusé (23514)'],
+      ['P', 'Refusé : retour à la ligne (CR)', '#R x|{"categorie":"autre","precision":"ostéo\rEND:VEVENT"}', '', 'refusé (23514)'],
+      ['P', 'Refusé : retour à la ligne (CRLF)', '#R x|{"categorie":"autre","precision":"ostéo\r\nEND:VEVENT"}', '', 'refusé (23514)'],
+      ['P', 'Refusé : tabulation', '#R x|{"categorie":"autre","precision":"ostéo\tEND:VEVENT"}', '', 'refusé (23514)'],
+      ['P', 'Refusé : tabulation verticale', '#R x|{"categorie":"autre","precision":"ostéo\u000bEND:VEVENT"}', '', 'refusé (23514)'],
+      ['P', 'Refusé : U+0085', '#R x|{"categorie":"autre","precision":"ostéoEND:VEVENT"}', '', 'refusé (23514)'],
+      ['P', 'Refusé : U+2028', '#R x|{"categorie":"autre","precision":"ostéo END:VEVENT"}', '', 'refusé (23514)'],
+      ['P', 'Refusé : U+2029', '#R x|{"categorie":"autre","precision":"ostéo END:VEVENT"}', '', 'refusé (23514)'],
+      ['P', 'Refusé : U+007F', '#R x|{"categorie":"autre","precision":"ostéoEND:VEVENT"}', '', 'refusé (23514)'],
+      ['P', 'Refusé : nombre', '#R x|{"categorie":"autre","precision":12}', '', 'refusé (23514)'],
+      ['P', 'Refusé : null', '#R x|{"categorie":"autre","precision":null}', '', 'refusé (23514)'],
+      ['P', 'Refusé : liste', '#R x|{"categorie":"autre","precision":["ostéopathe"]}', '', 'refusé (23514)'],
+      ['P', 'Refusé : objet', '#R x|{"categorie":"autre","precision":{"a":1}}', '', 'refusé (23514)'],
+      ['P', 'Règle inchangée : catégorie inconnue', '#R x|{"categorie":"dentiste"}', '', 'refusé (23514)'],
+      ['P', 'Règle inchangée : sans catégorie', '#R x|{"precision":"ostéopathe"}', '', 'refusé (23514)'],
+      ['P', 'Règle inchangée : notes de 1001 caractères', '#R x|{"categorie":"pmi","notes":"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"}', '', 'refusé (23514)'],
+      ['P', 'Règle inchangée : notes de 1000 caractères', '#R x|{"categorie":"pmi","notes":"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"}', '', 'accepté'],
+      ['P', 'Règle inchangée : temperature {"celsius":38.5}', '#E temperature|{"celsius":38.5}', '', 'accepté'],
+      ['P', 'Règle inchangée : temperature {"celsius":46}', '#E temperature|{"celsius":46}', '', 'refusé (23514)'],
+      ['P', 'Règle inchangée : temperature {}', '#E temperature|{}', '', 'refusé (23514)'],
+      ['P', 'Règle inchangée : medicament {"nom":"Vitamine D","dose":"2 gouttes"}', '#E medicament|{"nom":"Vitamine D","dose":"2 gouttes"}', '', 'accepté'],
+      ['P', 'Règle inchangée : medicament {"nom":" "}', '#E medicament|{"nom":" "}', '', 'refusé (23514)'],
+      ['P', 'Règle inchangée : soin {"soin":"bain"}', '#E soin|{"soin":"bain"}', '', 'accepté'],
+      ['P', 'Règle inchangée : soin {"soin":"coiffure"}', '#E soin|{"soin":"coiffure"}', '', 'refusé (23514)'],
+      ['P', 'Règle inchangée : rappel_saute {}', '#E rappel_saute|{}', '', 'refusé (23514)'],
+      ['P', 'Règle inchangée : couche {"pipi":true,"caca":false}', '#E couche|{"pipi":true,"caca":false}', '', 'accepté'],
+      ['G', 'Garde : la sienne se modifie', $q$update public.events set data = data || '{"precision":"kiné"}' where id = '{e2}'$q$, '#P e2', 'kiné'],
+      ['G', 'Garde : celle d''un parent ne change pas', $q$update public.events set data = data || '{"precision":"PIRATE"}' where id = '{e1}'$q$, '#P e1', 'ostéopathe'],
+      ['P', 'Parent : modifie celle de la garde', $q$update public.events set data = data || '{"precision":"RDV kiné"}' where id = '{e2}'$q$, '#P e2', 'RDV kiné'],
+      ['P', 'Modifier : même règle', $q$update public.events set data = data || '{"precision":"a\nb"}' where id = '{e1}'$q$, '', 'refusé (23514)'],
+      ['O', 'Hors foyer : noter ici', '#R x|{"categorie":"autre","precision":"PIRATE"}', '', 'refusé (42501)'],
+      ['O', 'Hors foyer : modifier', $q$update public.events set data = data || '{"precision":"PIRATE"}' where id = '{e1}'$q$, '#P e1', 'ostéopathe'],
+      ['S', 'Titre : (absente)', '', '#T {"categorie":"autre"}', 'Rendez-vous'],
+      ['S', 'Titre : ""', '', '#T {"categorie":"autre","precision":""}', 'Rendez-vous'],
+      ['S', 'Titre : "   "', '', '#T {"categorie":"autre","precision":"   "}', 'Rendez-vous'],
+      ['S', 'Titre : "ostéopathe"', '', '#T {"categorie":"autre","precision":"ostéopathe"}', 'RDV ostéopathe'],
+      ['S', 'Titre : "  ostéopathe "', '', '#T {"categorie":"autre","precision":"  ostéopathe "}', 'RDV ostéopathe'],
+      ['S', 'Titre : "ORL"', '', '#T {"categorie":"autre","precision":"ORL"}', 'RDV ORL'],
+      ['S', 'Titre : "Dr Martin"', '', '#T {"categorie":"autre","precision":"Dr Martin"}', 'RDV Dr Martin'],
+      ['S', 'Titre : "RDV ostéopathe"', '', '#T {"categorie":"autre","precision":"RDV ostéopathe"}', 'RDV ostéopathe'],
+      ['S', 'Titre : "rdv ostéopathe"', '', '#T {"categorie":"autre","precision":"rdv ostéopathe"}', 'RDV ostéopathe'],
+      ['S', 'Titre : "RDV : ostéopathe"', '', '#T {"categorie":"autre","precision":"RDV : ostéopathe"}', 'RDV ostéopathe'],
+      ['S', 'Titre : "Rdv - ostéopathe"', '', '#T {"categorie":"autre","precision":"Rdv - ostéopathe"}', 'RDV ostéopathe'],
+      ['S', 'Titre : "rendez-vous ostéopathe"', '', '#T {"categorie":"autre","precision":"rendez-vous ostéopathe"}', 'RDV ostéopathe'],
+      ['S', 'Titre : "Rendez vous ostéopathe"', '', '#T {"categorie":"autre","precision":"Rendez vous ostéopathe"}', 'RDV ostéopathe'],
+      ['S', 'Titre : "RDV"', '', '#T {"categorie":"autre","precision":"RDV"}', 'Rendez-vous'],
+      ['S', 'Titre : "rendez-vous"', '', '#T {"categorie":"autre","precision":"rendez-vous"}', 'Rendez-vous'],
+      ['S', 'Titre : "rdvostéo"', '', '#T {"categorie":"autre","precision":"rdvostéo"}', 'RDV rdvostéo'],
+      ['S', 'Titre : "chez RDV Santé"', '', '#T {"categorie":"autre","precision":"chez RDV Santé"}', 'RDV chez RDV Santé'],
+      ['S', 'Titre : "écho 👶🏽 hanches"', '', '#T {"categorie":"autre","precision":"écho 👶🏽 hanches"}', 'RDV écho 👶🏽 hanches'],
+      ['S', 'Titre : les autres catégories', '', $q$select string_agg(private.rdv_titre(jsonb_build_object('categorie', c, 'precision', 'SECRET')), ', ' order by o) from unnest(array['pediatre', 'pmi', 'vaccin', null]) with ordinality as x(c, o)$q$, 'RDV pédiatre, RDV PMI, RDV vaccin, Rendez-vous'],
+      ['S', 'Notification, la veille à 19 h', '', '#D {veille}', 'Demain 10:30 · RDV kiné / Demain 10:30 · RDV ostéopathe / Demain 10:30 · RDV pédiatre / Demain 10:30 · Rendez-vous'],
+      ['S', 'Notification, une heure avant', '', '#D {heure}', 'Aujourd''hui 10:30 · RDV kiné / Aujourd''hui 10:30 · RDV ostéopathe / Aujourd''hui 10:30 · RDV pédiatre / Aujourd''hui 10:30 · Rendez-vous'],
+      ['S', 'Notification : jamais les notes ni une précision ignorée', '', $q$select bool_or(d::text ~ 'SECRET')::text from private.push_dues('{veille}') d where d.household_id = '{hh}'$q$, 'false'],
+      ['S', '(clés d''envoi)', $q$select set_config('verif.lu', (select string_agg(cle, ' ' order by cle) from private.push_dues('{veille}') where household_id = '{hh}'), true)$q$, '', 'accepté'],
+      ['P', '(le parent change la précision)', $q$update public.events set data = data || '{"precision":"ORL"}' where id = '{e1}'$q$, '#P e1', 'ORL'],
+      ['S', 'Précision changée : le titre suit, même clé, donc pas de 2e notification', '', $q$select (string_agg(cle, ' ' order by cle) = current_setting('verif.lu') and bool_or(titre = 'Demain 10:30 · RDV ORL'))::text from private.push_dues('{veille}') where household_id = '{hh}'$q$, 'true'],
+      ['P', '(lien du parent)', $q$insert into public.calendar_links (household_id, user_id, token_hash) values ('{hh}', '{P}', '{h1}')$q$, '', 'accepté'],
+      ['V', 'Abonnement : la précision pour « autre » seulement', '#F', $q$select string_agg((r->>'categorie') || ' ' || coalesce(r->>'precision', '(null)'), ', ' order by r->>'categorie', r->>'precision') from jsonb_array_elements(current_setting('verif.lu')::jsonb) r$q$, 'autre ORL, autre RDV kiné, autre (null), pediatre (null)'],
+      ['V', 'Abonnement : cinq valeurs par RDV, rien d''autre', '#F', $q$select string_agg(distinct k, ', ' order by k) from jsonb_array_elements(current_setting('verif.lu')::jsonb) r, jsonb_object_keys(r) k$q$, 'categorie, debut, id, modifie, precision'],
+      ['V', 'Abonnement : jamais les notes, une précision ignorée, l''auteur ni le prénom', '#F', $q$select (current_setting('verif.lu') ~ 'SECRET|test|{P}|{G}|{b}|{hh}')::text$q$, 'false'],
+      ['P', 'Parent : appeler rdv_titre', $q$select private.rdv_titre('{}')$q$, '', 'refusé (42501)'],
+      ['G', 'Garde : appeler rdv_titre', $q$select private.rdv_titre('{}')$q$, '', 'refusé (42501)'],
+      ['A', 'Sans connexion : appeler rdv_titre', $q$select private.rdv_titre('{}')$q$, '', 'refusé (42501)'],
+      ['V', 'Edge Function : appeler rdv_titre', $q$select private.rdv_titre('{}')$q$, '', 'refusé (42501)'],
+      ['S', 'Exécution : calendrier_rdv pour l''Edge Function seulement, push_dues et rdv_titre pour personne', '', $q$select string_agg(f || ' ' || concat_ws(' ', has_function_privilege('anon', f, 'execute'), has_function_privilege('authenticated', f, 'execute'), has_function_privilege('service_role', f, 'execute')), ', ' order by o) from unnest(array['public.calendrier_rdv(text)', 'private.push_dues(timestamptz)', 'private.rdv_titre(jsonb)']) with ordinality as x(f, o)$q$, 'public.calendrier_rdv(text) f f t, private.push_dues(timestamptz) f f f, private.rdv_titre(jsonb) f f f']
+    ]::text[] loop
+      t[3] := case left(t[3], 2)
+        when '#R' then format('insert into public.events (id, household_id, baby_id, type, started_at, data) values (%s, %L, %L, %L, %s, %L)',
+          case when split_part(t[3], '|', 1) = '#R x' then 'gen_random_uuid()' else quote_literal('{' || substr(split_part(t[3], '|', 1), 4) || '}') end,
+          hh, b, 'rdv', case when split_part(t[3], '|', 1) = '#R x' then 'now() - interval ''1 year''' else quote_literal('{quand}') end, substr(t[3], strpos(t[3], '|') + 1))
+        when '#E' then format('insert into public.events (id, household_id, baby_id, type, started_at, data) values (gen_random_uuid(), %L, %L, %L, now() - interval ''1 year'', %L)',
+          hh, b, substr(split_part(t[3], '|', 1), 4), substr(t[3], strpos(t[3], '|') + 1))
+        when '#F' then $q$select set_config('verif.lu', coalesce(public.calendrier_rdv('{h1}')::text, 'inconnu'), true)$q$
+        else t[3] end;
+      t[4] := case left(t[4], 2)
+        when '#P' then format($q$select coalesce(data->>'precision', 'aucune') from public.events where id = '{%s}'$q$, substr(t[4], 4))
+        when '#T' then format('select private.rdv_titre(%L)', substr(t[4], 4))
+        when '#D' then format($q$select string_agg(titre, ' / ' order by titre collate "C") from private.push_dues('%s') where household_id = '{hh}'$q$, substr(t[4], 4))
+        else t[4] end;
+      for k in select jsonb_object_keys(ids) loop
+        t[3] := replace(t[3], '{' || k || '}', ids->>k); t[4] := replace(t[4], '{' || k || '}', ids->>k);
+      end loop;
+      begin
+        perform set_config('request.jwt.claims', json_build_object('sub', case t[1] when 'P' then P when 'G' then G when 'O' then O end, 'role', 'authenticated')::text, true);
+        if t[1] in ('P', 'G', 'O') then set local role authenticated; elsif t[1] = 'A' then set local role anon; elsif t[1] = 'V' then set local role service_role; end if;
+        if t[3] <> '' then execute t[3]; end if;
+        res := 'accepté';
+        reset role;
+        if t[4] <> '' then execute t[4] into res; end if;
+      exception when others then res := 'refusé (' || sqlstate || ')' || case when t[5] like 'refusé%' then '' else ' ' || sqlerrm end;
+      end;
+      reset role;
+      r_test := r_test || ('Précision : ' || t[2]); r_att := r_att || t[5]; r_obt := r_obt || coalesce(res, 'null');
+    end loop;
+    raise exception 'annulation de la précision' using errcode = 'P0001';
   exception when sqlstate 'P0001' then null;
   end;
   reset role;

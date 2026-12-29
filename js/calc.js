@@ -987,7 +987,7 @@ export function describeEvent(e, nowMs, events = [], reminders = []) {
     case 'soin':
       return { title: SOIN_LABEL[d.soin] || 'Soin', detail: '' };
     case 'rdv':
-      return { title: `RDV ${RDV_LABEL[d.categorie] || 'autre'}`, detail: String(d.notes || '').trim() };
+      return { title: rdvTitle(d), detail: String(d.notes || '').trim() };
     case 'rappel_saute':
       return { title: `${reminders.find((r) => r.id === d.reminder_id)?.label || 'Rappel'} : pas aujourd'hui`, detail: '' };
     default:
@@ -1455,7 +1455,24 @@ export function lengthError(cm, kind = 'mesure') {
 // ---------- santé (V2, bloc A) : température, médicaments et rappels, RDV, soins ----------
 
 export const SOIN_LABEL = { bain: 'Bain', cordon: 'Cordon', ongles: 'Ongles' };
-export const RDV_LABEL = { pediatre: 'pédiatre', pmi: 'PMI', vaccin: 'vaccin', autre: 'autre' };
+const RDV_LABEL = { pediatre: 'pédiatre', pmi: 'PMI', vaccin: 'vaccin' };
+export const RDV_PRECISION_MAX = 60;
+
+/** Texte de « Quel rendez-vous ? » tel qu'on l'enregistre : une seule ligne, sans espaces en trop. */
+export const cleanPrecision = (s) => Array.from(String(s ?? '').replace(/[\s\p{Cc}]+/gu, ' ').trim()).slice(0, RDV_PRECISION_MAX).join('').trim();
+
+/**
+ * Nom court d'un RDV, d'après ses données : « pédiatre », « PMI », « ostéopathe » (precision, pour
+ * « autre » seulement), sans le « RDV » ou « rendez-vous » que la personne aurait écrit devant.
+ * '' pour un « autre » sans précision.
+ */
+export function rdvName(d) {
+  if (d?.categorie !== 'autre') return RDV_LABEL[d?.categorie] || '';
+  return cleanPrecision(d.precision).replace(/^(rdv|rendez[- ]vous)([ :-]+|$)/i, '').trim();
+}
+
+/** « RDV pédiatre », « RDV ostéopathe », « Rendez-vous ». La même règle que private.rdv_titre (schema.sql) et que la fonction calendrier. */
+export const rdvTitle = (d) => (rdvName(d) ? `RDV ${rdvName(d)}` : 'Rendez-vous');
 /** Limites de saisie de la température (l'app ; la base accepte 30 à 45 °C). */
 export const TEMP_MIN = 34;
 export const TEMP_MAX = 43;
@@ -1708,8 +1725,8 @@ export function rdvCell(ms, nowMs) {
   return { v: diff < 2 ? clock : `${weekdayShortFmt.format(new Date(ms))} ${clock}`, s: daysUntilLabel(ms, nowMs) };
 }
 
-/** Catégorie de RDV en titre : « Pédiatre », « PMI », « Vaccin », « RDV » (autre). */
-export const RDV_TITLE = { pediatre: 'Pédiatre', pmi: 'PMI', vaccin: 'Vaccin', autre: 'RDV' };
+/** Nom d'un RDV en début de ligne, là où « RDV » est déjà dit : « Pédiatre », « PMI », « Ostéopathe », « Rendez-vous ». */
+export const rdvHeading = (d) => cap1(rdvName(d) || 'rendez-vous');
 
 /**
  * Carte Santé de l'accueil (bloc D2, v34) : dernière température des 24 h ou, sans elle, dernier
@@ -2363,11 +2380,10 @@ export function daysUntilLabel(ms, nowMs) {
 
 export const AGENDA_DURATION = HOUR;
 
-/** « Cléa · RDV pédiatre », « Cléa · rendez-vous » (autre). */
+/** « Cléa · RDV pédiatre », « Cléa · RDV ostéopathe », « Cléa · rendez-vous » (autre, sans précision). */
 export function agendaTitle(rdv, babyName = '') {
-  const c = rdv.data?.categorie;
-  const what = c && c !== 'autre' ? `RDV ${RDV_LABEL[c]}` : 'rendez-vous';
-  return babyName ? `${babyName} · ${what}` : cap1(what);
+  if (!babyName) return rdvTitle(rdv.data);
+  return `${babyName} · ${rdvName(rdv.data) ? rdvTitle(rdv.data) : 'rendez-vous'}`;
 }
 const cap1 = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -2376,9 +2392,13 @@ export function icsDate(ms) {
   return new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 }
 
-/** Texte iCalendar : antislash, point-virgule, virgule et retours à la ligne échappés. */
+/**
+ * Texte iCalendar : barre oblique inverse, point-virgule, virgule et retours à la ligne échappés (tout ce
+ * qu'un agenda pourrait prendre pour une fin de ligne) ; les autres caractères de contrôle, interdits, retirés.
+ * La même règle que la fonction calendrier.
+ */
 export function icsText(s) {
-  return String(s ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+  return String(s ?? '').replace(/[\\;,]/g, '\\$&').replace(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/g, '\\n').replace(/\p{Cc}/gu, '');
 }
 
 /** Ligne repliée à 75 octets (UTF-8), sans couper un caractère : suite précédée d'une espace. */
@@ -2430,9 +2450,10 @@ export function buildIcs(rdv, { babyName = '', nowMs = Date.now() } = {}) {
   return `${lines.map(icsFold).join('\r\n')}\r\n`;
 }
 
-/** Nom du fichier : « rdv-pediatre-2026-12-30.ics ». */
+/** Nom du fichier : « rdv-pediatre-2026-12-30.ics », « rdv-osteopathe-2026-12-30.ics ». */
 export function icsFileName(rdv) {
-  return `rdv-${rdv.data?.categorie || 'autre'}-${dayKey(parisDay(toMs(rdv.started_at)))}.ics`;
+  const name = rdvName(rdv.data).normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  return `rdv-${name || 'autre'}-${dayKey(parisDay(toMs(rdv.started_at)))}.ics`;
 }
 
 /** Lien Google Agenda (création pré-remplie). Ouvre le site de Google : seulement sur choix explicite. */

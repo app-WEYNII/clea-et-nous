@@ -39,7 +39,7 @@ export function calendarServer(session) {
       if (![...rows.values()].some((r) => r.token_hash === p_empreinte)) return Response.json(null);
       const since = encodeURIComponent(new Date(Date.now() - 3_600_000).toISOString());
       const events = await rest(session(), `events?household_id=eq.${TEST_HOUSEHOLD}&type=eq.rdv&deleted_at=is.null&started_at=gt.${since}&order=started_at&select=id,data,started_at,updated_at`);
-      return Response.json(events.map((e) => ({ id: e.id, categorie: e.data.categorie, debut: e.started_at, modifie: e.updated_at })));
+      return Response.json(events.map((e) => ({ id: e.id, categorie: e.data.categorie, precision: e.data.categorie === 'autre' ? e.data.precision ?? null : null, debut: e.started_at, modifie: e.updated_at })));
     },
   });
 

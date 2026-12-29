@@ -15,7 +15,7 @@ import { addToAgenda } from './agenda.js';
 import * as sync from '../sync.js';
 import * as store from '../store.js';
 import {
-  toMs, parisDay, formatClock, describeEvent, isFever, RDV_LABEL, RDV_TITLE,
+  toMs, parisDay, formatClock, describeEvent, isFever, rdvTitle, rdvHeading,
   monthGrid, monthLabel, longDayLabel, shiftMonth, compareMonth, calendarRange, calendarMarks, calendarDay,
   dayKey, daysUntilLabel, upcomingRdvs, formatRdvWhen,
 } from '../calc.js';
@@ -121,7 +121,7 @@ const ITEM_ICON = { temperature: 'thermometre', croissance: 'balance', soin: 'ba
 function rdvRow(ctx, e, now) {
   const t = toMs(e.started_at);
   const by = doerName(ctx, e);
-  return row('cal-rdv', 'calendrier', `RDV ${RDV_LABEL[e.data?.categorie] || 'autre'} · ${formatClock(t)}`,
+  return row('cal-rdv', 'calendrier', `${rdvTitle(e.data)} · ${formatClock(t)}`,
     [t > now ? daysUntilLabel(t, now) : null, e.data?.notes, by ? `par ${by}` : null].filter(Boolean).join(' · '),
     {
       onclick: () => openEventEdit(ctx, e),
@@ -180,7 +180,7 @@ function nextCard(ctx, events, now, select) {
     h('ul', { class: 'cal-list' }, ...(rdvs.length
       ? rdvs.map((e) => {
         const t = toMs(e.started_at);
-        return row('cal-prochain', 'calendrier', `${RDV_TITLE[e.data?.categorie] || 'RDV'} · ${formatRdvWhen(t, now)}`,
+        return row('cal-prochain', 'calendrier', `${rdvHeading(e.data)} · ${formatRdvWhen(t, now)}`,
           [daysUntilLabel(t, now), e.data?.notes].filter(Boolean).join(' · '),
           { onclick: () => select(parisDay(t)), attrs: { 'data-id': e.id } });
       })

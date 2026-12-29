@@ -99,7 +99,8 @@ export function openSubscription(ctx) {
     main.replaceChildren(
       ...choices(link.token),
       notes(
-        "Un changement suit, parfois après plusieurs heures.",
+        'Un changement suit, parfois après plusieurs heures.',
+        ...(isIOS() ? ['Pour voir un changement tout de suite : Calendrier › Calendriers, puis tire la liste vers le bas.'] : []),
         "RDV déjà ajouté seul : en double, supprime l'ancien.",
         "Alerte non garantie : garde les notifications.",
         "Lien sans mot de passe : garde-le pour toi. Il montre le titre et l'heure, jamais les notes.",

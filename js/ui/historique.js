@@ -10,6 +10,7 @@ import { icon } from './icons.js';
 import { openScreen } from './screen.js';
 import { openSheet } from './sheet.js';
 import { measureFields } from './croissance.js';
+import { rdvFields } from './sante.js';
 import { showToast } from './toast.js';
 import { segmented, doerField, COULEURS, CONSISTANCES } from './entries.js';
 import { socialBlock, onLongPress, openReactionPicker, openThread } from './social.js';
@@ -360,6 +361,7 @@ async function openEdit(ctx, event) {
   let medNom = null;
   let medDose = null;
   let rdvNotes = null;
+  let rdvWhat = null;
   let measure = null;
   let doer = null; // choisi ici ; sinon la clé reste telle quelle (membre que ce téléphone ne connaît pas encore)
   const textInput = (label, value, testid, max = 100) => {
@@ -409,7 +411,8 @@ async function openEdit(ctx, event) {
       fields.push(segmented('Soin', [['bain', 'Bain'], ['cordon', 'Cordon'], ['ongles', 'Ongles']], d.soin, (v) => { d.soin = v; }, 'edit-soin'));
       break;
     case 'rdv':
-      fields.push(segmented('Avec', [['pediatre', 'Pédiatre'], ['pmi', 'PMI'], ['vaccin', 'Vaccin'], ['autre', 'Autre']], d.categorie, (v) => { d.categorie = v; }, 'edit-rdv-cat'));
+      rdvWhat = rdvFields(d, 'edit-rdv');
+      fields.push(rdvWhat.el);
       rdvNotes = h('textarea', { class: 'input textarea', rows: '3', maxlength: '1000', 'aria-label': 'Notes', 'data-testid': 'edit-rdv-notes' });
       rdvNotes.value = d.notes || '';
       fields.push(h('div', { class: 'field' }, h('p', { class: 'field-label' }, 'Notes'), rdvNotes));
@@ -473,6 +476,7 @@ async function openEdit(ctx, event) {
         d.dose = medDose.input.value.trim() || undefined;
       }
       if (rdvNotes) d.notes = rdvNotes.value.trim() || undefined;
+      if (rdvWhat) Object.assign(d, { precision: undefined }, rdvWhat.read());
       if (measure) {
         const r = measure.read();
         if (r.error) { error.textContent = r.error; return; }
