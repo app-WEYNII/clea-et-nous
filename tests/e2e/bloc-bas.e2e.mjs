@@ -16,6 +16,7 @@ import {
   setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitRealtime, finger, fakeDay,
   checkLayout, checkNoWhite, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
+import { parisDay, parisWallToMs, shiftDay } from '../../js/calc.js';
 
 const MIN = 60_000;
 const jour = fakeDay(12);
@@ -33,6 +34,7 @@ const ev = async (type, start, end, data) => {
 const reminder = (id, label, dose, time) => restWrite(env.parent, 'POST', 'reminders', {
   id, household_id: TEST_HOUSEHOLD, baby_id: baby.id, label, dose, time_of_day: time, repeat_hours: 2, active: true,
 });
+const setBirth = (birth_at) => restWrite(env.parent, 'PATCH', `babies?id=eq.${baby.id}`, { birth_at });
 const clean = async () => {
   await cleanTestHousehold(env.parent, env.garde);
   await restWrite(env.parent, 'DELETE', `reminders?household_id=eq.${TEST_HOUSEHOLD}`);
@@ -62,12 +64,16 @@ const ready = async (page) => {
 
 before(async () => {
   env = await setup();
-  [baby] = await rest(env.parent, `babies?household_id=eq.${TEST_HOUSEHOLD}&select=id&order=created_at`);
+  [baby] = await rest(env.parent, `babies?household_id=eq.${TEST_HOUSEHOLD}&select=id,birth_at&order=created_at`);
+  // L'âge le plus long de l'en-tête : « 11 mois et 30 jours ».
+  const d = shiftDay(parisDay(jour.now()), -364);
+  await setBirth(iso(parisWallToMs(d.y, d.mo, d.d, 0, 0)));
   W = { ...env, browser: await webkit.launch() };
   await seed();
 });
 
 after(async () => {
+  if (baby) await setBirth(baby.birth_at).catch(() => {});
   if (env?.parent) await clean().catch(() => {});
   await W?.browser?.close();
   await env?.browser?.close();
@@ -136,6 +142,26 @@ async function checkFits(page, label) {
     }
     for (const el of document.querySelectorAll('.dock-title')) {
       if (shown(el) && (el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight + 1)) out.push(`titre coupé : ${el.textContent}`);
+    }
+    // En-tête : l'âge est là, en entier, et rien ne se touche ; chez la garde, tout part du haut.
+    const head = document.querySelector('.home-head');
+    const parts = ['.avatar', '.home-name', '.home-age', '.late-pill', '.sync-pill', '.head-btns .round-btn', '.head-named-label']
+      .flatMap((s) => [...head.querySelectorAll(s)].filter(shown).map((el) => ({ s, r: s === '.home-age' ? textBox(el) : el.getBoundingClientRect() })));
+    const age = head.querySelector('.home-age');
+    if (!shown(age) || !/^11 mois et \d+ jours$/.test(age.textContent.replace(/\s/g, ' '))) out.push(`âge absent : « ${age.textContent} »`);
+    for (const [i, a] of parts.entries()) {
+      if (a.r.left < 12 || a.r.right > innerWidth - 12) out.push(`en-tête : ${a.s} sort de l'écran`);
+      for (const b of parts.slice(i + 1)) if (a.r.left < b.r.right - 0.5 && b.r.left < a.r.right - 0.5 && a.r.top < b.r.bottom - 0.5 && b.r.top < a.r.bottom - 0.5) out.push(`en-tête : ${a.s} touche ${b.s}`);
+    }
+    if (head.querySelector('.head-named')) {
+      const top = (s) => head.querySelector(s).getBoundingClientRect().top;
+      const rond = top('.round-btn');
+      if (Math.abs(top('.avatar') - rond) > 1 || Math.abs(top('.home-name') - rond) > 3) out.push(`en-tête : photo ou prénom pas à hauteur des boutons (${top('.avatar')}, ${top('.home-name')}, ${rond})`);
+      // « Synchronisé » : aligné sous le prénom, ou plus à gauche si la place manque ; un rappel replié : à droite.
+      const left = (s) => head.querySelector(s).getBoundingClientRect().left;
+      if (!parts.some((x) => x.s === '.late-pill') && left('.sync-pill') > left('.home-name') + 1) out.push(`en-tête : pastille décalée (${left('.sync-pill')}, prénom ${left('.home-name')})`);
+      const vide = head.getBoundingClientRect().bottom - Math.max(...parts.map((x) => x.r.bottom));
+      if (vide > 1) out.push(`en-tête : ${vide} px de trop en bas`);
     }
     for (const el of document.querySelectorAll('.hc-v')) if (el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight + 1) out.push(`Santé, valeur coupée : ${el.textContent}`);
     return out;
@@ -207,33 +233,36 @@ test('zone sûre de l\'iPhone (34 px) : le fond du bloc va jusqu\'au bord, les b
 test('390, 375, 360 et 320 px, texte normal et agrandi, jour et nuit, parent et garde : tout tient (Chromium et WebKit)', async () => {
   const cases = [];
   const problems = []; // tout relever d'un coup, plutôt que s'arrêter au premier cas
-  for (const browser of ['Chromium', 'WebKit']) for (const w of [390, 375, 360, 320]) for (const zoom of [100, 130]) cases.push([browser, w, zoom]);
-  for (const [browser, w, zoom] of cases) {
-    const places = []; // de la barre, chez l'un puis chez l'autre
-    for (const [who, theme] of zoom === 100 ? [[env.parent, 'jour'], [env.garde, 'nuit']] : [[env.parent, 'nuit'], [env.garde, 'jour']]) {
-      const label = `${browser} ${w} px, texte ${zoom} %, ${who === env.garde ? 'garde' : 'parent'} ${theme}`;
-      const X = await openApp(browser === 'WebKit' ? W : env, who, label, { device: phone(w, 667), theme, prepare: jour.prepare });
-      const p = X.page;
-      await ready(p);
-      if (zoom !== 100) {
-        const size = () => p.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.dock-title')).fontSize));
-        const before = await size();
-        await largeText(p, zoom / 100);
-        assert.ok(Math.abs(await size() - before * (zoom / 100)) < 0.1, `${label} : le texte ne s'agrandit pas, l'essai ne prouve rien`);
+  for (const w of [390, 375, 360, 320]) for (const zoom of [100, 130]) cases.push([w, zoom]);
+  // Les deux navigateurs en même temps : ils ne font que lire la base.
+  await Promise.all(['Chromium', 'WebKit'].map(async (browser) => {
+    for (const [w, zoom] of cases) {
+      const places = []; // de la barre, chez l'un puis chez l'autre
+      for (const [who, theme] of zoom === 100 ? [[env.parent, 'jour'], [env.garde, 'nuit']] : [[env.parent, 'nuit'], [env.garde, 'jour']]) {
+        const label = `${browser} ${w} px, texte ${zoom} %, ${who === env.garde ? 'garde' : 'parent'} ${theme}`;
+        const X = await openApp(browser === 'WebKit' ? W : env, who, label, { device: phone(w, 667), theme, prepare: jour.prepare });
+        const p = X.page;
+        await ready(p);
+        if (zoom !== 100) {
+          const size = () => p.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.dock-title')).fontSize));
+          const before = await size();
+          await largeText(p, zoom / 100);
+          assert.ok(Math.abs(await size() - before * (zoom / 100)) < 0.1, `${label} : le texte ne s'agrandit pas, l'essai ne prouve rien`);
+        }
+        checkGeometry(await geometry(p), label);
+        problems.push(...await checkFits(p, label));
+        if (theme === 'nuit') await checkNoWhite(p, label);
+        places.push(await p.$$eval('.actionbar .action', (els) => els.map((el) => { const r = el.getBoundingClientRect(); return [r.left, r.top - els[0].getBoundingClientRect().top, r.width].map(Math.round).join(' '); })));
+        if (places.at(-1).some((x) => x.split(' ')[1] !== '0')) problems.push(`${label} : barre sur deux lignes`);
+        if (w === 375 || w === 360) await p.screenshot({ path: `${SHOTS}bloc-bas-${browser.toLowerCase()}-${w}-texte-${zoom}-${theme}.png`, animations: 'disabled' });
+        await p.click('[data-testid=reminder-later]'); // la pastille dans l'en-tête
+        await p.waitForSelector(`${PILL}:not([hidden])`);
+        problems.push(...await checkFits(p, `${label}, pastille`));
+        await X.ctx.close();
       }
-      checkGeometry(await geometry(p), label);
-      problems.push(...await checkFits(p, label));
-      if (theme === 'nuit') await checkNoWhite(p, label);
-      places.push(await p.$$eval('.actionbar .action', (els) => els.map((el) => { const r = el.getBoundingClientRect(); return [r.left, r.top - els[0].getBoundingClientRect().top, r.width].map(Math.round).join(' '); })));
-      if (places.at(-1).some((x) => x.split(' ')[1] !== '0')) problems.push(`${label} : barre sur deux lignes`);
-      if (w === 375 || w === 360) await p.screenshot({ path: `${SHOTS}bloc-bas-${browser.toLowerCase()}-${w}-texte-${zoom}-${theme}.png`, animations: 'disabled' });
-      await p.click('[data-testid=reminder-later]'); // la pastille dans l'en-tête
-      await p.waitForSelector(`${PILL}:not([hidden])`);
-      problems.push(...await checkFits(p, `${label}, pastille`));
-      await X.ctx.close();
+      if (zoom === 100) assert.deepEqual(places[1], places[0], `${browser} ${w} px : mêmes places pour tous`);
     }
-    if (zoom === 100) assert.deepEqual(places[1], places[0], `${browser} ${w} px : mêmes places pour tous`);
-  }
+  }));
   assert.deepEqual(problems, []);
 });
 

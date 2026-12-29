@@ -15,6 +15,7 @@ const jour = fakeDay();
 let env;
 let original;
 let babyId;
+let birthAt; // celle de la fiche de test, remise à la fin
 const MIN = 60_000;
 const paris = (ms) => new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
 const iso = (ms) => new Date(ms).toISOString();
@@ -22,13 +23,14 @@ const iso = (ms) => new Date(ms).toISOString();
 before(async () => {
   env = await setup();
   [original] = await rest(env.parent, `households?select=night_start,night_end,feeding_alert_hours&id=eq.${TEST_HOUSEHOLD}`);
-  [{ id: babyId }] = await rest(env.parent, `babies?select=id&household_id=eq.${TEST_HOUSEHOLD}`);
+  [{ id: babyId, birth_at: birthAt }] = await rest(env.parent, `babies?select=id,birth_at&household_id=eq.${TEST_HOUSEHOLD}`);
 });
 
 after(async () => {
   if (env?.parent) {
     await cleanTestHousehold(env.parent, env.garde).catch(() => {});
     await restWrite(env.parent, 'DELETE', `reminders?household_id=eq.${TEST_HOUSEHOLD}`).catch(() => {});
+    if (babyId) await restWrite(env.parent, 'PATCH', `babies?id=eq.${babyId}`, { birth_at: birthAt }).catch(() => {});
     if (original) await restWrite(env.parent, 'PATCH', `households?id=eq.${TEST_HOUSEHOLD}`, original).catch(() => {});
   }
   await env?.browser?.close();
@@ -45,7 +47,7 @@ async function seed(night) {
     : { night_start: paris(now + 60 * MIN), night_end: paris(now + 120 * MIN) };
   await restWrite(env.parent, 'PATCH', `households?id=eq.${TEST_HOUSEHOLD}`, { ...range, feeding_alert_hours: 3 });
 
-  await restWrite(env.parent, 'PATCH', `babies?id=eq.${babyId}`, { birth_weight_g: 3250, birth_length_cm: 49.5 });
+  await restWrite(env.parent, 'PATCH', `babies?id=eq.${babyId}`, { birth_at: iso(now - 18 * 1440 * MIN), birth_weight_g: 3250, birth_length_cm: 49.5 });
   const ev = async (type, start, end, data, session = env.parent) => {
     const id = crypto.randomUUID();
     await restWrite(session, 'POST', 'events', {
