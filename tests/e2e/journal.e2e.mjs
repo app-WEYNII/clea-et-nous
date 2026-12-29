@@ -551,6 +551,8 @@ test('ancien format : la photo en attente part, le souvenir se modifie sans êtr
   await waitPhotosSent(A.page);
   assert.equal(photos.sent.filter((p) => p === path).length, 1); // l'ancienne photo n'est pas renvoyée
   await A.page.click('[data-testid=screen-back]');
+  // Un souvenir ouvert ne se redessine pas : la garde doit avoir reçu le changement AVANT de l'ouvrir.
+  await waitSettled(G.page, (events, i) => events.some((e) => e.id === i && e.data.photos?.length === 1), id);
   await openJournal(G.page);
   await card(G.page, 'Première sortie').click();
   await G.page.waitForFunction(() => document.querySelectorAll('[data-testid=souvenir-photo][data-state=ok]').length === 2
@@ -569,6 +571,7 @@ test('ancien format : la photo en attente part, le souvenir se modifie sans êtr
   [row] = await untilServer(`id=eq.${id}&select=data`, (r) => r[0]?.data.photo_rang === 1);
   assert.deepEqual(row.data, { ...avant, photo_rang: 1, couverture: 'photo_path' });
   await A.page.click('[data-testid=screen-back]');
+  await waitSettled(G.page, (events, i) => events.some((e) => e.id === i && e.data.photo_rang === 1), id);
   await openJournal(G.page);
   await card(G.page, 'Première sortie').locator('[data-photo=photo_path][data-state=ok]').waitFor({ timeout: TIMEOUT * 2 });
   await card(G.page, 'Première sortie').click();

@@ -3,7 +3,7 @@
 -- Rejouable. Crée un foyer de TEST et 3 faux comptes (@example.invalid),
 -- simule chaque rôle, puis supprime tout ce qu'il a créé. 392 tests (bloc E, cascade, notifications et calendrier compris).
 -- Les tests 138 à 174 exigent la migration 20261226_souvenirs_photos ; 175 à 214 : 20261227_souvenirs_videos ;
--- 215 à 331 : 20261228_notifications ; 332 à 392 : 20261229_calendrier (PAS ENCORE APPLIQUÉE).
+-- 215 à 331 : 20261228_notifications ; 332 à 392 : 20261229_calendrier.
 -- Résultat : une ligne par test (attendu / obtenu / ok).
 -- =====================================================================
 

@@ -4,7 +4,8 @@
 // L'app Calendrier ne sait pas se connecter : le secret est dans l'adresse (verify_jwt désactivé). La base
 // ne garde que l'empreinte du jeton. Sans mot de passe, on n'y met que le titre et l'heure : jamais les
 // notes, ni le prénom, ni qui l'a noté.
-// Rien n'est écrit ici dans les journaux qui contienne l'adresse ou un RDV.
+// Journaux : ce code n'y écrit ni l'adresse ni un RDV, mais Supabase y enregistre l'adresse complète de
+// chaque appel, jeton compris. Ne jamais les recopier ; pour surveiller, lire status_code, pas l'adresse.
 
 const HOUR = 60 * 60 * 1000;
 const TITLES = { pediatre: 'RDV pédiatre', pmi: 'RDV PMI', vaccin: 'RDV vaccin' };

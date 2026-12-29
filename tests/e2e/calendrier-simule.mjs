@@ -1,8 +1,8 @@
 // Clea & Nous — l'abonnement au calendrier pendant les e2e. Foyer « TEST e2e » uniquement.
 //
 // E2E_CALENDRIER=simule : la table calendar_links est gardée en mémoire, et le fichier est produit par le vrai
-// code de la fonction « calendrier », lancé ici, avec les RDV du foyer de test. Sert à tester AVANT la migration
-// 20261229_calendrier. Sans la variable : la vraie table et la vraie fonction en ligne. Les droits ne sont
+// code de la fonction « calendrier », lancé ici, avec les RDV du foyer de test. A servi AVANT la migration
+// 20261229_calendrier. Sans la variable (cas normal) : la vraie table et la vraie fonction en ligne. Les droits ne sont
 // jamais simulés : ils se vérifient en SQL (essai à blanc, verif_rls).
 
 import assert from 'node:assert/strict';

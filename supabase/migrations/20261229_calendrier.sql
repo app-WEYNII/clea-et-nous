@@ -1,6 +1,7 @@
 -- =====================================================================
 -- Clea & Nous — les rendez-vous dans le calendrier du téléphone, par abonnement (v36).
--- PROPOSITION : NON appliquée. Essai à blanc : supabase/essais/calendrier_essai_a_blanc.sql.
+-- APPLIQUÉE le 29 déc. 2026 (go de Luc), après l'essai à blanc (supabase/essais/calendrier_essai_a_blanc.sql,
+-- 61/61). Reprise dans schema.sql (section 13) ; tests 332 à 392 de verif_rls (392/392).
 --
 -- Aucune saisie réécrite, aucune table, policy ni fonction existante modifiée. Deux ajouts :
 --   1. calendar_links : un lien par compte et par foyer. Seule l'EMPREINTE (SHA-256) du jeton est

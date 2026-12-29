@@ -2,7 +2,7 @@
 -- Essai à blanc de 20261229_calendrier.sql (généré depuis ce fichier).
 -- Un seul bloc DO : migration + deux foyers de TEST + 61 tests, puis une exception VOLONTAIRE qui
 -- renvoie les résultats et annule TOUT (ni table, ni fonction, ni foyer, ni compte ne reste).
--- Exécuté le 29 déc. 2026 sur la base (Luc devant l'écran) : 61 tests, 0 écart, rien n'est resté.
+-- Exécuté deux fois le 29 déc. 2026 sur la base (Luc devant l'écran) : 61 tests, 0 écart, rien n'est resté.
 -- =====================================================================
 do $essai$
 declare
@@ -15,7 +15,6 @@ begin
   -- ===== Migration =====
 -- =====================================================================
 -- Clea & Nous — les rendez-vous dans le calendrier du téléphone, par abonnement (v36).
--- PROPOSITION : NON appliquée. Essai à blanc : supabase/essais/calendrier_essai_a_blanc.sql.
 --
 -- Aucune saisie réécrite, aucune table, policy ni fonction existante modifiée. Deux ajouts :
 --   1. calendar_links : un lien par compte et par foyer. Seule l'EMPREINTE (SHA-256) du jeton est
