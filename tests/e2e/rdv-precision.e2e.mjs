@@ -187,6 +187,52 @@ test('garde : note le sien ; RDV passé dans la Journée, l\'impression et l\'ex
   assert.deepEqual(saisies.filter((e) => e.type === 'rdv').map((e) => e.data.precision ?? null).sort(), [null, 'rendez-vous kiné'].sort());
 });
 
+test('nom collé avec tabulation, retour à la ligne et insécables : une seule ligne propre, à la création et à la modification', async () => {
+  const g = G.page;
+  const collé = '\t\u00a0RDV\u00a0kiné,\tDr\u202fMartin\r\nsalle\u00a0\u00a02 \t';
+  const propre = 'RDV kiné, Dr Martin salle 2';
+  await G.ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(env.server.url).origin });
+  /** Un vrai collage (Ctrl+V), puis l'état du champ juste avant d'enregistrer. */
+  const paste = async (sel) => {
+    await g.evaluate((t) => navigator.clipboard.writeText(t), collé);
+    await g.fill(sel, '');
+    await g.focus(sel);
+    await g.keyboard.press('ControlOrMeta+V');
+    assert.match(await g.inputValue(sel), /\t.*\u00a0/, 'le champ contient bien ce qui a été collé');
+  };
+  await newRdv(g);
+  await g.click('[data-testid=rdv-cat-autre]');
+  await paste('[data-testid=rdv-precision]');
+  await g.fill('[data-testid=rdv-date]', dayKey(shiftDay(parisDay(jour.now()), 3)));
+  await g.fill('[data-testid=rdv-heure]', '11:00');
+  await g.click('[data-testid=rdv-save]');
+  await waitText(g, '[data-testid=toast-text]', /RDV kiné, Dr Martin salle 2 noté/);
+  // waitSettled : la saisie est partie, rien n'attend dans la file.
+  await waitSettled(g, (events, p) => events.some((e) => e.data?.precision === p), propre);
+  const id = (await rdvs()).find((e) => e.data.precision === propre)?.id;
+  assert.ok(id, 'enregistré par la base');
+
+  await g.click('[data-testid=hc-rdv]');
+  await g.click(`[data-testid=cal-prochain][data-id="${id}"] button`);
+  const edit = async () => { await g.click(`[data-testid=cal-rdv][data-id="${id}"] button`); await g.waitForSelector('[data-testid=sheet-edit]'); };
+  await edit();
+  await g.fill('[data-testid=edit-rdv-precision]', 'ORL');
+  await g.click('[data-testid=edit-save]');
+  await stored(g, id, 'ORL');
+  await edit();
+  await paste('[data-testid=edit-rdv-precision]');
+  await g.click('[data-testid=edit-save]');
+  assert.deepEqual(await stored(g, id, propre), { categorie: 'autre', precision: propre });
+  // Que des espaces : comme un champ vide.
+  await edit();
+  await g.fill('[data-testid=edit-rdv-precision]', '\t\u00a0 ');
+  await g.click('[data-testid=edit-save]');
+  assert.deepEqual(await stored(g, id, null), { categorie: 'autre' });
+  assert.equal(await g.locator('[data-testid=notice]').count(), 0, 'aucun refus du serveur');
+  await back(g);
+  await restWrite(env.garde, 'PATCH', `events?id=eq.${id}`, { deleted_at: new Date().toISOString() });
+});
+
 test('360, 375 et 390 px, texte agrandi, jour et nuit : le nom le plus long tient', async () => {
   const long = 'Consultation échographie des hanches, clinique des Œillets 2e';
   const precision = long.slice(0, 60);

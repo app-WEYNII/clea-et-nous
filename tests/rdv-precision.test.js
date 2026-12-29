@@ -73,6 +73,19 @@ describe('titre d\'un RDV', () => {
     assert.equal(long, '👶'.repeat(RDV_PRECISION_MAX));
     assert.equal(cleanPrecision(null), '');
   });
+
+  test('tout ce que la base refuse, et toute espace insécable, devient une espace simple ; rien aux deux bouts', () => {
+    // Les caractères refusés par events_sante_check, un par un (U+0000 compris : interdit en JSON pour Postgres).
+    const refused = [[0x00, 0x1f], [0x7f, 0x9f], [0x2028, 0x2029]].flatMap(([a, b]) => Array.from({ length: b - a + 1 }, (_, i) => a + i));
+    const spaces = [0x20, 0xa0, 0x2007, 0x202f, 0x3000, 0xfeff]; // insécable, chiffre, fine, idéographique, BOM
+    for (const code of [...refused, ...spaces]) {
+      const c = String.fromCodePoint(code);
+      assert.equal(cleanPrecision(`${c}ostéo${c}${c}pathe${c}`), 'ostéo pathe', `U+${code.toString(16)}`);
+    }
+    // Rien d'autre qu'une espace, ou un texte coupé juste après une espace.
+    assert.equal(cleanPrecision('\t\u00a0\r\n'), '');
+    assert.equal(cleanPrecision(`${'a'.repeat(59)}\u00a0b`), 'a'.repeat(59));
+  });
 });
 
 describe('texte libre dans le fichier du calendrier', () => {
