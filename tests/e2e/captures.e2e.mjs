@@ -7,7 +7,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitStatus, checkLayout, checkNoWhite, finger, ringPoint, fakeDay,
+  setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitStatus, checkLayout, checkNoWhite, finger, ringPoint, fakeDay, openBiberon,
   TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
 
@@ -154,8 +154,8 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
         await p.waitForSelector('[data-testid=photo-plein-ecran]', { state: 'detached' });
       }
 
-      await p.click('[data-testid=action-tetee]');
-      await shot(p, `${prefix}-02-tetee-demarrer`, `${name} ${theme} nouvelle tétée`, theme);
+      await p.click('[data-testid=action-repas]');
+      await shot(p, `${prefix}-02-repas`, `${name} ${theme} feuille Repas`, theme);
       // Lancée sur G, puis un changement de sein pour avoir deux temps.
       await p.click('[data-testid=tetee-start-G]');
       await p.waitForSelector('[data-testid=chrono-screen]');
@@ -192,7 +192,7 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
       await shot(p, `${prefix}-08-toast-heure`, `${name} ${theme} toast heure`, theme);
       await p.click('[data-testid=toast-shift-5]');
 
-      await p.click('[data-testid=action-biberon]');
+      await openBiberon(p);
       await shot(p, `${prefix}-09-biberon`, `${name} ${theme} biberon`, theme);
       await closeSheet(p);
 

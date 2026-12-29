@@ -238,10 +238,18 @@ export async function recordPipi(page) {
   return toastEventId(page, prev);
 }
 
-/** Biberon → quantité (2 taps). */
+/** Feuille Biberon : dans la barre chez la garde ; par « Repas » chez les parents (par « + » pendant une tétée). */
+export async function openBiberon(page) {
+  if (await page.isVisible('[data-testid=action-biberon]')) { await page.click('[data-testid=action-biberon]'); return; }
+  const running = await page.getAttribute('[data-testid=action-repas]', 'data-state') === 'en-cours';
+  await page.click(running ? '[data-testid=action-plus]' : '[data-testid=action-repas]');
+  await page.click(running ? '[data-testid=plus-biberon]' : '[data-testid=repas-biberon]');
+}
+
+/** Biberon → quantité. */
 export async function recordBiberon(page, ml, lait) {
   const prev = await currentToastId(page);
-  await page.click('[data-testid=action-biberon]');
+  await openBiberon(page);
   if (lait) await page.click(`[data-testid=lait-${lait}]`);
   await page.click(`[data-testid=biberon-${ml}]`);
   return toastEventId(page, prev);

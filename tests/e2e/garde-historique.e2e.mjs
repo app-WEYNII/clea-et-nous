@@ -38,25 +38,25 @@ after(async () => {
 
 const testids = (page, sel) => page.$$eval(sel, (els) => els.map((e) => e.dataset.testid));
 
-test('garde : barre Biberon / Couche / Dodo / +, ni Tétée ni réglages du foyer', async () => {
+test('garde : barre Biberon / Couche / Dodo / Souvenirs / +, ni Repas ni réglages du foyer', async () => {
   assert.deepEqual(await testids(G.page, '.actionbar .action'),
-    ['action-biberon', 'action-couche', 'action-dodo', 'action-plus']);
+    ['action-biberon', 'action-couche', 'action-dodo', 'action-souvenirs', 'action-plus']);
   assert.deepEqual(await testids(P.page, '.actionbar .action'),
-    ['action-tetee', 'action-biberon', 'action-couche', 'action-dodo', 'action-plus']);
+    ['action-repas', 'action-couche', 'action-dodo', 'action-souvenirs', 'action-plus']);
 
   await G.page.click('[data-testid=action-plus]');
-  assert.deepEqual(await testids(G.page, '[data-testid=sheet-plus] .menu button'), ['plus-croissance', 'plus-note', 'plus-souvenir', 'plus-journal', 'plus-sante', 'plus-historique']);
+  assert.deepEqual(await testids(G.page, '[data-testid=sheet-plus] .menu button'), ['plus-croissance', 'plus-note', 'plus-souvenir', 'plus-sante']);
   // Santé (bloc A) : la garde saisit aussi température, médicament, RDV et soins.
   assert.deepEqual(await testids(G.page, '[data-testid=sheet-plus] .tile'),
     ['sante-temperature', 'sante-medicament', 'sante-rdv', 'soin-bain', 'soin-cordon', 'soin-ongles']);
   await G.page.click('.sheet-close');
   await P.page.click('[data-testid=action-plus]');
   assert.deepEqual(await testids(P.page, '[data-testid=sheet-plus] .menu button'),
-    ['plus-tirage', 'plus-tetee-passee', 'plus-croissance', 'plus-note', 'plus-souvenir', 'plus-journal', 'plus-sante', 'plus-historique']);
+    ['plus-biberon', 'plus-tirage', 'plus-tetee-passee', 'plus-croissance', 'plus-note', 'plus-souvenir', 'plus-sante']);
   await P.page.click('.sheet-close');
 
   // Le bouton rond « réglages » de la garde n'ouvre que l'affichage de son téléphone.
-  assert.equal(await G.page.getAttribute('[data-testid=open-reglages]', 'aria-label'), 'Affichage');
+  assert.equal(await G.page.textContent('[data-testid=open-reglages]'), 'Affichage');
   await G.page.click('[data-testid=open-reglages]');
   await G.page.waitForSelector('[data-testid=screen-reglages] [data-testid=theme-auto]');
   assert.equal(await G.page.locator('[data-testid=reg-enregistrer], [data-testid=reg-alerte]').count(), 0);
@@ -66,7 +66,7 @@ test('garde : barre Biberon / Couche / Dodo / +, ni Tétée ni réglages du foye
 });
 
 test('garde : « Dernier repas » à la place du prochain sein, chrono sans commandes', async () => {
-  await P.page.click('[data-testid=action-tetee]');
+  await P.page.click('[data-testid=action-repas]');
   await P.page.click('[data-testid=tetee-start-G]');
   await G.page.waitForSelector('[data-testid=chrono]', { timeout: TIMEOUT });
   await openChrono(G.page);
@@ -92,8 +92,7 @@ test('garde : ne peut ni modifier ni supprimer une saisie d\'un parent', async (
   const ownId = await recordBiberon(G.page, 60);
   await waitLocal(P.page, ownId);
 
-  await G.page.click('[data-testid=action-plus]');
-  await G.page.click('[data-testid=plus-historique]');
+  await G.page.click('[data-testid=voir-historique]');
   await G.page.waitForSelector(`[data-testid=tl-item][data-id="${parentId}"]`);
   assert.equal(await G.page.getAttribute(`[data-testid=tl-item][data-id="${parentId}"]`, 'data-editable'), 'false');
   assert.equal(await G.page.getAttribute(`[data-testid=tl-item][data-id="${ownId}"]`, 'data-editable'), 'true');
@@ -167,7 +166,7 @@ test('commentaires : la garde commente la saisie d\'un parent, le parent l\'effa
   const pipi = await recordPipi(P.page);
   await waitLocal(G.page, pipi);
 
-  await G.page.click('[data-testid=open-historique]');
+  await G.page.click('[data-testid=voir-historique]');
   const sel = `[data-testid=tl-item][data-id="${pipi}"]`;
   await G.page.click(`${sel} button`);
   await G.page.waitForSelector('[data-testid=edit-readonly]');
@@ -276,7 +275,7 @@ test('parent : réglages (fiche, plage nuit, alerte, prénom), sans mention méd
   await P.page.waitForFunction(() => document.querySelector('[data-testid=reg-poids]')?.value === '3,250', null, { timeout: TIMEOUT });
   await P.page.click('[data-testid=screen-back]');
   // Le nouveau prénom apparaît sur les saisies (contexte relu).
-  await P.page.click('[data-testid=action-tetee]');
+  await P.page.click('[data-testid=action-repas]');
   await P.page.click('[data-testid=tetee-start-D]');
   await P.page.waitForFunction(() => /par Parent e2e/.test(document.querySelector('[data-testid=chrono]')?.textContent || ''), null, { timeout: TIMEOUT });
   await stopTetee(P.page);
@@ -298,14 +297,14 @@ test('raccourcis Android : ?action= ouvre la saisie, une seule fois', async () =
   await P.page.click('[data-testid=toast-undo]');
 
   await P.page.goto(`${url}?action=tetee`);
-  await P.page.waitForSelector('[data-testid=sheet-tetee]', { timeout: TIMEOUT });
+  await P.page.waitForSelector('[data-testid=sheet-repas]', { timeout: TIMEOUT });
   await P.page.click('.sheet-close');
 
   // Garde : pas de tétée, même par raccourci
   await G.page.goto(`${url}?action=tetee`);
   await G.page.waitForSelector('[data-testid=home]');
   await G.page.waitForTimeout(800);
-  assert.equal(await G.page.locator('[data-testid=sheet-tetee]').count(), 0);
+  assert.equal(await G.page.locator('[data-testid=sheet-repas]').count(), 0);
   await waitStatus(P.page, 'Synchronisé');
 });
 

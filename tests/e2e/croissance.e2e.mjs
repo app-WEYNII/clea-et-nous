@@ -213,7 +213,8 @@ test('mêmes courbes depuis l\'accueil (case Poids) et Stats (onglet Croissance)
   await p.click('[data-testid=hc-poids]');
   await p.waitForSelector('[data-testid=screen-croissance] [data-testid=courbe-poids]');
   await p.click('[data-testid=screen-back]');
-  await p.click('[data-testid=open-stats]');
+  await p.click('[data-testid=voir-historique]'); // garde : les Stats sont en bas de la Journée
+  await p.click('[data-testid=jour-stats]');
   await p.waitForSelector('[data-testid=qui]');
   await p.click('[data-testid=stats-onglet-croissance]');
   await p.waitForSelector('[data-testid=screen-stats] [data-testid=courbe-poids]');

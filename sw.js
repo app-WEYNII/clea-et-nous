@@ -4,7 +4,7 @@
 // n'est donc JAMAIS mis en cache, ni intercepté.
 
 // Même numéro que VERSION dans js/version.js (affiché dans les Réglages).
-const CACHE = 'clea-et-nous-v36';
+const CACHE = 'clea-et-nous-v37';
 // Où ouvrir l'app après un tap sur une notification (une seule entrée, voir notificationclick).
 const A_OUVRIR = 'clea-et-nous-a-ouvrir';
 

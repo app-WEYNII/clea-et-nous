@@ -42,10 +42,11 @@ const ev = (type, startedAt, data) => restWrite(env.parent, 'POST', 'events', {
 
 async function openCal(page, via = 'entete') {
   if (via === 'entete') {
-    // 4e bouton rond (bloc D5), après Journée et Stats, avant Réglages ; tous les rôles.
+    // Bouton rond de l'en-tête (bloc D5), pour tous les rôles ; la garde n'en a que deux (v37).
     const order = await page.$$eval('.head-btns > button', (b) => b.map((x) => x.dataset.testid));
-    assert.deepEqual(order, ['open-historique', 'open-stats', 'open-calendrier', 'open-reglages']);
-    await checkLayout(page, 'en-tête à 4 boutons');
+    assert.deepEqual(order, await page.isVisible('[data-testid=action-repas]')
+      ? ['open-historique', 'open-stats', 'open-calendrier', 'open-reglages'] : ['open-calendrier', 'open-reglages']);
+    await checkLayout(page, 'en-tête');
     await page.click('[data-testid=open-calendrier]');
   } else {
     await page.click('[data-testid=hc-med]'); // médicament → écran Santé

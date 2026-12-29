@@ -7,7 +7,7 @@
 //   visibles, jamais un écran noir ; « Réessayer » (copie abîmée sur le téléphone, vidéo arrivée entre-temps) ;
 // - envoi par l'app au vrai bucket : enregistrée « video/mp4 » exactement, puis lue par l'autre téléphone ;
 // - place sur le téléphone : les moins récemment vues s'effacent ;
-// - total du Journal : photos et vidéos ensemble.
+// - total de la liste des souvenirs : photos et vidéos ensemble.
 // Avant la migration des vidéos : E2E_STORAGE=simule (voir storage-simule.mjs).
 
 import { test, before, after, afterEach } from 'node:test';
@@ -53,10 +53,9 @@ async function souvenirServeur(titre, elements, extra = {}) {
 }
 const card = (page, titre) => page.locator('[data-testid=souvenir]', { hasText: titre });
 async function ouvrirSouvenir(page, titre, n) {
-  if (!(await page.isVisible('[data-testid=screen-journal]'))) {
-    await page.click('[data-testid=action-plus]');
-    await page.click('[data-testid=plus-journal]');
-    await page.waitForSelector('[data-testid=screen-journal]');
+  if (!(await page.isVisible('[data-testid=screen-souvenirs]'))) {
+    await page.click('[data-testid=action-souvenirs]');
+    await page.waitForSelector('[data-testid=screen-souvenirs]');
   }
   await card(page, titre).click({ timeout: TIMEOUT });
   await page.waitForFunction((k) => document.querySelectorAll('[data-testid=souvenir-photo]').length === k, n, { timeout: TIMEOUT });
@@ -227,8 +226,7 @@ test('modifier un souvenir qui contient des vidéos : ni leur type, ni leur dur�
   assert.deepEqual(apres, { ...avant, titre: 'Premiers pas !', couverture: v1.id, photos: [p, v1, { ...v2, legende: 'Encore une fois' }] });
   assert.equal(fichiers.sent.length, envois); // rien n'est renvoyé
   // La garde : la vidéo en couverture dans le fil, avec sa durée.
-  await G.page.click('[data-testid=action-plus]');
-  await G.page.click('[data-testid=plus-journal]');
+  await G.page.click('[data-testid=action-souvenirs]');
   await card(G.page, 'Premiers pas !').locator(`[data-testid=souvenir-vignette][data-photo="${v1.id}"] [data-testid=video-duree]`).waitFor({ timeout: TIMEOUT });
   await G.page.screenshot({ path: `${SHOTS}video-journal-pixel7-jour.png` });
 });
@@ -389,7 +387,7 @@ test('place sur le téléphone : au-delà de 60 Mo, les moins récemment vues s\
   await meta(G.page, 'souvenirs:videos', (await meta(G.page, 'souvenirs:videos')).filter((x) => x.key !== vieilles[1][0]));
 });
 
-test('Journal : photos et vidéos comptées ensemble ; iPhone 13 et Pixel 7, jour et nuit', async () => {
+test('Souvenirs : photos et vidéos comptées ensemble ; iPhone 13 et Pixel 7, jour et nuit', async () => {
   for (const [x, nom] of [[A, 'iphone13'], [G, 'pixel7']]) {
     await ouvrirSouvenir(x.page, 'Premiers pas', 3);
     await x.page.waitForFunction(() => document.querySelectorAll('[data-testid=souvenir-photo][data-state=ok]').length === 3, null, { timeout: TIMEOUT });

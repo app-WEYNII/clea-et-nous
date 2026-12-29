@@ -221,7 +221,7 @@ test('photo : la garde ne peut pas la changer (ni bouton, ni Storage, ni babies)
 // ---------- lire une note ----------
 
 test('note : un tap l\'ouvre en entier (auteur, heure) ; Modifier / Supprimer selon les droits', async () => {
-  await G.page.click('[data-testid=open-historique]');
+  await G.page.click('[data-testid=voir-historique]');
   await G.page.waitForSelector(item(ids.noteParent));
   // Note d'un parent, côté garde : lecture seule.
   await G.page.click(`${item(ids.noteParent)} .tl-btn`);

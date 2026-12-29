@@ -1,12 +1,12 @@
-// Clea & Nous — journal et souvenirs (V3, bloc E).
+// Clea & Nous — souvenirs (V3, bloc E) : la liste, un souvenir ouvert, la saisie.
 // « Premières fois » et moments à garder : titre, date, texte, jusqu'à 20 photos légendées.
-// - Saisie depuis « + › Souvenir » (tous les rôles, garde comprise) : premières fois proposées
+// - Saisie depuis « Nouveau souvenir » ou « + › Souvenir » (tous les rôles, garde comprise) : premières fois proposées
 //   en un tap, date du jour par défaut (jamais dans le futur), photos choisies ensemble dans la
 //   galerie puis compressées une par une sur le téléphone. On peut en ajouter plus tard.
 // - Les photos se rangent en glissant leur poignée (un tap dessus : « Monter / Descendre ») ; la
 //   couverture se choisit à part, et reste la même photo quand on change l'ordre.
-// - Fil depuis « + › Journal » : du plus récent au plus ancien, groupé par mois, l'âge de Cléa
-//   à chaque souvenir (« 3 semaines »), la photo de couverture et « 6 photos ».
+// - Liste depuis « Souvenirs » dans la barre : du plus récent au plus ancien, groupée par mois,
+//   l'âge de Cléa à chaque souvenir (« Cléa avait 3 semaines »), la photo de couverture et « 6 photos ».
 // - Un souvenir s'ouvre avec ses photos (en grille, légende dessous ; un tap : plein écran, on
 //   passe de l'une à l'autre en balayant), son texte et ses échanges (réactions, réponses).
 // - Une vidéo (10 s au plus) se range, se légende et se choisit comme une photo : vignette avec sa
@@ -32,7 +32,7 @@ import * as store from '../store.js';
 import * as souvenirs from '../souvenirs.js';
 import {
   isVideo, videoLength, mediaCount, souvenirVideoPath, SOUVENIR_VIDEOS_MAX,
-  toMs, ageLong, memoryFeed, memoryDateLabel, souvenirError, souvenirPhotoPath,
+  toMs, memoryAge, memoryFeed, memoryDateLabel, memoryDayLabel, souvenirError, souvenirPhotoPath,
   souvenirPhotos, souvenirCover, withPhotos, mergePhotos, mergeCover, COUVERTURE_ANCIENNE,
   reactionsOf, repliesOf, plural, formatBytes,
   SOUVENIR_SUGGESTIONS, SOUVENIR_TITRE_MAX, SOUVENIR_TEXTE_MAX, SOUVENIR_PHOTOS_MAX, SOUVENIR_LEGENDE_MAX,
@@ -43,11 +43,8 @@ const birthMs = (ctx) => (babyOf(ctx)?.birth_at ? toMs(babyOf(ctx).birth_at) : n
 const firstName = (ctx) => babyOf(ctx)?.first_name || 'Bébé';
 const FREE_QUOTA = 1024 ** 3; // 1 Go de stockage sur le plan gratuit
 
-/** « 3 semaines · 12 décembre 2026 » (l'âge seulement s'il y a une date de naissance). */
-function whenLine(ctx, e) {
-  const ms = toMs(e.started_at);
-  return [ageLong(birthMs(ctx), ms), memoryDateLabel(ms)].filter(Boolean).join(' · ');
-}
+/** « Cléa avait 3 semaines », « Cléa a 8 jours » (aujourd'hui) ; null sans date de naissance. */
+export const ageLine = (ctx, e, now) => memoryAge(firstName(ctx), birthMs(ctx), toMs(e.started_at), now);
 
 // ---------- photo d'un souvenir ----------
 
@@ -116,11 +113,12 @@ function photoGallery(e) {
 
 // ---------- lire un souvenir ----------
 
-/** Un souvenir : photos, titre, âge et date, texte, puis ses échanges. Modifier / Supprimer si on peut. */
+/** Un souvenir : photos, titre, âge puis date, texte, puis ses échanges. Modifier / Supprimer si on peut. */
 export async function openSouvenirView(ctx, event) {
   const e = (await store.getEvent(event.id)) || event;
   const d = e.data || {};
   const by = authorName(ctx, e);
+  const age = ageLine(ctx, e, Date.now());
   const actions = canEdit(ctx, e)
     ? h('div', { class: 'btn-pair' },
       h('button', { type: 'button', class: 'btn btn-danger', 'data-testid': 'souvenir-supprimer', onclick: () => removeSouvenir(ctx, e) }, 'Supprimer'),
@@ -128,7 +126,9 @@ export async function openSouvenirView(ctx, event) {
     : null;
   const lead = [
     photoGallery(e),
-    h('p', { class: 'souvenir-when', 'data-testid': 'souvenir-age' }, whenLine(ctx, e)),
+    h('div', { class: 'souvenir-when' },
+      age ? h('p', { class: 'souvenir-age', 'data-testid': 'souvenir-age' }, age) : null,
+      h('p', { class: 'souvenir-date', 'data-testid': 'souvenir-jour' }, memoryDateLabel(toMs(e.started_at)))),
     d.texte ? h('p', { class: 'note-full', 'data-testid': 'souvenir-texte-complet' }, d.texte) : null,
   ].filter(Boolean);
   return openThread(ctx, e, {
@@ -192,7 +192,7 @@ export function openSouvenir(ctx, existing = null) {
   const photoList = h('ul', { class: 'souvenir-photo-list', 'data-testid': 'souvenir-photo-liste' });
   const rows = new Map(); // ligne → { p, update(place, nombre) }
   let preparing = false;  // des photos ou une vidéo choisies sont en cours de compression
-  const orderHint = h('p', { class: 'field-hint', 'data-testid': 'souvenir-photo-aide' }, 'Glisse la poignée pour changer l’ordre. La couverture s’affiche dans le journal.');
+  const orderHint = h('p', { class: 'field-hint', 'data-testid': 'souvenir-photo-aide' }, 'Glisse la poignée pour changer l’ordre. La couverture s’affiche dans la liste des souvenirs.');
   const moved = h('p', { class: 'sr-only', role: 'status' });
   const progress = h('p', { class: 'sheet-note', role: 'status', hidden: true, 'data-testid': 'souvenir-photo-preparation' });
   const pick = h('button', {
@@ -387,11 +387,11 @@ export function openSouvenir(ctx, existing = null) {
   if (!existing) setTimeout(() => titre.focus(), 50);
 }
 
-// ---------- le fil ----------
+// ---------- la liste ----------
 
-/** Écran Journal : tous les souvenirs, groupés par mois, l'âge de Cléa à chacun. */
-export function openJournal(ctx) {
-  const screen = openScreen({ id: 'journal', title: 'Journal', onClose: () => { stop(); stopPhotos(); } });
+/** Écran Souvenirs : « Nouveau souvenir », puis tous les souvenirs, groupés par mois, l'âge de Cléa à chacun. */
+export function openSouvenirs(ctx) {
+  const screen = openScreen({ id: 'souvenirs', title: 'Souvenirs', onClose: () => { stop(); stopPhotos(); } });
   const stop = sync.onChange(render);
   const stopPhotos = souvenirs.onPhotoChange(render);
   const content = h('div', { class: 'journal', 'data-testid': 'journal' });
@@ -415,7 +415,7 @@ export function openJournal(ctx) {
     } else {
       content.replaceChildren(...groups.map((g) => h('section', { class: 'journal-month', 'data-testid': 'journal-mois', 'data-mois': g.key },
         h('h3', { class: 'journal-month-title' }, g.label.charAt(0).toUpperCase() + g.label.slice(1)),
-        h('ol', { class: 'journal-list' }, ...g.items.map((e) => card(ctx, e, events))))));
+        h('ol', { class: 'journal-list' }, ...g.items.map((e) => card(ctx, e, events, now))))));
     }
     const u = await souvenirs.mediaUsage(ctx.householdId);
     usage.textContent = u
@@ -426,8 +426,10 @@ export function openJournal(ctx) {
   return screen;
 }
 
-function card(ctx, e, events) {
+function card(ctx, e, events, now) {
   const d = e.data || {};
+  const age = ageLine(ctx, e, now);
+  const day = memoryDayLabel(toMs(e.started_at)); // le mois et l'année sont le titre du groupe
   const photos = souvenirPhotos(e);
   const by = authorName(ctx, e);
   const reactions = reactionsOf(events, e.id, ctx.userId);
@@ -438,13 +440,14 @@ function card(ctx, e, events) {
   ].filter(Boolean).join(' · ');
   const btn = h('button', {
     type: 'button', class: 'souvenir-card', 'data-testid': 'souvenir', 'data-id': e.id,
-    'aria-label': `${d.titre}, ${whenLine(ctx, e)}${photos.length ? `, ${mediaCount(photos)}` : ''}`,
+    'aria-label': [d.titre, age, day, photos.length ? mediaCount(photos) : null].filter(Boolean).join(', '),
     onclick: () => openSouvenirView(ctx, e),
   },
   photos.length ? photoFrame(souvenirCover(e)) : h('span', { class: 'souvenir-thumb souvenir-thumb-empty', 'aria-hidden': 'true' }, icon('etoile', 22)),
   h('span', { class: 'souvenir-main' },
     h('span', { class: 'souvenir-title', 'data-testid': 'souvenir-titre-affiche' }, d.titre || 'Souvenir'),
-    h('span', { class: 'souvenir-meta', 'data-testid': 'souvenir-quand' }, whenLine(ctx, e)),
+    age ? h('span', { class: 'souvenir-age', 'data-testid': 'souvenir-age' }, age) : null,
+    h('span', { class: 'souvenir-date', 'data-testid': 'souvenir-jour' }, day),
     d.texte ? h('span', { class: 'souvenir-excerpt' }, d.texte) : null,
     h('span', { class: 'souvenir-by' },
       photos.length > 1 ? h('span', { class: 'souvenir-count', 'data-testid': 'souvenir-nb-photos' }, mediaCount(photos)) : null,

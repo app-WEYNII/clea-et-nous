@@ -1,5 +1,6 @@
 // Clea & Nous — v34 : l'accueil allégé. Le bloc du bas (rappel, sommeil, barre) ne bouge pas, rien ne
-// passe derrière ; il tient à 375 et 320 px, avec un texte agrandi, de jour et de nuit, chez la garde.
+// passe derrière ; il tient de 390 à 320 px, avec un texte agrandi, de jour et de nuit, chez la garde.
+// v37 : les cinq boutons (« Souvenirs » en entier) aux mêmes places chez les parents et la garde.
 // « Pas encore » : rien en base, pastille sur ce téléphone, retour au créneau suivant.
 // Foyer « TEST e2e » uniquement. Tout se passe hier à partir de midi (fakeDay).
 //
@@ -120,12 +121,12 @@ async function checkFits(page, label) {
     const dock = document.querySelector('[data-testid=dock]').getBoundingClientRect();
     const shown = (el) => el.getClientRects().length > 0;
     const textBox = (el) => { const g = document.createRange(); g.selectNodeContents(el); return g.getBoundingClientRect(); };
-    const buttons = [...document.querySelectorAll('[data-testid=dock] button')].filter(shown);
+    const buttons = [...document.querySelectorAll('[data-testid=dock] button, .head-btns button')].filter(shown);
     for (const b of buttons) {
       const r = b.getBoundingClientRect();
       const t = textBox(b);
       const name = b.dataset.testid || b.textContent;
-      if (r.left < dock.left || r.right > dock.right || r.bottom > dock.bottom) out.push(`${name} sort du bloc`);
+      if (r.left < dock.left || r.right > dock.right || (b.closest('.dock') && r.bottom > dock.bottom)) out.push(`${name} sort du bloc`);
       // .dock-main : son titre est vérifié plus bas ; sa 2e ligne (la dose) peut finir par « … ».
       if (!b.matches('.dock-main') && (t.left < r.left - 0.5 || t.right > r.right + 0.5)) out.push(`${name} : texte plus large que le bouton`);
       for (const o of buttons) {
@@ -203,12 +204,13 @@ test('zone sûre de l\'iPhone (34 px) : le fond du bloc va jusqu\'au bord, les b
   await X.ctx.close();
 });
 
-test('375 et 320 px, texte normal et agrandi, jour et nuit, parent et garde : tout tient (Chromium et WebKit)', async () => {
+test('390, 375, 360 et 320 px, texte normal et agrandi, jour et nuit, parent et garde : tout tient (Chromium et WebKit)', async () => {
   const cases = [];
   const problems = []; // tout relever d'un coup, plutôt que s'arrêter au premier cas
-  for (const browser of ['Chromium', 'WebKit']) for (const w of [375, 320]) for (const zoom of [100, 130]) cases.push([browser, w, zoom]);
+  for (const browser of ['Chromium', 'WebKit']) for (const w of [390, 375, 360, 320]) for (const zoom of [100, 130]) cases.push([browser, w, zoom]);
   for (const [browser, w, zoom] of cases) {
-    for (const [who, theme] of [[env.parent, 'jour'], [env.garde, 'nuit']]) {
+    const places = []; // de la barre, chez l'un puis chez l'autre
+    for (const [who, theme] of zoom === 100 ? [[env.parent, 'jour'], [env.garde, 'nuit']] : [[env.parent, 'nuit'], [env.garde, 'jour']]) {
       const label = `${browser} ${w} px, texte ${zoom} %, ${who === env.garde ? 'garde' : 'parent'} ${theme}`;
       const X = await openApp(browser === 'WebKit' ? W : env, who, label, { device: phone(w, 667), theme, prepare: jour.prepare });
       const p = X.page;
@@ -222,12 +224,15 @@ test('375 et 320 px, texte normal et agrandi, jour et nuit, parent et garde : to
       checkGeometry(await geometry(p), label);
       problems.push(...await checkFits(p, label));
       if (theme === 'nuit') await checkNoWhite(p, label);
-      if (w === 375) await p.screenshot({ path: `${SHOTS}bloc-bas-${browser.toLowerCase()}-${w}-texte-${zoom}-${theme}.png`, animations: 'disabled' });
+      places.push(await p.$$eval('.actionbar .action', (els) => els.map((el) => { const r = el.getBoundingClientRect(); return [r.left, r.top - els[0].getBoundingClientRect().top, r.width].map(Math.round).join(' '); })));
+      if (places.at(-1).some((x) => x.split(' ')[1] !== '0')) problems.push(`${label} : barre sur deux lignes`);
+      if (w === 375 || w === 360) await p.screenshot({ path: `${SHOTS}bloc-bas-${browser.toLowerCase()}-${w}-texte-${zoom}-${theme}.png`, animations: 'disabled' });
       await p.click('[data-testid=reminder-later]'); // la pastille dans l'en-tête
       await p.waitForSelector(`${PILL}:not([hidden])`);
       problems.push(...await checkFits(p, `${label}, pastille`));
       await X.ctx.close();
     }
+    if (zoom === 100) assert.deepEqual(places[1], places[0], `${browser} ${w} px : mêmes places pour tous`);
   }
   assert.deepEqual(problems, []);
 });

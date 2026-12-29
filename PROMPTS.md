@@ -163,7 +163,7 @@ Ce qui est fait :
 - écrans : saisie (premières fois en un tap), Journal (par mois, âge), souvenir ouvert (photo plein écran, échanges) ; étoile dans la journée ;
 - les souvenirs n'entrent dans aucun total, ni dans la page du pédiatre ; l'export JSON les garde, sans photo.
 
-Suite du 26 déc. 2026 (migration `20261226_souvenirs_photos` appliquée le même jour) : **jusqu'à 20 photos légendées** par souvenir, anciens souvenirs inchangés. Voir CLAUDE.md, « Journal et souvenirs ».
+Suite du 26 déc. 2026 (migration `20261226_souvenirs_photos` appliquée le même jour) : **jusqu'à 20 photos légendées** par souvenir, anciens souvenirs inchangés. Voir CLAUDE.md, « Souvenirs ».
 
 Suite du 27 déc. 2026 (migration `20261227_souvenirs_videos`) : **courtes vidéos** (10 s, 5 par souvenir), compressées sur le téléphone. Essayé sur iPhone (iOS 26.6.1) par une page d'essai ; Android vérifié dans Google Chrome seulement, pas sur un vrai téléphone. Mise en ligne en deux temps : v30 (lire et conserver), puis v31 (ajouter).
 

@@ -10,6 +10,7 @@ import { icon } from './icons.js';
 import { openScreen } from './screen.js';
 import { openRdv } from './sante.js';
 import { openEventEdit } from './historique.js';
+import { ageLine } from './journal.js';
 import { addToAgenda } from './agenda.js';
 import * as sync from '../sync.js';
 import * as store from '../store.js';
@@ -107,12 +108,12 @@ export function openCalendrier(ctx, { day } = {}) {
 
 // ---------- détail du jour sélectionné ----------
 
-const row = (testid, iconName, title, sub, { onclick = null, alert = false, extra = null, attrs = {} } = {}) => h('li', {
+const row = (testid, iconName, title, sub, { age = null, onclick = null, alert = false, extra = null, attrs = {} } = {}) => h('li', {
   class: `cal-row${alert ? ' cal-row-alert' : ''}`, 'data-testid': testid, ...attrs,
 },
 h(onclick ? 'button' : 'div', { ...(onclick ? { type: 'button', onclick } : {}), class: 'cal-row-main' },
   h('span', { class: 'cal-ico' }, icon(iconName, 20)),
-  h('span', { class: 'cal-txt' }, h('span', { class: 'cal-t' }, title), sub ? h('span', { class: 'cal-s' }, sub) : null)),
+  h('span', { class: 'cal-txt' }, h('span', { class: 'cal-t' }, title), age ? h('span', { class: 'cal-age' }, age) : null, sub ? h('span', { class: 'cal-s' }, sub) : null)),
 extra);
 
 const ITEM_ICON = { temperature: 'thermometre', croissance: 'balance', soin: 'bain', medicament: 'pilule', rappel_saute: 'pilule', souvenir: 'etoile' };
@@ -149,7 +150,7 @@ function itemRow(ctx, e, now, events) {
   const fever = e.type === 'temperature' && isFever(e.data?.celsius);
   return row('cal-item', ITEM_ICON[e.type] || 'note', d.detail ? `${d.title} · ${d.detail}` : d.title,
     `${formatClock(toMs(e.started_at))}${by ? ` · par ${by}` : ''}`,
-    { onclick: () => openEventEdit(ctx, e), alert: fever, attrs: { 'data-type': e.type, 'data-id': e.id } });
+    { age: e.type === 'souvenir' ? ageLine(ctx, e, now) : null, onclick: () => openEventEdit(ctx, e), alert: fever, attrs: { 'data-type': e.type, 'data-id': e.id } });
 }
 
 function dayCard(ctx, events, reminders, day, now) {

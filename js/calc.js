@@ -2012,7 +2012,7 @@ export function growthChart(series, birthMs, table, kind, periodId) {
 /**
  * Âge de date à date, en jours calendaires de Paris ; null sans date de naissance ou avant elle.
  * Un mois est complet le même quantième du mois suivant ou, s'il n'existe pas, le 1er d'après
- * (née le 31 janvier : 1 mois le 1er mars). Règle du journal, des courbes et de la page du
+ * (née le 31 janvier : 1 mois le 1er mars). Règle des souvenirs, des courbes et de la page du
  * pédiatre : un souvenir ou une mesure n'a qu'une date. L'en-tête, lui, compte aussi l'heure
  * de naissance (babyAge).
  * @returns {{ days: number, months: number, rest: number }|null}
@@ -2471,7 +2471,7 @@ export function androidCalendarIntent(rdv, babyName = '', fallbackUrl = googleCa
   ].filter(Boolean).join(';');
 }
 
-// ---------- journal et souvenirs (V3, bloc E) ----------
+// ---------- souvenirs (V3, bloc E) ----------
 // Un souvenir (type « souvenir ») : { titre, texte?, photos? }, daté par started_at (maintenant
 // si c'est aujourd'hui, sinon midi). Il n'entre dans aucun total, ne fait pas démarrer les
 // moyennes et ne va pas sur la page du pédiatre (isMemory).
@@ -2645,7 +2645,7 @@ export function videosToForget(list, max, keep = new Set()) {
 }
 
 /**
- * Âge écrit en toutes lettres pour le journal, en jours calendaires de Paris :
+ * Âge écrit en toutes lettres pour les souvenirs, en jours calendaires de Paris :
  * « Jour de sa naissance », « 5 jours » (moins de 2 semaines), « 3 semaines » (moins de
  * 2 mois), « 4 mois », « 1 an », « 1 an et 3 mois ». null sans date de naissance ou avant elle.
  * Les mois se comptent de date à date (ageParts), sans l'heure de naissance : un souvenir n'a pas
@@ -2661,12 +2661,25 @@ export function ageLong(birthMs, ms) {
   return yearsAndMonths(age.months);
 }
 
-const memoryDayFmt = new Intl.DateTimeFormat('fr-FR', { timeZone: TZ, day: 'numeric', month: 'long', year: 'numeric' });
-/** « 12 décembre 2026 ». */
-export const memoryDateLabel = (ms) => memoryDayFmt.format(new Date(ms));
+/**
+ * L'âge le jour d'un souvenir, en une phrase : « Cléa avait 8 jours », « Cléa a 8 jours » si c'est
+ * aujourd'hui, « Jour de sa naissance ». null sans date de naissance ou avant elle.
+ */
+export function memoryAge(name, birthMs, ms, nowMs) {
+  const age = ageLong(birthMs, ms);
+  if (!age || ageParts(birthMs, ms).days === 0) return age;
+  return `${name} ${dayNumber(ms) === dayNumber(nowMs) ? 'a' : 'avait'} ${age}`;
+}
+
+const memoryDateFmt = new Intl.DateTimeFormat('fr-FR', { timeZone: TZ, day: 'numeric', month: 'long', year: 'numeric' });
+const memoryDayFmt = new Intl.DateTimeFormat('fr-FR', { timeZone: TZ, day: 'numeric', month: 'long' });
+/** « 12 décembre 2026 » : le souvenir ouvert. */
+export const memoryDateLabel = (ms) => memoryDateFmt.format(new Date(ms));
+/** « 12 décembre » : la liste, où le mois et l'année sont déjà le titre du groupe. */
+export const memoryDayLabel = (ms) => memoryDayFmt.format(new Date(ms));
 
 /**
- * Fil du journal : les souvenirs vivants déjà arrivés (started_at ≤ maintenant), du plus récent
+ * Liste des souvenirs : ceux qui sont vivants et déjà arrivés (started_at ≤ maintenant), du plus récent
  * au plus ancien, groupés par mois de Paris : [{ key: '2026-12', label: 'décembre 2026', items }].
  */
 export function memoryFeed(events, nowMs) {

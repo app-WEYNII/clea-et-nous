@@ -1,5 +1,5 @@
-// Clea & Nous — V3, bloc E : journal et souvenirs.
-// Âge en toutes lettres (fins de mois, changement d'heure), fil groupé par mois, limites de
+// Clea & Nous — V3, bloc E : souvenirs.
+// Âge en toutes lettres (fins de mois, changement d'heure) et sa phrase, liste groupée par mois, limites de
 // saisie, chemins des photos ; et la preuve que les souvenirs n'entrent dans aucun total, ne
 // vont pas sur la page du pédiatre et ne partent pas avec leur photo dans l'export.
 import { test, describe } from 'node:test';
@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {
   parisWallToMs, summary24h, daySummary, parisDay, mealStats, whoDidWhat, firstEventMs, describeEvent,
   canReply, isMemory, isEntry, eventsOnDay, weekReport, buildExport, calendarMarks, calendarDay,
-  ageLong, memoryFeed, memoryDateLabel, souvenirError, souvenirPhotoPath, souvenirMiniPath, fitWithin, formatBytes,
+  ageLong, memoryAge, memoryFeed, memoryDateLabel, memoryDayLabel, souvenirError, souvenirPhotoPath, souvenirMiniPath, fitWithin, formatBytes,
   souvenirPhotos, souvenirCover, withPhotos, mergePhotos, mergeCover, COUVERTURE_ANCIENNE, SOUVENIR_SUGGESTIONS,
   souvenirVideoPath, isVideo, videoLength, mediaCount, videosToForget,
 } from '../js/calc.js';
@@ -57,7 +57,39 @@ describe('âge en toutes lettres (ageLong)', () => {
   });
 });
 
-describe('fil du journal (memoryFeed)', () => {
+describe('« Cléa avait 8 jours » (memoryAge)', () => {
+  const born = at(21, 21, 30); // 21 décembre 2026, 21:30
+  const jour = at(29, 12);     // midi : un souvenir n'a pas d'heure
+  const says = (ms, nowMs, birth = born) => sp(memoryAge('Cléa', birth, ms, nowMs));
+
+  test("aujourd'hui « a », dès le lendemain « avait » (jour de Paris)", () => {
+    assert.equal(says(jour, at(29, 12)), 'Cléa a 8 jours');
+    assert.equal(says(jour, at(29, 23, 59)), 'Cléa a 8 jours');
+    assert.equal(says(jour, at(30, 0, 1)), 'Cléa avait 8 jours'); // encore le 29 en UTC
+    assert.equal(says(jour, at(29, 12, 0, 12, 2030)), 'Cléa avait 8 jours');
+  });
+
+  test('mêmes paliers : jours, semaines, mois, ans', () => {
+    const loin = at(1, 12, 0, 1, 2030);
+    assert.equal(says(at(22, 12), loin), 'Cléa avait 1 jour');
+    assert.equal(says(at(11, 12, 0, 1, 2027), loin), 'Cléa avait 3 semaines');
+    assert.equal(says(at(21, 12, 0, 4, 2027), loin), 'Cléa avait 4 mois');
+    assert.equal(says(at(21, 12, 0, 3, 2028), loin), 'Cléa avait 1 an et 3 mois');
+    assert.equal(says(at(21, 12, 0, 3, 2028), at(21, 20, 0, 3, 2028)), 'Cléa a 1 an et 3 mois');
+  });
+
+  test('jour de la naissance, le jour même comme après', () => {
+    assert.equal(says(at(21, 23), at(21, 23, 30)), 'Jour de sa naissance');
+    assert.equal(says(at(21, 12), at(29, 12)), 'Jour de sa naissance'); // midi, avant l'heure de naissance
+  });
+
+  test('sans date de naissance, ou avant elle : rien', () => {
+    assert.equal(says(jour, jour, null), null);
+    assert.equal(says(at(20, 12), jour), null);
+  });
+});
+
+describe('liste des souvenirs (memoryFeed)', () => {
   const a = souvenir(at(3, 12, 0, 11), { titre: 'Premier bain' });
   const b = souvenir(at(28, 12, 0, 11), { titre: 'Premier sourire' });
   const c = souvenir(at(9, 12), { titre: 'Premier rire' });
@@ -84,7 +116,10 @@ describe('fil du journal (memoryFeed)', () => {
     assert.deepEqual(memoryFeed([s], NOW).map((g) => g.key), ['2026-12']);
   });
 
-  test('date lisible', () => assert.equal(memoryDateLabel(at(9, 12)), '9 décembre 2026'));
+  test('date lisible : avec l\'année dans le souvenir ouvert, sans elle dans la liste', () => {
+    assert.equal(memoryDateLabel(at(9, 12)), '9 décembre 2026');
+    assert.equal(memoryDayLabel(at(9, 12)), '9 décembre');
+  });
 });
 
 describe('saisie et photos', () => {

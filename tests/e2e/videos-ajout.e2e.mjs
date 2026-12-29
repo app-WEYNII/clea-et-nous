@@ -126,8 +126,7 @@ test('la garde ajoute une photo et une vidéo tenue debout ; le parent la voit e
   assert.ok(Math.abs(r.duree - 4) < 0.1, `${r.duree} s`);
   assert.ok((await fichiers.get(env.parent, chemin(row, v, '_mini.jpg'))).length <= 40 * 1024);
 
-  await A.page.click('[data-testid=action-plus]');
-  await A.page.click('[data-testid=plus-journal]');
+  await A.page.click('[data-testid=action-souvenirs]');
   const carte = A.page.locator('[data-testid=souvenir]', { hasText: 'Premiers pas' });
   await carte.waitFor();
   assert.equal(sp(await carte.locator('[data-testid=souvenir-nb-photos]').textContent()), '1 photo · 1 vidéo');
@@ -169,8 +168,7 @@ test('plus de 10 secondes : l\'extrait choisi, image et son', async () => {
   assert.ok(Math.abs(r.duree - 10) < 0.1, `${r.duree} s`);
   assert.ok(Math.abs(r.son.note - 560) < 12, `note ${r.son.note} Hz`); // 440 + 3 × 40 : le son de la 4e seconde
   // La barre du temps, à la première image : 3 s sur 20.
-  await G.page.click('[data-testid=action-plus]');
-  await G.page.click('[data-testid=plus-journal]');
+  await G.page.click('[data-testid=action-souvenirs]');
   await G.page.locator('[data-testid=souvenir]', { hasText: 'Le grand rire' }).click();
   await G.page.click('[data-testid=souvenir-photo][data-state=ok]');
   await G.page.waitForFunction(() => document.querySelector('.viewer-stage')?.dataset.image === 'oui');
@@ -221,8 +219,7 @@ test('téléphone qui ne sait pas compresser : dit dès le tap, avant tout choix
       await prete(T.page, 1);
       await T.page.keyboard.press('Escape');
       // Lire reste possible : la vidéo du premier test.
-      await T.page.click('[data-testid=action-plus]');
-      await T.page.click('[data-testid=plus-journal]');
+      await T.page.click('[data-testid=action-souvenirs]');
       await T.page.locator('[data-testid=souvenir]', { hasText: 'Premiers pas' }).click();
       await T.page.locator('[data-testid=souvenir-photo][data-state=ok]').nth(1).click();
       await T.page.waitForFunction(() => document.querySelector('.viewer-stage')?.dataset.image === 'oui', null, { timeout: TIMEOUT });
@@ -286,8 +283,7 @@ test('5 vidéos au plus : les boutons disparaissent, les photos restent possible
     id, household_id: TEST_HOUSEHOLD, baby_id: baby.id, type: 'souvenir', started_at: new Date().toISOString(),
     data: { titre: 'Cinq vidéos', photos: Array.from({ length: 5 }, () => ({ id: randomUUID(), type: 'video', duree: 2, v: 'v1' })) },
   });
-  await A.page.click('[data-testid=action-plus]');
-  await A.page.click('[data-testid=plus-journal]');
+  await A.page.click('[data-testid=action-souvenirs]');
   await A.page.locator('[data-testid=souvenir]', { hasText: 'Cinq vidéos' }).click();
   await A.page.click('[data-testid=souvenir-modifier]');
   await A.page.waitForSelector('[data-testid=sheet-souvenir]');

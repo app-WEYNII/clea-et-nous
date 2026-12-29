@@ -13,7 +13,8 @@ import { measureFields } from './croissance.js';
 import { showToast } from './toast.js';
 import { segmented, doerField, COULEURS, CONSISTANCES } from './entries.js';
 import { socialBlock, onLongPress, openReactionPicker, openThread } from './social.js';
-import { openSouvenirView } from './journal.js';
+import { openSouvenirView, ageLine } from './journal.js';
+import { openStats } from './stats.js';
 import { ringFigure, ringIsRead } from './anneau.js';
 import * as store from '../store.js';
 import * as sync from '../sync.js';
@@ -51,6 +52,12 @@ export function openHistorique(ctx) {
     h('div', { class: 'day-nav' }, prev, dateEl, next),
     ringCard,
     h('section', { class: 'card card-list' }, pills, list));
+  // Garde : pas de bouton Stats dans l'en-tête de l'accueil, il est ici.
+  if (ctx.role !== 'parent') {
+    screen.body.append(h('button', {
+      type: 'button', class: 'btn btn-neutral btn-wide', 'data-testid': 'jour-stats', onclick: () => openStats(ctx),
+    }, icon('stats', 20), 'Voir les stats'));
+  }
 
   async function render() {
     const now = Date.now();
@@ -88,13 +95,14 @@ function item(ctx, e, now, events) {
   const fever = e.type === 'temperature' && isFever(e.data?.celsius);
   const isNote = e.type === 'note';
   const isMemory = e.type === 'souvenir'; // un tap l'ouvre (photo, texte, échanges)
+  const age = isMemory ? ageLine(ctx, e, now) : null;
   const comment = e.data?.commentaire;
   const by = doerName(ctx, e);
   const editable = canEdit(ctx, e);
   const time = formatClock(toMs(e.started_at));
   const btn = h('button', {
     type: 'button', class: 'tl-btn', onclick: () => (isNote ? openNote(ctx, e) : isMemory ? openSouvenirView(ctx, e) : openEdit(ctx, e)),
-    'aria-label': `${title} à ${time}${isNote || isMemory ? ', lire' : editable ? ', modifier' : ', lecture seule'}`,
+    'aria-label': `${title} à ${time}${age ? `, ${age}` : ''}${isNote || isMemory ? ', lire' : editable ? ', modifier' : ', lecture seule'}`,
   },
   isMemory
     ? h('span', { class: 'tl-star', 'aria-hidden': 'true' }, icon('etoile', 14, 2))
@@ -102,6 +110,7 @@ function item(ctx, e, now, events) {
   h('span', { class: `tl-main${fever ? ' tl-fever' : ''}` },
     h('span', { class: 'tl-title' }, detail && !isNote ? `${title} · ${detail}` : title),
     isNote && detail ? h('span', { class: 'tl-note', 'data-testid': 'tl-note' }, detail) : null,
+    age ? h('span', { class: 'tl-age', 'data-testid': 'tl-age' }, age) : null,
     by || !editable
       ? h('span', { class: 'tl-by' }, [by ? `par ${by}` : null, editable ? null : 'lecture seule'].filter(Boolean).join(' · '))
       : null,

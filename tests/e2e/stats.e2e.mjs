@@ -132,7 +132,8 @@ test('onglet Stats : la semaine et « Qui a fait quoi »', async () => {
 
 test('garde : accès aux stats ; mode nuit sans blanc (Pixel 7)', async () => {
   const G = await openApp(env, env.garde, 'G', { device: devices['Pixel 7'], theme: 'nuit' });
-  await G.page.click('[data-testid=open-stats]');
+  await G.page.click('[data-testid=voir-historique]'); // garde : les Stats sont en bas de la Journée
+  await G.page.click('[data-testid=jour-stats]');
   await G.page.waitForSelector('[data-testid=screen-stats] [data-testid=qui-ligne]', { timeout: TIMEOUT });
   await checkNoWhite(G.page, 'stats nuit');
   await back(G.page);

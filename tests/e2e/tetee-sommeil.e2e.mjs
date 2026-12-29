@@ -43,7 +43,7 @@ const ongoingOnServer = (type) => rest(env.parent,
   `events?select=id,data,started_at&household_id=eq.${TEST_HOUSEHOLD}&type=eq.${type}&ended_at=is.null&deleted_at=is.null`);
 
 test('tétée lancée dans A : le chrono tourne dans B et chez la garde', async () => {
-  await A.page.click('[data-testid=action-tetee]');
+  await A.page.click('[data-testid=action-repas]');
   await A.page.click('[data-testid=tetee-start-G]');
   await A.page.waitForSelector('[data-testid=chrono-screen]'); // le chrono s'ouvre chez celle qui lance
   await A.page.waitForSelector('[data-testid=chrono]');
@@ -101,7 +101,7 @@ test('changer de sein, pause et stop depuis l\'un ou l\'autre téléphone', asyn
 });
 
 test('« Annuler » après Stop : la tétée reprend, rien n\'est supprimé', async () => {
-  await A.page.click('[data-testid=action-tetee]');
+  await A.page.click('[data-testid=action-repas]');
   await A.page.click('[data-testid=tetee-start-D]');
   const id = await (await A.page.waitForSelector('[data-testid=chrono]')).getAttribute('data-id');
   await stopTetee(A.page);
@@ -117,7 +117,7 @@ test('« Annuler » après Stop : la tétée reprend, rien n\'est supprimé', as
 test('deux lancements simultanés (A et B) : une seule tétée, adoptée partout', async () => {
   // Les deux panneaux sont ouverts, puis les deux parents touchent leur sein en même temps.
   for (const x of [A, B]) {
-    await x.page.click('[data-testid=action-tetee]');
+    await x.page.click('[data-testid=action-repas]');
     await x.page.waitForSelector('[data-testid=tetee-start-G]');
   }
   await Promise.all([
@@ -149,11 +149,11 @@ test('deux lancements simultanés (A et B) : une seule tétée, adoptée partout
 test('lancement hors ligne pendant qu\'un autre téléphone lance : adoption sans erreur', async () => {
   await B.ctx.setOffline(true);
   await waitStatus(B.page, 'Hors ligne');
-  await B.page.click('[data-testid=action-tetee]');
+  await B.page.click('[data-testid=action-repas]');
   await B.page.click('[data-testid=tetee-start-G]');
   const offlineId = await (await B.page.waitForSelector('[data-testid=chrono]')).getAttribute('data-id');
 
-  await A.page.click('[data-testid=action-tetee]');
+  await A.page.click('[data-testid=action-repas]');
   await A.page.click('[data-testid=tetee-start-D]');
   const onlineId = await (await A.page.waitForSelector('[data-testid=chrono]')).getAttribute('data-id');
   await waitStatus(A.page, 'Synchronisé');
@@ -171,7 +171,7 @@ test('lancement hors ligne pendant qu\'un autre téléphone lance : adoption san
 });
 
 test('tétée notée après coup', async () => {
-  await A.page.click('[data-testid=action-tetee]');
+  await A.page.click('[data-testid=action-repas]');
   await A.page.click('[data-testid=tetee-manuelle]');
   await A.page.click('[data-testid=tetee-premier-D]');
   await A.page.click('[data-testid=tetee-manuelle-1-plus]');   // droit 15 min
@@ -257,7 +257,7 @@ test('sommeil : s\'endort dans A, se réveille dans B, sieste / nuit', async () 
 
 test('chrono et sommeil en mode nuit : aucun blanc (Pixel 7)', async () => {
   const N = await openApp(env, env.parent, 'N', { device: devices['Pixel 7'], theme: 'nuit' });
-  await N.page.click('[data-testid=action-tetee]');
+  await N.page.click('[data-testid=action-repas]');
   await N.page.waitForTimeout(400);
   await N.page.screenshot({ path: `${SHOTS}pixel-7-nuit-tetee.png`, animations: 'disabled' });
   await checkNoWhite(N.page, 'choix du sein');

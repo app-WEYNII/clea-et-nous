@@ -11,10 +11,9 @@ import * as wakePrompt from './wake-prompt.js';
 import * as sync from '../sync.js';
 import * as store from '../store.js';
 import { lastEvent, summary24h, atClockTime, formatClock, orderedMembers, withDoer, DOER_LABEL, MINUTE } from '../calc.js';
-import { openHistorique } from './historique.js';
 import { healthActions, openSante } from './sante.js';
 import { openMeasure } from './croissance.js';
-import { openSouvenir, openJournal } from './journal.js';
+import { openSouvenir } from './journal.js';
 
 /**
  * Enregistre une saisie (maintenant ou à l'heure choisie), puis le toast « Annuler ·
@@ -260,7 +259,7 @@ export async function openTirage(ctx) {
 // ---------- menu « + » ----------
 
 /**
- * Saisies moins courantes. Mode garde : ni tire-lait, ni tétée.
+ * Saisies moins courantes. Mode garde : ni tire-lait, ni tétée ; son biberon est dans la barre.
  * @param {object} ctx
  * @param {{ openManualTetee?: () => void }} [more]
  */
@@ -283,6 +282,7 @@ export function openPlus(ctx, { openManualTetee } = {}) {
   sheet.body.append(
     health,
     h('div', { class: 'menu' },
+    parent ? entry('plus-biberon', 'repas', 'biberon', 'Biberon', 'Quantité et lait', () => openBiberon(ctx)) : null,
     parent ? entry('plus-tirage', 'repas', 'tirelait', 'Tire-lait', 'Quantité et sein', () => openTirage(ctx)) : null,
     parent && openManualTetee
       ? entry('plus-tetee-passee', 'repas', 'horloge', 'Tétée passée', 'Oublié le chrono ?', openManualTetee)
@@ -290,9 +290,7 @@ export function openPlus(ctx, { openManualTetee } = {}) {
     entry('plus-croissance', 'neutre', 'balance', 'Pesée / mesure', 'Poids, taille, périmètre crânien', () => openMeasure(ctx)),
     entry('plus-note', 'neutre', 'note', 'Note', 'Un mot pour la famille', () => openNote(ctx)),
     entry('plus-souvenir', 'neutre', 'etoile', 'Souvenir', 'Une première fois, un moment à garder', () => openSouvenir(ctx)),
-    entry('plus-journal', 'neutre', 'livre', 'Journal', `Tous les souvenirs de ${ctx.babies[0]?.first_name || 'bébé'}`, () => { sheet.close(); openJournal(ctx); }),
-    entry('plus-sante', 'neutre', 'coeur', 'Santé', 'Médicaments, températures, RDV, soins, croissance', () => { sheet.close(); openSante(ctx); }),
-    entry('plus-historique', 'neutre', 'horloge', 'Journée', 'Tout ce qui a été noté', () => openHistorique(ctx))));
+    entry('plus-sante', 'neutre', 'coeur', 'Santé', 'Médicaments, températures, RDV, soins, croissance', () => { sheet.close(); openSante(ctx); })));
 }
 
 /** Note libre : un texte et une heure, visible dans la journée. Tous les rôles. */

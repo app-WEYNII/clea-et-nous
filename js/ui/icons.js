@@ -37,9 +37,8 @@ const PATHS = {
   coeur: '<path d="M12 20s-7.5-4.6-7.5-10.2A4.2 4.2 0 0 1 12 7.3a4.2 4.2 0 0 1 7.5 2.5C19.5 15.4 12 20 12 20z"/>',
   // Croissance (V2, bloc B) : pèse-bébé à cadran
   balance: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M8.5 13.5a3.5 3.5 0 0 1 7 0M12 13.5l1.6-1.6M8 4h8"/>',
-  // Journal (V3, bloc E) : souvenir (étoile) et journal (livre ouvert)
+  // Souvenirs (V3, bloc E)
   etoile: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
-  livre: '<path d="M12 6.5C10 5 7 4.5 3.5 5v13c3.5-.5 6.5 0 8.5 1.5 2-1.5 5-2 8.5-1.5V5C17 4.5 14 5 12 6.5z"/><path d="M12 6.5v13"/>',
   video: '<rect x="3" y="6.5" width="12" height="11" rx="2"/><path d="M15 11l6-3.5v9L15 13"/>',
   poignee: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/>', // glisser pour ranger
 };

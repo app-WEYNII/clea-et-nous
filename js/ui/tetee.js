@@ -1,4 +1,4 @@
-// Clea & Nous — tétée : lancement (2 taps), écran « Tétée en cours » partagé, saisie après coup.
+// Clea & Nous — repas des parents : tétée (2 taps) ou biberon ; écran « Tétée en cours » partagé, saisie après coup.
 // Le chrono se calcule toujours à partir des horodatages des segments, jamais d'un
 // compteur : il est juste sur tous les téléphones, même après un écran verrouillé.
 
@@ -8,7 +8,7 @@ import { openSheet } from './sheet.js';
 import { openScreen, currentScreen } from './screen.js';
 import { showToast } from './toast.js';
 import * as wakePrompt from './wake-prompt.js';
-import { segmented, stepper } from './entries.js';
+import { segmented, stepper, openBiberon } from './entries.js';
 import * as sync from '../sync.js';
 import * as store from '../store.js';
 import {
@@ -21,14 +21,14 @@ export const SEIN = { G: 'gauche', D: 'droit' };
 export const SEIN_NOM = { G: 'Gauche', D: 'Droit' };
 const iso = (ms) => new Date(ms).toISOString();
 
-/** Bouton Tétée : la tétée en cours s'il y en a une, sinon le choix du sein. */
-export async function openTetee(ctx) {
+/** Bouton Repas (parents) : le chrono de la tétée en cours, sinon une seule feuille : un sein, ou le biberon. */
+export async function openRepas(ctx) {
   const events = await store.listEvents(ctx.householdId);
   if (ongoing(events, 'tetee')) { openTeteeScreen(ctx); return; }
 
   const next = nextBreast(events);
   const last = lastSein(lastEvent(events, 'tetee'));
-  const sheet = openSheet({ title: 'Nouvelle tétée', subtitle: 'Touche un sein pour lancer le chrono', testid: 'sheet-tetee' });
+  const sheet = openSheet({ title: 'Repas', subtitle: 'Touche un sein pour lancer le chrono', testid: 'sheet-repas' });
   const card = (sein) => {
     const advised = sein === next;
     let sub = null;
@@ -48,9 +48,12 @@ export async function openTetee(ctx) {
   sheet.body.append(
     h('div', { class: 'pick-row' }, card('G'), card('D')),
     h('button', {
+      type: 'button', class: 'btn btn-repas-soft btn-tall btn-wide', 'data-testid': 'repas-biberon', onclick: () => openBiberon(ctx),
+    }, icon('biberon', 26), 'Biberon'),
+    h('button', {
       type: 'button', class: 'btn btn-soft btn-wide', 'data-testid': 'tetee-manuelle',
       onclick: () => openManualTetee(ctx),
-    }, icon('horloge', 18), 'Oublié le chrono ? Noter une tétée passée'));
+    }, icon('horloge', 18), 'Noter une tétée passée'));
 }
 
 /** Lance une tétée, sauf si une autre est déjà en cours (lancée ailleurs), puis ouvre le chrono. */

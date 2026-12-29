@@ -1,4 +1,4 @@
-// Clea & Nous — V3, bloc E : journal et souvenirs. A : parent (iPhone 13) ; G : garde (Pixel 7).
+// Clea & Nous — V3, bloc E : souvenirs. A : parent (iPhone 13) ; G : garde (Pixel 7).
 // Foyer « TEST e2e » uniquement. La date de naissance du bébé de test est réglée au début
 // (il y a 22 jours : « 3 semaines ») puis remise dans son état d'origine.
 // - « + › Souvenir » : première fois en un tap, texte, photo compressée ; toast ; le souvenir
@@ -101,7 +101,7 @@ async function ranger(page, from, to) {
   await f.up();
 }
 const modifierSouvenir = async (page, titre) => {
-  await openJournal(page);
+  await openSouvenirs(page);
   await card(page, titre).click();
   await page.click('[data-testid=souvenir-modifier]');
   await page.waitForSelector('[data-testid=sheet-souvenir]');
@@ -144,10 +144,9 @@ async function addSouvenir(page, { suggestion = null, titre = null, texte = '', 
   await page.click('[data-testid=souvenir-save]');
 }
 
-const openJournal = async (page) => {
-  await openPlus(page);
-  await page.click('[data-testid=plus-journal]');
-  await page.waitForSelector('[data-testid=screen-journal]');
+const openSouvenirs = async (page) => {
+  await page.click('[data-testid=action-souvenirs]');
+  await page.waitForSelector('[data-testid=screen-souvenirs]');
 };
 const card = (page, titre) => page.locator('[data-testid=souvenir]', { hasText: titre });
 
@@ -188,9 +187,9 @@ test('le parent note un premier sourire avec photo ; la garde le voit, photo com
   assert.deepEqual(Object.keys(row.data.photos[0]).sort(), ['id', 'v']); // sans légende, pas de clé
   assert.equal(row.data.photo_path, undefined);
 
-  // Chez la garde : dans le journal, l'âge, et la vignette téléchargée (photo bien envoyée).
-  await openJournal(G.page);
-  await waitText(G.page, '[data-testid=souvenir-quand]', /^3 semaines · /);
+  // Chez la garde : dans la liste, l'âge, et la vignette téléchargée (photo bien envoyée).
+  await openSouvenirs(G.page);
+  await waitText(G.page, '[data-testid=souvenir-age]', /^\S.* a 3 semaines$/); // d'aujourd'hui
   await G.page.waitForSelector(`[data-testid=souvenir][data-id="${row.id}"] [data-testid=souvenir-vignette][data-state=ok]`, { timeout: TIMEOUT * 2 });
   // Taille réelle des fichiers envoyés : sous les plafonds (vignette 40 Ko, photo 300 Ko).
   const sizes = await G.page.evaluate(async (id) => {
@@ -214,7 +213,7 @@ test('le parent note un premier sourire avec photo ; la garde le voit, photo com
   await G.page.keyboard.press('Escape');
 
   // Chez le parent : la réponse et la réaction dans le fil du journal.
-  await openJournal(A.page);
+  await openSouvenirs(A.page);
   await waitText(A.page, `[data-testid=souvenir][data-id="${row.id}"]`, /❤️ 1 · 1 réponse/);
   await A.page.click('[data-testid=screen-back]');
 });
@@ -225,7 +224,7 @@ test('la garde, hors ligne : souvenir et photo partent au retour du réseau', as
   await addSouvenir(G.page, { titre: 'Premier bain chez Papi', photos: [await testPhoto(G.page, 200)] });
   await waitText(G.page, '[data-testid=toast-text]', /Souvenir enregistré · Premier bain chez Papi/);
   // Hors ligne, ce téléphone l'affiche déjà avec sa photo (copie locale).
-  await openJournal(G.page);
+  await openSouvenirs(G.page);
   await G.page.waitForSelector('[data-testid=souvenir] [data-testid=souvenir-vignette][data-state=ok]');
   assert.equal((await onServer(`created_by=eq.${env.garde.user.id}&select=id`)).length, 0);
 
@@ -233,7 +232,7 @@ test('la garde, hors ligne : souvenir et photo partent au retour du réseau', as
   const [row] = await untilServer(`created_by=eq.${env.garde.user.id}&select=id,data`, (r) => r.length === 1);
   assert.equal(row.data.photos.length, 1);
   // Le parent finit par recevoir la photo (envoyée après la ligne).
-  await openJournal(A.page);
+  await openSouvenirs(A.page);
   await A.page.waitForSelector(`[data-testid=souvenir][data-id="${row.id}"] [data-testid=souvenir-vignette][data-state=ok]`, { timeout: TIMEOUT * 3 });
   await A.page.click('[data-testid=screen-back]');
   await G.page.click('[data-testid=screen-back]');
@@ -258,7 +257,7 @@ test('Premier Noël : 3 photos légendées, hors ligne puis retour du réseau, v
   assert.deepEqual(await A.page.evaluate(() => window.__etapes), [1, 2, 3].map((n) => `Préparation des photos : ${n} sur 3`));
 
   // Hors ligne : ce téléphone a tout ; rien n'est parti.
-  await openJournal(A.page);
+  await openSouvenirs(A.page);
   await card(A.page, 'Premier Noël').locator('[data-testid=souvenir-vignette][data-state=ok]').waitFor({ timeout: TIMEOUT });
   assert.equal((await card(A.page, 'Premier Noël').locator('[data-testid=souvenir-nb-photos]').textContent()).replace(/\u00a0/g, ' '), '3 photos');
   await A.page.click('[data-testid=screen-back]');
@@ -274,7 +273,7 @@ test('Premier Noël : 3 photos légendées, hors ligne puis retour du réseau, v
   assert.deepEqual(mine, row.data.photos.flatMap((p) => ['_mini', ''].map((m) => `${TEST_HOUSEHOLD}/${row.id}_${p.id}${m}.jpg`))); // une fois chacune, dans l'ordre
 
   // La garde : couverture et « 3 photos », puis la grille et ses légendes.
-  await openJournal(G.page);
+  await openSouvenirs(G.page);
   const c = card(G.page, 'Premier Noël');
   await c.locator('[data-testid=souvenir-vignette][data-state=ok]').waitFor({ timeout: TIMEOUT * 3 });
   await c.click();
@@ -311,7 +310,7 @@ test('Premier Noël : 3 photos légendées, hors ligne puis retour du réseau, v
 
 test('modifier un souvenir : une photo ajoutée, une légende changée, une photo retirée', async () => {
   const [avant] = await onServer('data->>titre=eq.Premier Noël&select=id,data');
-  await openJournal(A.page);
+  await openSouvenirs(A.page);
   await card(A.page, 'Premier Noël').click();
   await A.page.click('[data-testid=souvenir-modifier]');
   await A.page.waitForSelector('[data-testid=sheet-souvenir]');
@@ -326,7 +325,7 @@ test('modifier un souvenir : une photo ajoutée, une légende changée, une phot
   await waitPhotosSent(A.page);
   assert.equal(photos.sent.filter((p) => p.includes(avant.data.photos[0].id)).length, 2);
   await A.page.click('[data-testid=screen-back]');
-  await openJournal(G.page);
+  await openSouvenirs(G.page);
   await card(G.page, 'Premier Noël').click();
   await G.page.waitForFunction(() => [...document.querySelectorAll('[data-testid=souvenir-legende-lue]')].map((e) => e.textContent).join() === 'Grand-père,Tata Julie,Le sapin', null, { timeout: TIMEOUT });
   await G.page.waitForFunction(() => document.querySelectorAll('[data-testid=souvenir-photo][data-state=ok]').length === 3, null, { timeout: TIMEOUT * 2 });
@@ -357,7 +356,7 @@ test('photos rangées au doigt et couverture choisie, vues par la garde', async 
   await A.page.click('[data-testid=screen-back]');
 
   // La garde : la couverture dans le fil, l'ordre dans la grille et en plein écran.
-  await openJournal(G.page);
+  await openSouvenirs(G.page);
   await G.page.waitForFunction((id) => document.querySelector(`[data-testid=souvenir-vignette][data-photo="${id}"][data-state=ok]`), sapin.id, { timeout: TIMEOUT * 2 });
   assert.equal(await couvertureDuFil(G.page, 'Premier Noël'), sapin.id);
   await card(G.page, 'Premier Noël').click();
@@ -448,7 +447,7 @@ test('une photo refusée par le serveur : un avis, et les autres partent', async
   assert.equal(refusee, row.data.photos[1].id);
   const envoyees = photos.sent.slice(debut);
   assert.ok(envoyees.includes(`${TEST_HOUSEHOLD}/${row.id}_${row.data.photos[2].id}.jpg`)); // la 3e est bien partie
-  await openJournal(G.page);
+  await openSouvenirs(G.page);
   await card(G.page, 'Au parc').click();
   await G.page.waitForFunction(() => document.querySelectorAll('[data-testid=souvenir-photo][data-state=ok]').length === 2
     && document.querySelectorAll('[data-testid=souvenir-photo][data-state=attente]').length === 1, null, { timeout: TIMEOUT * 2 });
@@ -517,7 +516,7 @@ test('ancien format : la photo en attente part, le souvenir se modifie sans êtr
   await waitPhotosSent(A.page);
   assert.ok(photos.sent.includes(path));
 
-  await openJournal(G.page);
+  await openSouvenirs(G.page);
   await card(G.page, 'Première sortie').click();
   await G.page.waitForSelector('[data-testid=souvenir-photo][data-state=ok]', { timeout: TIMEOUT * 2 });
   assert.equal(await G.page.locator('[data-testid=souvenir-photo]').count(), 1);
@@ -526,7 +525,7 @@ test('ancien format : la photo en attente part, le souvenir se modifie sans êtr
 
   // Le parent change le texte seul : photo_path et photo_v tels quels, rien d'ajouté.
   const modifier = async () => {
-    await openJournal(A.page);
+    await openSouvenirs(A.page);
     await card(A.page, 'Première sortie').click();
     await A.page.click('[data-testid=souvenir-modifier]');
     await A.page.waitForSelector('[data-testid=sheet-souvenir]');
@@ -553,7 +552,7 @@ test('ancien format : la photo en attente part, le souvenir se modifie sans êtr
   await A.page.click('[data-testid=screen-back]');
   // Un souvenir ouvert ne se redessine pas : la garde doit avoir reçu le changement AVANT de l'ouvrir.
   await waitSettled(G.page, (events, i) => events.some((e) => e.id === i && e.data.photos?.length === 1), id);
-  await openJournal(G.page);
+  await openSouvenirs(G.page);
   await card(G.page, 'Première sortie').click();
   await G.page.waitForFunction(() => document.querySelectorAll('[data-testid=souvenir-photo][data-state=ok]').length === 2
     && [...document.querySelectorAll('[data-testid=souvenir-legende-lue]')].map((e) => e.textContent).join() === 'Dans la poussette,Le marché', null, { timeout: TIMEOUT * 2 });
@@ -572,7 +571,7 @@ test('ancien format : la photo en attente part, le souvenir se modifie sans êtr
   assert.deepEqual(row.data, { ...avant, photo_rang: 1, couverture: 'photo_path' });
   await A.page.click('[data-testid=screen-back]');
   await waitSettled(G.page, (events, i) => events.some((e) => e.id === i && e.data.photo_rang === 1), id);
-  await openJournal(G.page);
+  await openSouvenirs(G.page);
   await card(G.page, 'Première sortie').locator('[data-photo=photo_path][data-state=ok]').waitFor({ timeout: TIMEOUT * 2 });
   await card(G.page, 'Première sortie').click();
   await G.page.waitForFunction(() => [...document.querySelectorAll('[data-testid=souvenir-legende-lue]')].map((e) => e.textContent).join() === 'Le marché,Dans la poussette', null, { timeout: TIMEOUT });
@@ -584,11 +583,11 @@ test('ancien format : la photo en attente part, le souvenir se modifie sans êtr
 test('souvenir daté d\'avant : à sa place dans le fil ; le parent le modifie ; rien dans les totaux', async () => {
   await addSouvenir(A.page, { titre: 'Premier bain', date: parisDate(-15) });
   const [row] = await untilServer('data->>titre=eq.Premier bain&select=id,started_at', (r) => r.length === 1);
-  await openJournal(A.page);
+  await openSouvenirs(A.page);
   await A.page.waitForSelector(`[data-testid=souvenir][data-id="${row.id}"]`, { timeout: TIMEOUT }); // fil affiché
   const titres = await A.page.locator('[data-testid=souvenir-titre-affiche]').allTextContents();
   assert.equal(titres.at(-1), 'Premier bain'); // le plus ancien, en bas (7 jours : moins de 14, on compte en jours)
-  await waitText(A.page, `[data-testid=souvenir][data-id="${row.id}"] [data-testid=souvenir-quand]`, /^7 jours · /);
+  await waitText(A.page, `[data-testid=souvenir][data-id="${row.id}"] [data-testid=souvenir-age]`, /^\S.* avait 7 jours$/);
 
   // Le parent modifie (texte) ; la date reste.
   await A.page.locator(`[data-testid=souvenir][data-id="${row.id}"]`).click();
@@ -615,17 +614,17 @@ test('journée : une étoile ; calendrier : un repère', async () => {
   await A.page.click('[data-testid=screen-back]');
 });
 
-test('captures du journal : iPhone 13 et Pixel 7, jour et nuit', async () => {
+test('captures des souvenirs : iPhone 13 et Pixel 7, jour et nuit', async () => {
   for (const [x, dev] of [[A, 'iphone-13'], [G, 'pixel-7']]) {
     for (const theme of ['jour', 'nuit']) {
       await x.page.evaluate((t) => localStorage.setItem('clea-et-nous-theme', t), theme);
       await x.page.reload();
       await x.page.waitForSelector('[data-testid=home]', { timeout: TIMEOUT });
-      await openJournal(x.page);
+      await openSouvenirs(x.page);
       await x.page.waitForSelector('[data-testid=souvenir-vignette][data-state=ok]', { timeout: TIMEOUT * 2 });
-      await checkLayout(x.page, `journal ${dev} ${theme}`);
-      if (theme === 'nuit') await checkNoWhite(x.page, `journal ${dev} nuit`);
-      await x.page.screenshot({ path: `${SHOTS}${dev}-${theme}-journal.png`, animations: 'disabled', fullPage: true });
+      await checkLayout(x.page, `souvenirs ${dev} ${theme}`);
+      if (theme === 'nuit') await checkNoWhite(x.page, `souvenirs ${dev} nuit`);
+      await x.page.screenshot({ path: `${SHOTS}${dev}-${theme}-souvenirs.png`, animations: 'disabled', fullPage: true });
       await card(x.page, 'Premier sourire').click();
       await x.page.waitForSelector('[data-testid=souvenir-photo][data-state=ok]', { timeout: TIMEOUT * 2 });
       await x.page.waitForTimeout(350); // fin de l'animation d'ouverture (capture seulement)

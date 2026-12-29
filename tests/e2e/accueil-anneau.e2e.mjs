@@ -308,7 +308,7 @@ test('Journée : le détail complet sous le doigt, dès le toucher ; graduations
   const X = await openApp(env, env.garde, 'journée', { device: devices['Pixel 7'] }); // la garde aussi
   const p = X.page;
   await waitRealtime(p);
-  await p.click('[data-testid=open-historique]');
+  await p.click('[data-testid=voir-historique]');
   await p.click('[data-testid=jour-precedent]');
   const S = '[data-testid=screen-historique]';
   await p.waitForFunction((s) => document.querySelectorAll(`${s} [data-ring=repas]`).length === 7, S, { timeout: TIMEOUT });
@@ -456,7 +456,7 @@ test('journée remplie de saisies longues : aucun écran ne déborde ni ne gliss
       ['santé', () => plus('plus-sante'), '[data-testid=sante-temp]'],
       ['croissance', async () => { await plus('plus-sante'); await p.click('[data-testid=sante-croissance-courbes]'); }, '[data-testid=courbe-poids] .chart-dot'],
       ['calendrier', () => p.click('[data-testid=open-calendrier]'), '[data-testid=cal-mois]'],
-      ['journal', () => plus('plus-journal'), '[data-testid=souvenir]'],
+      ['souvenirs', () => p.click('[data-testid=action-souvenirs]'), '[data-testid=souvenir]'],
       ['réglages', () => p.click('[data-testid=open-reglages]'), '[data-testid=reg-impression]'],
       ['page du pédiatre', async () => { await p.click('[data-testid=open-reglages]'); await p.click('[data-testid=reg-impression]'); }, '.pr-table tbody tr'],
     ]) {

@@ -8,7 +8,8 @@ import { icon } from './icons.js';
 import { dueReminders, reminderLine, sleepState, formatChrono, formatClock, plural, ongoing } from '../calc.js';
 import { giveMedication, openReminderCheck } from './sante.js';
 import { openCouche, openBiberon, openPlus } from './entries.js';
-import { openTetee, openManualTetee } from './tetee.js';
+import { openRepas, openManualTetee } from './tetee.js';
+import { openSouvenirs } from './journal.js';
 import { toggleSommeil, startWaking, resumeSleep, babyName, KIND_LABEL } from './sommeil.js';
 import { openStatDetail } from './stats.js';
 import * as wakePrompt from './wake-prompt.js';
@@ -194,16 +195,18 @@ function actionBar(getCtx) {
   }, icon('plus', 22, 2.2));
   const dodo = action('dodo', 'lune', 'Dodo', 'sommeil', () => toggleSommeil(getCtx()));
   const couche = action('couche', 'couche', 'Couche', 'couche', () => openCouche(getCtx()));
-  // Mode garde : Biberon / Couche / Dodo / + (ni tétée ni tire-lait) ; le biberon devient l'action forte.
+  const souvenirs = action('souvenirs', 'etoile', 'Souvenirs', 'souvenirs', () => openSouvenirs(getCtx()));
+  // Mêmes places pour tous ; seul le premier bouton change. Parents : Repas (tétée ou biberon).
+  // Garde : Biberon directement (ni tétée ni tire-lait).
   const parent = getCtx().role === 'parent';
-  const tetee = parent ? action('tetee', 'goutte', 'Tétée', 'repas-strong', () => openTetee(getCtx())) : null;
-  const biberon = action('biberon', 'biberon', 'Biberon', parent ? 'repas' : 'repas-strong', () => openBiberon(getCtx()));
-  const buttons = [tetee, biberon, couche, dodo, plus].filter(Boolean);
-  const el = h('nav', { class: 'actionbar', 'aria-label': 'Ajouter', 'data-count': String(buttons.length) }, ...buttons);
+  const repas = parent
+    ? action('repas', 'goutte', 'Repas', 'repas-strong', () => openRepas(getCtx()))
+    : action('biberon', 'biberon', 'Biberon', 'repas-strong', () => openBiberon(getCtx()));
+  const el = h('nav', { class: 'actionbar', 'aria-label': 'Ajouter' }, repas, couche, dodo, souvenirs, plus);
 
   return {
     el,
-    /** Dodo devient « Fin dodo » quand elle dort ; Tétée signale une tétée en cours. */
+    /** Dodo devient « Fin dodo » quand elle dort ; Repas devient « En cours » pendant une tétée. */
     update(teteeRunning, sleeping) {
       const state = sleeping ? 'dort' : 'eveillee';
       const name = babyName(getCtx());
@@ -213,9 +216,10 @@ function actionBar(getCtx) {
         dodo.querySelector('.action-label').textContent = sleeping ? 'Fin dodo' : 'Dodo';
       }
       dodo.setAttribute('aria-label', sleeping ? `Fin dodo : ${name} se réveille` : `Dodo : ${name} s'endort`);
-      if (tetee) {
-        tetee.dataset.state = teteeRunning ? 'en-cours' : '';
-        setText(tetee.querySelector('.action-label'), teteeRunning ? 'En cours' : 'Tétée');
+      if (parent) {
+        repas.dataset.state = teteeRunning ? 'en-cours' : '';
+        setText(repas.querySelector('.action-label'), teteeRunning ? 'En cours' : 'Repas');
+        repas.setAttribute('aria-label', teteeRunning ? 'En cours : ouvrir le chrono de la tétée' : 'Repas : tétée ou biberon');
       }
     },
   };

@@ -18,7 +18,7 @@ import { bottomBlock } from './bloc-bas.js';
 import { openSante } from './sante.js';
 import { openCroissance } from './croissance.js';
 import { openCouche, openBiberon } from './entries.js';
-import { openTetee, openTeteeScreen, SEIN, SEIN_NOM } from './tetee.js';
+import { openRepas, openTeteeScreen, SEIN, SEIN_NOM } from './tetee.js';
 import { toggleSommeil, babyName, KIND_LABEL } from './sommeil.js';
 import { openStatDetail, openStats } from './stats.js';
 import { keepAwake } from './wakelock.js';
@@ -140,34 +140,35 @@ function header(pill) {
       if (img) openPhotoViewer([{ url: img.src, alt: `Photo de ${babyName(ctx)}` }]);
     },
   });
-  // Mode garde : pas de réglages du foyer, seulement l'affichage de cet appareil.
-  const settingsLabel = () => (isParent() ? 'Réglages' : 'Affichage');
-  const settings = h('button', {
-    type: 'button', class: 'round-btn head-btn', 'data-testid': 'open-reglages', 'aria-label': settingsLabel(),
-    onclick: () => openReglages(ctx, { onSignOut: signOutHandler }),
-  }, icon('reglages', 21));
+  const round = (testid, iconName, label, onclick) => h('button', {
+    type: 'button', class: 'round-btn head-btn', 'data-testid': testid, 'aria-label': label, onclick,
+  }, icon(iconName, 21));
+  const settings = () => openReglages(ctx, { onSignOut: signOutHandler });
+  // Garde : deux boutons, leur nom écrit dessous (la Journée par « Tout voir », les Stats en bas de
+  // la Journée ; pas de réglages du foyer, seulement l'affichage de cet appareil).
+  const named = (testid, iconName, label, onclick) => h('button', {
+    type: 'button', class: 'head-named', 'data-testid': testid, onclick,
+  }, h('span', { class: 'round-btn' }, icon(iconName, 21)), h('span', { class: 'head-named-label' }, label));
+  const buttons = isParent()
+    ? [
+      round('open-historique', 'horloge', 'Journée', () => openHistorique(ctx)),
+      round('open-stats', 'stats', 'Stats', () => openStats(ctx)),
+      round('open-calendrier', 'agenda', 'Calendrier', () => openCalendrier(ctx)),
+      round('open-reglages', 'reglages', 'Réglages', settings),
+    ]
+    : [
+      named('open-calendrier', 'agenda', 'Calendrier', () => openCalendrier(ctx)),
+      named('open-reglages', 'reglages', 'Affichage', settings),
+    ];
   // Grille : pastille (2 lignes) | prénom | boutons ronds ; dessous, l'âge et la pastille de
   // synchro se partagent toute la largeur (« 11 mois et 30 jours » tient en entier). Un rappel
   // replié : les deux pastilles passent sur leur propre ligne.
   const el = h('header', { class: 'home-head' },
     initial,
     name,
-    h('div', { class: 'head-btns' },
-      h('button', {
-        type: 'button', class: 'round-btn head-btn', 'data-testid': 'open-historique', 'aria-label': 'Journée',
-        onclick: () => openHistorique(ctx),
-      }, icon('horloge', 21)),
-      h('button', {
-        type: 'button', class: 'round-btn head-btn', 'data-testid': 'open-stats', 'aria-label': 'Stats',
-        onclick: () => openStats(ctx),
-      }, icon('stats', 21)),
-      h('button', {
-        type: 'button', class: 'round-btn head-btn', 'data-testid': 'open-calendrier', 'aria-label': 'Calendrier',
-        onclick: () => openCalendrier(ctx),
-      }, icon('agenda', 21)),
-      settings),
+    h('div', { class: 'head-btns' }, ...buttons),
     h('div', { class: 'home-sub' }, age, h('div', { class: 'home-pills' }, pill, status)));
-  return { el, name, age, status, initial, settings, settingsLabel };
+  return { el, name, age, status, initial };
 }
 
 function updateHeader(now) {
@@ -179,7 +180,6 @@ function updateHeader(now) {
   head.initial.setAttribute('aria-disabled', String(!hasPhoto));
   const birthAt = ctx.babies[0]?.birth_at;
   head.age.textContent = babyAge(birthAt ? toMs(birthAt) : null, now) || '';
-  head.settings.setAttribute('aria-label', head.settingsLabel());
 }
 
 /** Une carte de l'accueil ouvre sa page de détail (7 jours). */
@@ -195,7 +195,7 @@ function mealCard(events, now) {
       cardLabel('repas', 'goutte', 'Dernier repas'),
       h('span', { class: 'meal-empty' }, 'Aucun repas noté'),
       h('span', { class: 'card-detail' }, isParent()
-        ? 'Touche Tétée ou Biberon pour noter le premier.'
+        ? 'Touche Repas pour noter le premier.'
         : 'Touche Biberon pour noter le premier.'));
   }
 
@@ -430,7 +430,7 @@ export function runShortcut(action) {
     biberon: () => openBiberon(ctx),
     couche: () => openCouche(ctx),
     dodo: () => toggleSommeil(ctx),
-    tetee: () => (isParent() ? openTetee(ctx) : null),
+    tetee: () => (isParent() ? openRepas(ctx) : null),
   };
   actions[action]?.();
 }

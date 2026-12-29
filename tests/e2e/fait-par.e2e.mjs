@@ -11,7 +11,7 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitRealtime, waitLocal, waitSettled, localEvent,
+  setup, openBiberon, openApp, cleanTestHousehold, rest, restWrite, devices, waitRealtime, waitLocal, waitSettled, localEvent,
   recordPipi, checkLayout, checkNoWhite, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
 
@@ -62,7 +62,7 @@ const insert = async (session, type, startMs, data, extra = {}) => {
 };
 /** Ouvre la fiche d'une saisie depuis la Journée (la veille si elle est d'avant minuit). */
 async function openEntry(page, id, startMs = Date.now()) {
-  await page.click('[data-testid=open-historique]');
+  await page.click('[data-testid=voir-historique]');
   const jour = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date(ms));
   if (jour(startMs) !== jour(Date.now())) await page.click('[data-testid=jour-precedent]');
   await page.click(`[data-testid=tl-item][data-id="${id}"] button`);
@@ -159,7 +159,7 @@ test('un seul tap, et moi à chaque ouverture : la clé n\'est pas écrite', asy
 
 test('biberon « Donné par » ; sommeil « Couchée par » seulement en modifiant, Dodo en un tap', async () => {
   const p = P.page;
-  await p.click('[data-testid=action-biberon]');
+  await openBiberon(p);
   await p.waitForSelector('[data-testid=champ-fait-par]');
   assert.match(await text(p, '[data-testid=champ-fait-par]'), /^Donné par/);
   assert.deepEqual(await chosen(p), [PARENT]);
@@ -273,7 +273,7 @@ test('quatre membres aux noms longs : la rangée tient, les boutons restent à l
       if (theme === 'nuit') await checkNoWhite(page, `${n} ${label}`);
     };
     for (const [type, last] of [['couche', 'when-autre'], ['biberon', 'when-autre']]) {
-      await page.click(`[data-testid=action-${type}]`);
+      if (type === 'biberon') await openBiberon(page); else await page.click('[data-testid=action-couche]');
       await page.waitForSelector('[data-testid=champ-fait-par]');
       assert.deepEqual(await page.$$eval('[data-testid=fait-par]', (els) => els.map((e) => e.textContent)), ['Maman', PARENT, GARDE, 'Mamie Prénom-Long'], 'parents, puis gardes, par nom');
       await shot(type);

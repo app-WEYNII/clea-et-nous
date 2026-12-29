@@ -6,7 +6,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   setup, openApp, cleanTestHousehold, restWrite, rest, devices, localEvent, waitLocal, waitStatus,
-  recordPipi, recordBiberon, recordCaca, checkLayout, checkNoWhite, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
+  recordPipi, recordBiberon, openBiberon, recordCaca, checkLayout, checkNoWhite, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
 
 let env, P;
@@ -45,14 +45,14 @@ test('biberon en 2 taps : lait et quantité, héros mis à jour, lait mémorisé
   assert.match(await P.page.textContent('[data-testid=stat-repas]'), /1\s*repas/);
 
   // Le prochain biberon repart du dernier lait et de la dernière quantité.
-  await P.page.click('[data-testid=action-biberon]');
+  await openBiberon(P.page);
   assert.equal(await P.page.getAttribute('[data-testid=lait-maternel]', 'aria-pressed'), 'true');
   assert.equal(await P.page.getAttribute('[data-testid=biberon-90]', 'data-last'), 'true');
   await P.page.click('.sheet-close');
 });
 
 test('quantité personnalisée (Autre)', async () => {
-  await P.page.click('[data-testid=action-biberon]');
+  await openBiberon(P.page);
   await P.page.click('[data-testid=biberon-autre]');
   await P.page.click('[aria-label="Plus 10 ml"]');
   await P.page.click('[aria-label="Plus 10 ml"]');
