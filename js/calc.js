@@ -1907,9 +1907,106 @@ export function formatGain(kind, gain) {
   const sign = gain.delta > 0 ? '+' : gain.delta < 0 ? '−' : '±';
   const abs = Math.abs(gain.delta);
   const amount = kind === 'poids'
-    ? `${sign}${Math.round(abs)}${NBSP}g`
+    ? `${sign}${String(Math.round(abs)).replace(/(?=\d{3}$)\B/, NBSP)}${NBSP}g`
     : `${sign}${String(Math.round(abs * 10) / 10).replace('.', ',')}${NBSP}cm`;
   return `${amount} ${gain.days > 0 ? `en ${gain.days}${NBSP}j` : 'le même jour'}`;
+}
+
+// ---------- repères de l'OMS (v35) ----------
+// Les tables sont dans js/oms-filles.js (produit par outils/oms.mjs), passées en argument : elles ne
+// sont chargées qu'avec l'écran Croissance.
+
+/** Lignes des repères, de la plus basse à la plus haute. */
+export const OMS_LINES = ['-2', '-1', 'M', '+1', '+2'];
+/** « −2 » avec le vrai signe moins ; « M », « +1 » tels quels. */
+export const omsLineName = (line) => line.replace('-', '−');
+
+/** Périodes de la courbe ; days : dernier jour (mois de l'OMS : 30,4375 jours). */
+export const GROWTH_PERIODS = [
+  { id: '3', label: '3\u00a0mois', days: 91, minor: 0.25, major: 1, named: 1 },
+  { id: '6', label: '6\u00a0mois', days: 183, minor: 0.5, major: 1, named: 2 },
+  { id: '12', label: '1\u00a0an', days: 365, minor: 1, major: 3, named: 3 },
+  { id: '24', label: '2\u00a0ans', days: 730, minor: 1, major: 6, named: 6 },
+];
+const OMS_MONTH = 30.4375;
+
+/** Période choisie selon l'âge : la plus courte qui le contient ; 2 ans au-delà. */
+export const growthPeriodFor = (ageDays) =>
+  (GROWTH_PERIODS.find((p) => (ageDays ?? 0) <= p.days) || GROWTH_PERIODS.at(-1)).id;
+
+/** Valeurs des lignes un jour donné, dans l'unité de la saisie (g ou cm) ; null hors de la table. */
+export function omsAt(table, kind, day) {
+  const lines = table[kind];
+  if (!Number.isInteger(day) || day < 0 || day >= lines.M.length) return null;
+  const k = kind === 'poids' ? 1 : 1000;
+  return Object.fromEntries(OMS_LINES.map((l) => [l, lines[l][day] / k]));
+}
+
+/**
+ * Place d'une mesure parmi les repères de son jour : « entre −1 et M », « sur M », « sous −2 »,
+ * « au-dessus de +2 ». Un constat, jamais un jugement. « sur » : la même valeur, à la précision de
+ * la saisie (1 g ; 0,1 cm). null hors de la table (après 2 ans).
+ */
+export function omsPlace(table, kind, day, value) {
+  const at = omsAt(table, kind, day);
+  if (!at) return null;
+  const same = kind === 'poids' ? 0.5 : 0.05;
+  const on = OMS_LINES.find((l) => Math.abs(at[l] - value) < same);
+  if (on) return `sur ${omsLineName(on)}`;
+  const above = OMS_LINES.findIndex((l) => value < at[l]);
+  if (above === 0) return 'sous −2';
+  if (above < 0) return 'au-dessus de +2';
+  return `entre ${omsLineName(OMS_LINES[above - 1])} et ${omsLineName(OMS_LINES[above])}`;
+}
+
+/** Axe vertical : bornes sur le quadrillage, traits fins et traits chiffrés (4 à 8 chiffres environ). */
+export function growthAxis(kind, min, max) {
+  const steps = kind === 'poids' ? [[1000, 500], [2000, 1000], [5000, 1000]] : [[1, 0.5], [2, 1], [5, 1], [10, 5]];
+  const [major, minor] = steps.find(([step]) => (max - min) / step <= 7) || steps[steps.length - 1];
+  const lo = Math.floor(min / minor) * minor;
+  const hi = Math.ceil(max / minor) * minor;
+  const grid = [];
+  for (let k = 0; lo + k * minor <= hi + 1e-9; k++) {
+    const v = lo + k * minor;
+    grid.push({ v, major: Math.abs(v / major - Math.round(v / major)) < 1e-9 });
+  }
+  return { lo, hi, grid };
+}
+
+/**
+ * Tout ce qu'il faut pour dessiner une courbe : lignes de l'OMS, mesures à leur âge, quadrillage.
+ * @param {{ ms, value, event, birth }[]} series growthSeries()
+ * @param {string} periodId GROWTH_PERIODS
+ * @returns {{ days: number, lines: Object<string, {day, v}[]>, points: object[], y: object, x: object[] }}
+ *   points : mesures de la période, avec day et place
+ */
+export function growthChart(series, birthMs, table, kind, periodId) {
+  const period = GROWTH_PERIODS.find((p) => p.id === periodId);
+  const { days } = period;
+  const step = Math.max(1, Math.floor(days / 120)); // un point tous les 3 à 6 px suffit à une ligne lisse
+  const sampled = [];
+  for (let d = 0; d < days; d += step) sampled.push(d);
+  sampled.push(days);
+  const rows = sampled.map((day) => ({ day, at: omsAt(table, kind, day) }));
+  const lines = Object.fromEntries(OMS_LINES.map((l) => [l, rows.map((r) => ({ day: r.day, v: r.at[l] }))]));
+
+  const points = series.map((p) => ({ ...p, day: ageParts(birthMs, p.ms)?.days }))
+    .filter((p) => p.day <= days)
+    .map((p) => ({ ...p, place: omsPlace(table, kind, p.day, p.value) }));
+
+  const values = [...lines['-2'], ...lines['+2']].map((p) => p.v).concat(points.map((p) => p.value));
+  const y = growthAxis(kind, Math.min(...values), Math.max(...values));
+  const x = [];
+  for (let k = 0; k * period.minor * OMS_MONTH <= days + 1; k++) {
+    const months = k * period.minor;
+    x.push({
+      day: Math.min(days, months * OMS_MONTH),
+      major: Number.isInteger(months / period.major),
+      name: !Number.isInteger(months / period.named) ? null : months === 0 ? 'naissance'
+        : months % 12 ? `${months}${NBSP}mois` : plural(months / 12, 'an'),
+    });
+  }
+  return { days, lines, points, y, x };
 }
 
 /**

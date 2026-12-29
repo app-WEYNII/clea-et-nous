@@ -306,91 +306,54 @@ export function statTile({ label, value, detail, theme, testid, onclick }) {
 }
 
 /**
- * Courbe d'une mesure dans le temps (croissance) : une seule série, donc pas de légende.
- * Trait de 2 px, points de 8 px ; l'axe vertical suit les valeurs (il ne part pas de zéro :
- * c'est l'évolution qui compte), avec deux repères discrets (plus petite et plus grande
- * valeur) dans une marge à gauche, hors de la zone de tracé. Un tap près d'un point affiche sa valeur au-dessus du graphique (le dernier par
- * défaut) ; tableau équivalent pour les lecteurs d'écran.
- * @param {object} o
- * @param {{ ms: number, value: number, when: string, age?: string|null }[]} o.points du plus ancien au plus récent
- * @param {(v: number) => string} o.format valeur lisible (« 3,450 kg »)
- * @param {string} o.title ce que montre la courbe
- * @param {string} o.testid
- * @param {string} [o.empty] texte sans aucun point
+ * Courbe de croissance, comme dans le carnet : quadrillage, repères de l'OMS (−2, −1, M, +1, +2, zone
+ * colorée), mesures par-dessus. Chaque ligne porte son nom au bout : jamais la couleur seule.
+ * @param {{ chart: object, axis: (v: number) => string, rows: string[][], title: string, testid: string, selected: number, onSelect: (i: number) => void }} o
+ *   chart : growthChart() de calc.js ; axis : chiffre de l'axe vertical ; rows : le tableau des lecteurs
+ *   d'écran (date, âge, valeur, place) ; selected : indice du point choisi (−1 : aucun)
  */
-export function lineChart({ points, format, title, testid, empty = 'Aucune mesure pour l\'instant.' }) {
+export function growthCurve({ chart, axis, rows, title, testid, selected, onSelect }) {
   const W = 320;
-  const H = 150;
-  const left = 62;   // marge des repères chiffrés : jamais sous un point ni sous la courbe
-  const right = W - 6;
-  const top = 14;
-  const base = H - 24;
-  const readout = h('p', { class: 'chart-readout', 'aria-live': 'polite', 'data-testid': `${testid}-valeur` });
-  const label = (p) => [p.when, p.age].filter(Boolean).join(' · ');
-  const table = h('div', { class: 'sr-only' }, h('table', {},
-    h('caption', {}, title),
-    h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'Âge'), h('th', {}, 'Valeur')),
-    ...points.map((p) => h('tr', {}, h('td', {}, p.when), h('td', {}, p.age || ''), h('td', {}, format(p.value))))));
-  if (!points.length) {
-    return h('figure', { class: 'chart', 'data-testid': testid },
-      h('figcaption', { class: 'chart-title' }, title), h('p', { class: 'chart-empty' }, empty), table);
-  }
-
-  const xs = points.map((p) => p.ms);
-  const ys = points.map((p) => p.value);
-  const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
-  let [y0, y1] = [Math.min(...ys), Math.max(...ys)];
-  const pad = (y1 - y0) * 0.12 || Math.max(Math.abs(y1) * 0.05, 1);
-  y0 -= pad; y1 += pad;
-  const px = (ms) => (x1 === x0 ? (left + right) / 2 : left + ((ms - x0) / (x1 - x0)) * (right - left - 8) + 4);
-  const py = (v) => base - ((v - y0) / (y1 - y0)) * (base - top);
-
+  const H = 290;
+  const [left, right, top, base] = [40, W - 24, 10, H - 24];
+  const { days, lines, points, y, x } = chart;
+  const px = (day) => left + (day / days) * (right - left);
+  const py = (v) => base - ((v - y.lo) / (y.hi - y.lo)) * (base - top);
+  const xy = (p) => `${px(p.day).toFixed(1)},${py(p.v ?? p.value).toFixed(1)}`;
   const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart-svg', role: 'img', 'aria-label': title, focusable: 'false' });
-  svg.append(s('line', { x1: left, x2: W, y1: base + 0.5, y2: base + 0.5, class: 'chart-base' }));
-  // Repères : plus petite et plus grande valeur (lignes de grille discrètes, chiffres en encre de texte).
-  const ticks = [...new Set([Math.min(...ys), Math.max(...ys)])];
-  for (const v of ticks) {
-    const y = py(v);
-    svg.append(s('line', { x1: left, x2: W, y1: y, y2: y, class: 'chart-grid' }));
-    const t = s('text', { x: left - 8, y: y + 4, 'text-anchor': 'end', class: 'chart-ylabel' });
-    t.textContent = format(v);
-    svg.append(t);
-  }
-  if (points.length > 1) {
-    svg.append(s('polyline', {
-      points: points.map((p) => `${px(p.ms).toFixed(1)},${py(p.value).toFixed(1)}`).join(' '), class: 'chart-line',
-    }));
-  }
-  const dots = points.map((p, i) => {
-    const c = s('circle', { cx: px(p.ms), cy: py(p.value), r: 4, class: 'chart-dot', 'data-i': i });
-    svg.append(c);
-    return c;
-  });
-  // Étiquettes de l'axe horizontal : la première et la dernière mesure seulement.
-  const xl = (p, anchor) => {
-    const t = s('text', { x: px(p.ms), y: H - 6, 'text-anchor': anchor, class: 'chart-xlabel' });
-    t.textContent = p.age || p.when;
-    svg.append(t);
-  };
-  xl(points[0], points.length > 1 ? 'start' : 'middle');
-  if (points.length > 1) xl(points[points.length - 1], 'end');
-  // Zone de tap : tout le graphique ; le point le plus proche horizontalement est choisi.
-  const hit = s('rect', { x: 0, y: 0, width: W, height: H, class: 'chart-hit' });
-  svg.append(hit);
+  const text = (attrs, value) => { const t = s('text', attrs); t.textContent = value; svg.append(t); };
 
-  const select = (i) => {
-    dots.forEach((d, j) => { d.classList.toggle('is-selected', j === i); d.setAttribute('r', j === i ? 6 : 4); });
-    readout.replaceChildren(h('span', { class: 'chart-readout-day' }, label(points[i])), ` · ${format(points[i].value)}`);
-  };
+  const zone = (low, high, cls) => svg.append(s('polygon', { points: [...lines[low], ...[...lines[high]].reverse()].map(xy).join(' '), class: cls }));
+  zone('-2', '+2', 'oms-zone');
+  zone('-1', '+1', 'oms-zone');
+  for (const t of x) {
+    svg.append(s('line', { x1: px(t.day), x2: px(t.day), y1: top, y2: base, class: t.major ? 'growth-grid growth-grid-major' : 'growth-grid' }));
+    if (t.name) text({ x: px(t.day), y: H - 6, 'text-anchor': 'middle', class: 'chart-xlabel' }, t.name);
+  }
+  for (const { v, major } of y.grid) {
+    svg.append(s('line', { x1: left, x2: right, y1: py(v), y2: py(v), class: major ? 'growth-grid growth-grid-major' : 'growth-grid' }));
+    if (major) text({ x: left - 6, y: py(v) + 4, 'text-anchor': 'end', class: 'chart-ylabel' }, axis(v));
+  }
+  for (const [name, line] of Object.entries(lines)) {
+    svg.append(s('polyline', { points: line.map(xy).join(' '), class: `oms-line oms-line-${name === 'M' ? 'm' : name.slice(1)}`, 'data-ligne': name }));
+    text({ x: right + 5, y: py(line[line.length - 1].v) + 4, class: `oms-name${name === 'M' ? ' oms-name-m' : ''}` }, name.replace('-', '−'));
+  }
+  if (points.length > 1) svg.append(s('polyline', { points: points.map(xy).join(' '), class: 'chart-line' }));
+  points.forEach((p, i) => svg.append(s('circle', {
+    cx: px(p.day), cy: py(p.value), r: i === selected ? 6 : 4, class: `chart-dot${i === selected ? ' is-selected' : ''}`, 'data-i': i,
+  })));
+  // Zone de tap : tout le graphique ; le point le plus proche du doigt est choisi.
+  svg.append(s('rect', { x: 0, y: 0, width: W, height: H, class: 'chart-hit' }));
   svg.addEventListener('click', (ev) => {
+    if (!points.length) return;
     const r = svg.getBoundingClientRect();
-    const x = ((ev.clientX - r.left) / r.width) * W;
-    let best = 0;
-    points.forEach((p, i) => { if (Math.abs(px(p.ms) - x) < Math.abs(px(points[best].ms) - x)) best = i; });
-    select(best);
+    const [cx, cy] = [((ev.clientX - r.left) / r.width) * W, ((ev.clientY - r.top) / r.height) * H];
+    const far = (p) => Math.hypot(px(p.day) - cx, py(p.value) - cy);
+    onSelect(points.reduce((best, p, i) => (far(p) < far(points[best]) ? i : best), 0));
   });
-  select(points.length - 1);
 
-  return h('figure', { class: 'chart', 'data-testid': testid },
-    h('figcaption', { class: 'chart-title' }, title), readout, svg, table);
+  return h('figure', { class: 'chart', 'data-testid': testid }, svg, h('div', { class: 'sr-only' }, h('table', {},
+    h('caption', {}, title),
+    h('tr', {}, ...['Date', 'Âge', 'Valeur', 'Repères de l\'OMS'].map((k) => h('th', {}, k))),
+    ...rows.map((r) => h('tr', {}, ...r.map((v) => h('td', {}, v)))))));
 }

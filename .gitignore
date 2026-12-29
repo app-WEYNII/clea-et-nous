@@ -5,3 +5,5 @@ Thumbs.db
 supabase/seed.sql
 .env.test
 test-results/
+# Fichiers d'origine de l'OMS (Excel, PDF et leur texte) : sur ce PC seulement, jamais publiés
+outils/oms-sources/

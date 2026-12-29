@@ -5,7 +5,9 @@
 // - limites de l'app : au moins une mesure, poids, taille, périmètre crânien ;
 // - la garde saisit une mesure, la voit partout, ne modifie que la sienne (la pesée du parent
 //   s'ouvre en lecture seule, commentaire possible) ;
-// - écran Croissance : point de naissance de la fiche, courbes, valeur au toucher ;
+// - écran Croissance : une mesure par onglet sur les repères de l'OMS, point de naissance de la fiche,
+//   période selon l'âge, valeur et place au toucher, sans que la courbe bouge sous le doigt ;
+// - accès depuis l'accueil (case Poids), Stats (onglet Croissance) et Santé ; hors ligne, l'app installée ;
 // - rien dans les totaux de l'accueil ; captures iPhone 13 et Pixel 7, jour et nuit.
 
 import { test, before, after } from 'node:test';
@@ -57,7 +59,7 @@ before(async () => {
   });
   A = await openApp(env, env.parent, 'A', { device: devices['iPhone 13'] });
   G = await openApp(env, env.garde, 'G', { device: devices['Pixel 7'] });
-  for (const x of [A, G]) await waitRealtime(x.page);
+  for (const x of [A, G]) { x.page.setDefaultTimeout(8000); await waitRealtime(x.page); }
 });
 
 after(async () => {
@@ -126,7 +128,8 @@ test('la garde mesure le périmètre crânien ; le parent le voit ; elle ne modi
   await G.page.waitForSelector('[data-testid=edit-readonly]');
   await G.page.keyboard.press('Escape');
 
-  // Sa propre mesure : modifiable (37 cm).
+  // Sa propre mesure, dans son onglet : modifiable (37 cm).
+  await G.page.click('[data-testid=croissance-onglet-perimetre]');
   await G.page.locator(`[data-testid=croissance-mesure][data-id="${mine.id}"] button`).click();
   await G.page.waitForSelector('[data-testid=sheet-edit]');
   assert.equal(await G.page.inputValue('[data-testid=mesure-pc]'), '36,5');
@@ -136,24 +139,106 @@ test('la garde mesure le périmètre crânien ; le parent le voit ; elle ne modi
   await waitText(A.page, '[data-testid=home]', /./); // le parent reste sur l'accueil
 });
 
-test('écran Croissance : point de naissance de la fiche, courbe, valeur au toucher', async () => {
-  await openPlus(A.page);
-  await A.page.click('[data-testid=plus-sante]');
-  await A.page.click('[data-testid=sante-croissance-courbes]');
-  await A.page.waitForSelector('[data-testid=screen-croissance]');
-  await waitText(A.page, '[data-testid=croissance-poids-valeur]', /3,400 kg/);
-  await waitText(A.page, '[data-testid=croissance-poids-detail]', /\+180 g en 7 j depuis la précédente · le .* par Parent test/);
-  // Poids : naissance (fiche) + 2 pesées ; taille : naissance + 1 ; PC : 1 (pas de point de naissance).
-  assert.equal(await A.page.locator('[data-testid=courbe-poids] .chart-dot').count(), 3);
-  assert.equal(await A.page.locator('[data-testid=courbe-taille] .chart-dot').count(), 2);
-  assert.equal(await A.page.locator('[data-testid=courbe-perimetre] .chart-dot').count(), 1);
-  // Par défaut, la dernière mesure ; un tap à gauche montre la naissance.
-  await waitText(A.page, '[data-testid=courbe-poids-valeur]', /3,400 kg/);
-  const box = await A.page.locator('[data-testid=courbe-poids] svg').boundingBox();
-  await A.page.mouse.click(box.x + 6, box.y + box.height / 2);
-  await waitText(A.page, '[data-testid=courbe-poids-valeur]', /naissance · 3,250 kg/);
-  // Les lecteurs d'écran ont le tableau équivalent.
-  assert.equal(await A.page.locator('[data-testid=courbe-poids] table tr').count(), 4);
+test('courbe du poids : repères de l\'OMS, naissance de la fiche, valeur et place au toucher, rien ne bouge', async () => {
+  const p = A.page;
+  await openPlus(p);
+  await p.click('[data-testid=plus-sante]');
+  await p.click('[data-testid=sante-croissance-courbes]');
+  await waitText(p, '[data-testid=croissance-poids-valeur]', /^3,400 kg$/);
+  // 20 jours : M = 3,7 kg, −1 = 3,2 kg (table de l'OMS).
+  await waitText(p, '[data-testid=croissance-poids-place]', /^entre −1 et M · \+180 g en 7 j$/);
+  await waitText(p, '[data-testid=croissance-poids-detail]', / · 20 j · par Parent test$/);
+  assert.match(await p.textContent('[data-testid=croissance-note]'),
+    /^Repères de l'OMS, différents de ceux du carnet\. Seul un médecin peut dire si la courbe est bonne\.$/);
+  const courbe = p.locator('[data-testid=courbe-poids]');
+  assert.deepEqual(await courbe.locator('.oms-line').evaluateAll((l) => l.map((x) => x.dataset.ligne)), ['-2', '-1', 'M', '+1', '+2']);
+  assert.deepEqual(await courbe.locator('.oms-name').allTextContents(), ['−2', '−1', 'M', '+1', '+2']);
+  assert.equal(await courbe.locator('.oms-zone').count(), 2);
+  assert.equal(await courbe.locator('.chart-dot').count(), 3); // naissance (fiche) + 2 pesées
+  assert.equal(await courbe.locator('table tr').count(), 4);   // le tableau des lecteurs d'écran
+  assert.equal(await p.getAttribute('[data-testid=croissance-periode-3]', 'aria-pressed'), 'true');
+
+  // Un tap sur le point de naissance, page défilée : sa valeur, et la courbe reste sous le doigt.
+  await p.waitForSelector('[data-testid=toast]', { state: 'detached' }); // « Pesée enregistrée » couvrirait le point
+  await courbe.scrollIntoViewIfNeeded();
+  const avant = await courbe.boundingBox();
+  const dot = await courbe.locator('[data-i="0"]').boundingBox();
+  await p.touchscreen.tap(dot.x + dot.width / 2, dot.y + dot.height / 2);
+  await waitText(p, '[data-testid=croissance-poids-valeur]', /^3,250 kg$/);
+  await waitText(p, '[data-testid=croissance-poids-place]', /^entre M et \+1$/);
+  await waitText(p, '[data-testid=croissance-poids-detail]', /naissance · fiche de /);
+  assert.deepEqual(await courbe.boundingBox(), avant);
+  assert.equal(await courbe.locator('.is-selected').getAttribute('data-i'), '0');
+});
+
+test('taille, périmètre crânien et périodes', async () => {
+  const p = A.page;
+  await p.click('[data-testid=croissance-onglet-taille]');
+  await waitText(p, '[data-testid=croissance-taille-valeur]', /^50,5 cm$/);
+  assert.equal(await p.locator('[data-testid=courbe-taille] .chart-dot').count(), 2);
+  assert.equal(await p.locator('[data-testid=croissance-mesure]').count(), 1); // seules les mesures de taille
+  await p.click('[data-testid=croissance-onglet-perimetre]');
+  await waitText(p, '[data-testid=croissance-perimetre-valeur]', /^37 cm$/);
+  await waitText(p, '[data-testid=croissance-perimetre-detail]', /par Garde test/);
+  assert.equal(await p.locator('[data-testid=courbe-perimetre] .chart-dot').count(), 1); // pas de point de naissance
+  for (const [id, fin] of [['6', '6 mois'], ['12', '1 an'], ['24', '2 ans'], ['3', '3 mois']]) {
+    await p.click(`[data-testid=croissance-periode-${id}]`);
+    // La nouvelle courbe est dessinée : son axe va de la naissance à la fin de la période.
+    await p.waitForFunction((last) => {
+      const labels = [...document.querySelectorAll('[data-testid=courbe-perimetre] .chart-xlabel')].map((x) => x.textContent.replace(/\s/g, ' '));
+      return labels[0] === 'naissance' && labels.at(-1) === last;
+    }, fin);
+    await checkLayout(p, `croissance, ${fin}`);
+  }
+  await p.click('[data-testid=screen-back]');
+  await p.waitForSelector('[data-testid=screen-croissance]', { state: 'detached' });
+});
+
+test('un seul retour referme l\'écran, même déjà ouvert avant (Stats › Repas, retour, Stats, retour)', async () => {
+  const p = A.page;
+  await p.click('[data-testid=open-stats]');
+  await p.click('[data-testid=week-repas]');
+  await p.waitForSelector('[data-testid=screen-stats-repas]');
+  await p.click('[data-testid=screen-back]');
+  await p.waitForSelector('.screen', { state: 'detached' });
+  await p.click('[data-testid=open-stats]');
+  await p.waitForSelector('[data-testid=qui]');
+  await p.click('[data-testid=screen-back]');
+  await p.waitForSelector('.screen', { state: 'detached', timeout: 3000 });
+});
+
+test('mêmes courbes depuis l\'accueil (case Poids) et Stats (onglet Croissance), pour la garde aussi', async () => {
+  const p = G.page;
+  await p.reload();
+  await p.click('[data-testid=hc-poids]');
+  await p.waitForSelector('[data-testid=screen-croissance] [data-testid=courbe-poids]');
+  await p.click('[data-testid=screen-back]');
+  await p.click('[data-testid=open-stats]');
+  await p.waitForSelector('[data-testid=qui]');
+  await p.click('[data-testid=stats-onglet-croissance]');
+  await p.waitForSelector('[data-testid=screen-stats] [data-testid=courbe-poids]');
+  assert.equal(await p.locator('[data-testid=qui]').count(), 0);
+  // Une pesée notée ailleurs arrive sans quitter l'onglet.
+  await restWrite(env.parent, 'POST', 'events', {
+    id: crypto.randomUUID(), household_id: TEST_HOUSEHOLD, baby_id: baby.id, type: 'croissance',
+    started_at: new Date(Date.now() - 1000).toISOString(), data: { poids_g: 3420 },
+  });
+  await waitText(p, '[data-testid=croissance-poids-valeur]', /^3,420 kg$/);
+  await p.click('[data-testid=stats-onglet-semaine]');
+  await p.waitForSelector('[data-testid=qui]');
+  await p.click('[data-testid=screen-back]');
+});
+
+test('hors ligne : la courbe s\'affiche même si on ne l\'a jamais ouverte', async () => {
+  const X = await openApp(env, env.parent, 'X', { device: devices['Pixel 7'], serviceWorkers: 'allow' });
+  await X.page.evaluate(() => navigator.serviceWorker.ready);
+  await X.page.waitForFunction(async () => !!(await caches.match(new URL('js/oms-filles.js', location.href).href)), null, { timeout: TIMEOUT });
+  await X.ctx.setOffline(true);
+  await X.page.reload();
+  await X.page.click('[data-testid=hc-poids]');
+  await X.page.waitForSelector('[data-testid=courbe-poids] .oms-line', { state: 'attached', timeout: TIMEOUT });
+  assert.equal(await X.page.locator('[data-testid=courbe-poids] .oms-line').count(), 5);
+  await X.ctx.close();
 });
 
 test('captures de l\'écran Croissance : iPhone 13 et Pixel 7, jour et nuit', async () => {

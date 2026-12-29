@@ -36,6 +36,7 @@ js/
   store.js           # IndexedDB : events, outbox, méta (dernier sync)
   sync.js            # file d'envoi, sync delta, Realtime, statut de synchro
   calc.js            # fonctions PURES (aucun accès DOM ni réseau)
+  oms-filles.js      # repères de croissance de l'OMS, PRODUIT par outils/oms.mjs : ne rien y changer à la main
   photo.js           # photo du bébé : compression, Storage, cache IndexedDB
   souvenirs.js       # photos et vidéos des souvenirs (bloc E) : compression des photos, file d'envoi, cache IndexedDB
   video.js           # courtes vidéos : compression sur le téléphone (WebCodecs, vendor/mediabunny.js), couleurs, vignette
@@ -43,6 +44,8 @@ js/
   push.js            # notifications : abonnement de CE téléphone (l'affichage et le tap sont dans sw.js)
   ui/                # un module par écran ; bloc-bas.js : le bloc du bas de l'accueil (rappel, sommeil, barre) ; notifications.js : réglage « Notifications sur ce téléphone », ouverture au bon endroit ; anneau.js : anneau de la journée ; glisser.js : geste « glisser le doigt » (anneau, poignée des photos) ; ranger.js : ranger une liste en la glissant ; photo-viewer.js : photos et vidéos en plein écran ; video-ajout.js : choisir ou filmer une vidéo, extrait, avancement ; calendrier.js : calendrier (bloc D3) ; agenda.js : « Ajouter à mon agenda » (bloc D4) ; icons.js : icônes SVG au trait ; notices.js : avis du serveur ; wake-prompt.js : « elle est réveillée ? » ; sante.js : santé (bloc A) ; croissance.js : croissance (bloc B) ; export.js, impression.js : export et impression (bloc C) ; journal.js : journal et souvenirs (bloc E)
 icons/
+outils/oms.mjs       # convertit les tables officielles de l'OMS en js/oms-filles.js (jamais chargé par l'app)
+outils/oms-sources/  # Excel et PDF de l'OMS, texte des PDF : sur le PC de Luc seulement, IGNORÉ par git
 supabase/
   schema.sql         # script complet et rejouable
   migrations/        # migrations appliquées depuis la V2 (additives ; leur contenu est aussi dans schema.sql)
@@ -217,7 +220,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - **Poids en kilos** à la virgule française (« 3,250 kg »), saisis et affichés ainsi partout ; stockés en **grammes** (`formatKg`, `kgInput`, `parseKg` dans `calc.js`). La taille reste en cm, saisie à la virgule (« 49,5 »).
 - **Limites** (`LIMITS`, `weightError`, `lengthError` dans `calc.js`) : poids de naissance 0,300 – 7,000 kg ; pesées 0,300 – 30,000 kg ; taille de naissance 35 – 65 cm ; mesures de croissance 30 – 130 cm ; périmètre crânien 25 – 60 cm (`headError`). Fiche de naissance (`babies`) : vérifiée dans l'app seulement, **pas de contrainte en base** (décision du 10 déc. 2026). Mesures de croissance (`events`) : un CHECK de **forme** aux limites larges (`events_croissance_check`, bloc B : 200 – 40 000 g entiers, taille 20 – 150 cm, PC 15 – 80 cm), les limites fines restant dans l'app.
 - Libellés avec le prénom : « Cléa s'endort » / « Cléa se réveille », « éveillée depuis… ».
-- L'app est pour la famille : **aucune mention médicale** (pas de « Indicateurs informatifs… »). Une température ≥ 38 °C est mise en évidence, sans commentaire médical.
+- L'app est pour la famille : **aucune mention médicale** (pas de « Indicateurs informatifs… »). Seule exception, voulue par Luc : la phrase sous les courbes de croissance. Une température ≥ 38 °C est mise en évidence, sans commentaire médical.
 - L'app tourne sur **Safari iOS et Chrome Android** : chaque fonction avancée est testée avant usage.
   - Vibration courte de confirmation (`'vibrate' in navigator`, Android uniquement).
   - Wake Lock pendant une tétée en cours (`'wakeLock' in navigator`), relâché à la fin.
@@ -269,7 +272,7 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - **« Repas par jour » est une courbe** (`mealCurve`, `dayCurve`), dans l'onglet Stats et la page Repas : axe à partir de 0, valeur écrite au-dessus de chaque point, aujourd'hui en point creux et pointillé avec « en cours », aucun point avant la première saisie (jamais de faux zéro), moyenne des jours complets écrite au bout de sa ligne ; un tap (7 zones) : « mardi 22 décembre · 9 repas (7 tétées, 2 biberons) ».
 - **« Pipis et cacas par jour »** (`diaperCurve`, la même `dayCurve` à deux séries), onglet Stats et page Couches : ronds pour pipi, losanges pour caca (les signes de l'anneau), une moyenne chacun ; le plus grand nombre du jour au-dessus de son point, le plus petit en dessous, et les deux points un peu décalés à égalité ; un tap : « mardi · 6 pipis, 4 cacas, 7 couches ».
 - **Balance gauche / droite** (`breastBalance`, `balanceBar`), sous les tuiles de « La semaine » et dans la page Repas : calculée sur le temps, repère à 50 %, temps et nombre de tétées par sein (une tétée des deux côtés compte pour chacun), verdict « Équilibré » de 45 à 55 % (pourcentages arrondis, ceux affichés), sinon « Le gauche prédomine (62 %) ». Rien sans tétée. Tests : `tests/calc-repas.test.js`.
-- Onglet « Stats » (tous les rôles) : la semaine + « Qui a fait quoi » (couches, biberons, couchers par personne, à celui qui l'a fait : `data.fait_par`).
+- Écran « Stats » (tous les rôles), deux onglets : **Croissance** (voir « Croissance ») et **Semaine** : la semaine + « Qui a fait quoi » (couches, biberons, couchers par personne, à celui qui l'a fait : `data.fait_par`).
 - Graphiques SVG faits main (`js/ui/charts.js`) : teintes `--chart-*` validées (chroma, daltonisme, contraste) en jour et en nuit ; légende dès 2 séries ; valeur du jour touché au-dessus du graphique ; moyenne en pointillé ; tableau équivalent pour les lecteurs d'écran.
 
 ## Santé (V2, bloc A : `js/ui/sante.js`)
@@ -313,9 +316,16 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 
 ## Croissance (V2, bloc B : `js/ui/croissance.js`)
 - Saisie depuis « + › Pesée / mesure » (tous les rôles) : poids en kg à la virgule, taille et périmètre crânien en cm, date (aujourd'hui par défaut, jamais dans le futur) ; une seule valeur suffit. Toast « Pesée enregistrée · 3,400 kg (+180 g en 7 j) », sans « Modifier l'heure » (la date se règle dans la saisie) ; modification depuis la journée ou l'écran Croissance (date comprise).
-- Écran Croissance (depuis Santé, « Voir les courbes ») : pour le poids, la taille et le périmètre crânien, la dernière valeur, l'écart avec la précédente (« +180 g en 7 j depuis la précédente », jours de Paris) et une courbe SVG faite main ; puis la liste des mesures. Écran Santé : section Croissance (dernière valeur + écart de chaque mesure).
-- Le poids et la taille de **naissance de la fiche** servent de premier point (s'il y a une date de naissance). **Pas de courbes de référence (OMS)** ni de commentaire : les mesures, telles quelles.
-- Courbe (`lineChart`, `js/ui/charts.js`) : une série, pas de légende ; trait 2 px, points 8 px ; axe vertical ajusté aux valeurs, repères (plus petite et plus grande valeur) dans une marge à gauche ; un tap montre la valeur la plus proche (la dernière par défaut) ; tableau pour les lecteurs d'écran. Teinte `--chart-croissance` (#00769A jour, #2CA0C8 nuit) validée seule (chroma, luminosité, contraste), jamais sur le même graphique qu'un thème.
+- **Courbes sur les repères de l'OMS** (v35, demande de Luc du 29 déc. 2026, qui remplace « pas de courbes OMS ») : `growthView`, la même vue dans l'écran Croissance (case Poids de l'accueil ; Santé, « Voir les courbes » ou une ligne de mesure) et dans l'onglet Croissance de Stats. Tous les rôles.
+  - Un onglet par mesure (Poids, Taille, Périmètre crânien). Quadrillage comme dans le carnet, lignes −2, −1, M, +1, +2, zone colorée, mesures par-dessus. Périodes 3 mois, 6 mois, 1 an, 2 ans : la plus courte qui contient son âge (`growthPeriodFor`), modifiable.
+  - Un tap sur un point : valeur, place (« entre −1 et M », « sur M », « sous −2 »), écart avec la précédente, date, âge, auteur ; la dernière mesure au départ. **Ni alerte, ni couleur de jugement, ni conseil.** Sous la courbe : « Repères de l'OMS, différents de ceux du carnet. Seul un médecin peut dire si la courbe est bonne. »
+  - Puis les 3 dernières mesures de l'onglet (« Voir les N mesures ») et « Nouvelle mesure ». Écran Santé : section Croissance (dernière valeur + écart de chaque mesure).
+  - Le poids et la taille de **naissance de la fiche** servent de premier point. Sans date de naissance, pas de courbe : l'app le dit.
+- **Données de l'OMS** (`js/oms-filles.js`, 64 Ko, dans le précache, chargé à l'ouverture d'une courbe) : filles, une valeur par jour de 0 à 730, produites par `node outils/oms.mjs` à partir des tables officielles de who.int. **Jamais une valeur tapée à la main.** Le script refuse un fichier dont l'empreinte a changé et recalcule chaque valeur par la formule L, M, S. Arrêt au jour 730 : ensuite l'OMS mesure debout (0,7 cm de moins).
+  - `tests/calc-oms.test.js` compare chaque ligne des 6 PDF de l'OMS jusqu'à 2 ans (585 valeurs, par semaine et par mois). Un mois de l'OMS : 30,4375 jours. Comparaison sautée si les PDF ne sont pas sur le PC (`node outils/oms.mjs --pdf` les reprend).
+  - **Ne jamais publier les fichiers de l'OMS** (Excel, PDF, texte des PDF : décision de Luc du 29 déc. 2026) : dans le dépôt, seulement les valeurs utiles à l'app, le script et la source citée (OMS, titre, année, date d'accès, liens).
+  - Conditions de l'OMS : usage non commercial, source citée, valeurs inchangées, ni logo ni air d'approbation.
+- Dessin (`growthCurve`, `js/ui/charts.js` ; calculs `growthChart`, `omsPlace`) : chaque ligne porte son nom au bout, ±1 en tirets, tableau pour les lecteurs d'écran. Teintes `--chart-croissance` (#00769A jour, #2CA0C8 nuit) et `--chart-oms` (#9A3F5C, #A9566F) validées ensemble (daltonisme, contraste).
 - Droits : la garde saisit les mesures et ne modifie que les siennes (règle générale du trigger, rien de spécifique).
 - **La croissance n'entre dans aucun total** et ne fait pas démarrer les moyennes des stats (`firstEventMs` l'ignore : une pesée est souvent notée après coup, à la naissance ou au RDV). Calculs : `growthSeries`, `growthGain`, `formatGain`, `ageAt`, `growthSummary` (`tests/calc-croissance.test.js`) ; e2e : `tests/e2e/croissance.e2e.mjs`.
 
@@ -366,11 +376,12 @@ Tout type peut porter un **commentaire court** `data.commentaire` (≤ 200 carac
 - `manifest.json` : `name` et `short_name` « Clea & Nous », `lang` « fr », `display` « standalone », `start_url` et `scope` relatifs, couleurs du mode nuit (`#000` : l'écran de lancement ne doit pas éblouir la nuit), icônes 192 / 512 + maskable, `apple-touch-icon` 180 et favicon 32 dans le HTML.
 - Icônes (bébé endormi, 13 déc. 2026) : PNG opaques. La maskable est **dérivée** de `icon-1024` (image réduite à 72 % sur son propre fond flouté) : les pictos du bord tiennent dans la zone sûre (disque de 80 %). iOS garde l'icône prise à l'installation : pour la changer, supprimer la PWA de l'écran d'accueil puis la réinstaller (outbox vide d'abord).
 - `shortcuts` (Android) : Biberon, Couche, Dodo, Tétée → `./?action=…`. Au démarrage, l'app lit le paramètre et ouvre directement la saisie.
-- **Version** : à chaque mise en ligne, `CACHE` (`sw.js`) et `VERSION` (`js/version.js`) changent ensemble. « Version 34 » tout en bas des Réglages (garde comprise) dit quelle version tourne sur un téléphone.
+- **Version** : à chaque mise en ligne, `CACHE` (`sw.js`) et `VERSION` (`js/version.js`) changent ensemble. « Version 35 » tout en bas des Réglages (garde comprise) dit quelle version tourne sur un téléphone.
 - `sw.js` : réseau d'abord avec repli sur le cache (comme mes autres PWA). Précache de l'app shell **et** de `vendor/supabase.js`. Les URL `./?action=*` sont servies depuis le cache hors ligne. **Ne jamais mettre en cache les requêtes vers Supabase.**
 - Dans le HTML, écrire `Clea &amp; Nous`.
 - **Zone de la barre d'état (bloc D1)** :
   - Constat sur iPhone (iOS 26.6.1, app installée, 11 déc. 2026) : « marge du haut 0 px », zone d'affichage 390 × 797 (= 844 − 47). La page **commence** sous la barre d'état (rien ne chevauche au repos), mais la barre d'état est transparente et, quand **la page entière** défile, le contenu remonte sous l'heure. Les écrans qui défilent dans leur propre cadre fixe (`.screen`) n'ont pas ce défaut.
+  - **Un écran, une clé d'historique (v35)** : `openScreen` donne une clé à chaque ouverture. Reconnaître l'écran à son nom faisait ignorer le premier « retour » d'un écran déjà ouvert plus tôt (Stats › Repas, retour, Stats, retour).
   - Correctif : **l'accueil défile dans son propre cadre**, jamais la page ; depuis la v34, ce cadre est `.home-scroll`, dans `#app` (position fixe, ne défile pas), et le bloc du bas est à côté (voir « Écran d'accueil »). `.home-scroll` est en position relative, sinon les éléments `sr-only` (absolus) feraient défiler `#app`. Vérifié par les captures e2e et `bloc-bas.e2e.mjs`. **Ne jamais faire défiler la page entière** dans un nouvel écran.
   - **Rien ne glisse de côté (v28)** : `overflow-y: auto` seul rend aussi le cadre défilable en largeur. La classe `sr-only` va sur un `<div>` qui enveloppe la table, **jamais sur la `<table>`** (elle ignore `width: 1px` et `overflow: hidden` : l'accueil glissait sur iPhone dès que la journée était remplie). Garde-fou : `overflow-x: hidden` sur `.home-scroll` et `.screen`. `checkLayout` (e2e) mesure la page, `#app`, `.home-scroll`, `.dock` et chaque `.screen` ouvert, garde-fou ou non ; journée remplie de saisies longues : `accueil-anneau.e2e.mjs`.
   - Gardés : en-têtes décalés de `env(safe-area-inset-top)` (`--safe-top`) et bande fixe couleur de fond (`#statusbar-tint`, élément réel en tête du `body`, z-index 16, au moins 1 px) pour le cas où une version d'iOS annoncerait une marge.
@@ -383,8 +394,8 @@ Autres notifications que les deux de la v33 (tétée ou sommeil oublié, fièvre
 
 ## Feuille de route
 - **V1** (à utiliser dès la maternité) : connexion, foyer, couches, tétée, biberon, tire-lait, sommeil, accueil, timeline modifiable, hors-ligne, mode nuit, mode garde, raccourcis Android, réglages minimum.
-- **V2** (en 4 blocs, voir `PROMPTS.md`) : **0) sommeil** (bandeau, réveils sans clore le sommeil, temps dormi — fait), santé (température, médicaments avec rappels en bandeau, RDV, soins), croissance avec courbe SVG, vue 7 jours, export JSON, impression/PDF de la semaine (CSS print + `window.print()`).
-- **V3** : **E) journal et « premières fois »** avec photo (fait, migration appliquée le 12 déc. 2026) ; **F) notifications**, réduites à deux cas et aux parents (v33, 28 déc. 2026) ; les RDV dans le calendrier de l'iPhone par abonnement (v34, à venir) ; sélecteur multi-bébés.
+- **V2** (en 4 blocs, voir `PROMPTS.md`) : **0) sommeil** (bandeau, réveils sans clore le sommeil, temps dormi — fait), santé (température, médicaments avec rappels en bandeau, RDV, soins), croissance avec courbe SVG (repères de l'OMS depuis la v35), vue 7 jours, export JSON, impression/PDF de la semaine (CSS print + `window.print()`).
+- **V3** : **E) journal et « premières fois »** avec photo (fait, migration appliquée le 12 déc. 2026) ; **F) notifications**, réduites à deux cas et aux parents (v33, 28 déc. 2026) ; les RDV dans le calendrier de l'iPhone par abonnement (branche `v34-calendrier`, à venir) ; sélecteur multi-bébés.
 
 ## Méthode de travail
 - Une phase à la fois (voir `PROMPTS.md`) ; ne pas anticiper la suivante.
