@@ -10,7 +10,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID, createHash } from 'node:crypto';
 import {
-  setup, openApp, cleanTestHousehold, rest, restWrite, devices, checkLayout, checkNoWhite, waitRealtime,
+  setup, openApp, cleanTestHousehold, rest, restWrite, devices, checkLayout, checkNoWhite, waitRealtime, waitSettled,
   TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
 import { calendarServer, SIMULE } from './calendrier-simule.mjs';
@@ -131,6 +131,11 @@ test('le calendrier : RDV à venir, titre et heure seulement ; il suit un ajout,
   assert.deepEqual(events(await read()).map((e) => [e.titre, e.debut]), [['RDV vaccin', stamp(AT + DAY)], ['RDV pédiatre', stamp(AT + 2 * DAY)]]);
   await patch(second, { deleted_at: new Date().toISOString() });
   assert.deepEqual(events(await read()).map((e) => e.id), [RDV]);
+  // Les tests suivants ouvrent ce RDV à son jour : les deux téléphones doivent avoir reçu le déplacement ET la suppression.
+  for (const x of [A, G]) {
+    await waitSettled(x.page, (all, [r, at, s]) => all.some((e) => e.id === r && Date.parse(e.started_at) === at) && all.some((e) => e.id === s && e.deleted_at),
+      [RDV, AT + 2 * DAY, second]);
+  }
 });
 
 test('« Ajouter à mon agenda » (parent) : l\'abonnement en premier, le RDV seul en secours, doublon annoncé', async () => {
