@@ -1,7 +1,7 @@
 // Clea & Nous — « Sommeil en cours : elle est réveillée ? » après une tétée, un biberon, une
 // couche ou un bain noté pendant un sommeil (sans réveil ouvert).
-// La question est posée dans le toast de la saisie (10 s). Sans réponse, elle reste dans le
-// bandeau de sommeil de CE téléphone (« Saisie à 03:12 : réveillée ? Oui / Non ») jusqu'à
+// La question est posée dans le toast de la saisie (10 s). Sans réponse, elle prend la place de la
+// ligne de sommeil sur CE téléphone (« Elle est réveillée ? · saisie à 03:12 · Oui / Non ») jusqu'à
 // une réponse, la fin du sommeil, l'annulation de la saisie ou un réveil noté ailleurs.
 // État propre à l'appareil (comme le thème) : localStorage, jamais synchronisé.
 
@@ -34,12 +34,12 @@ export async function questionFor(ctx, row) {
     text: 'Sommeil en cours : elle est réveillée ?',
     yes: { label: 'Noter un réveil', testid: 'toast-wake-yes', run: () => answer(ctx, true) },
     no: { label: 'Non, elle dort', testid: 'toast-wake-no', run: () => answer(ctx, false) },
-    // Toast fermé sans réponse : la question passe dans le bandeau.
+    // Toast fermé sans réponse : la question passe dans le bloc du bas.
     onClose: () => { if (asking === row.id) asking = null; },
   };
 }
 
-/** Question en attente pour le bandeau : { sleep, atMs } ou null (le toast la pose encore). */
+/** Question en attente pour le bloc du bas : { sleep, atMs } ou null (le toast la pose encore). */
 export function pending(ctx, events, nowMs) {
   const p = read();
   if (!p || p.householdId !== ctx.householdId) return null;

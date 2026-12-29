@@ -209,7 +209,7 @@ test("accueil : glisser lit les heures sans défiler ni être coupé par un nouv
   });
   const rest0 = await centre(p, R);
   assert.equal(rest0, `Dernier · ${paris(S + 480 * MIN)} · Couche`);
-  const top = await scrollOf(p, '#app');
+  const top = await scrollOf(p, '[data-testid=home-scroll]');
   const f = await finger(p);
   const pos = (min) => (S + min * MIN - D) / (end - D);
   const go = async (min, r = 58) => f.to(...await ringPoint(p, R, pos(min), r));
@@ -246,7 +246,7 @@ test("accueil : glisser lit les heures sans défiler ni être coupé par un nouv
   const [x, y] = await ringPoint(p, R, 0.5, 58);
   await f.to(x, y - 150);
   await f.to(x, y + 170);
-  assert.equal(await scrollOf(p, '#app'), top, "la page n'a pas défilé");
+  assert.equal(await scrollOf(p, '[data-testid=home-scroll]'), top, "la page n'a pas défilé");
   assert.equal(await p.evaluate(() => String(getSelection())), '');
   assert.deepEqual(await p.evaluate(() => window.__annule), [true]); // iOS : ni loupe, ni menu
   await f.up();
@@ -287,12 +287,12 @@ test("accueil : glisser lit les heures sans défiler ni être coupé par un nouv
   await p.waitForSelector('.screen', { state: 'detached' });
 
   // Ailleurs que sur l'anneau, dans la même carte : la page défile comme avant.
-  await p.evaluate(() => { document.querySelector('#app').scrollTop = 0; });
+  await p.evaluate(() => { document.querySelector('[data-testid=home-scroll]').scrollTop = 0; });
   const side = await p.evaluate(() => { const b = document.querySelector('.ring-counts').getBoundingClientRect(); return [b.left + b.width / 2, Math.min(b.top + b.height / 2, innerHeight - 150)]; });
   await f.down(...side);
   await f.to(side[0], side[1] - 120);
   await f.up();
-  assert.ok(await scrollOf(p, '#app') > 0, 'la page défile à côté de l\'anneau');
+  assert.ok(await scrollOf(p, '[data-testid=home-scroll]') > 0, 'la page défile à côté de l\'anneau');
   await X.ctx.close();
 });
 
@@ -444,8 +444,8 @@ test('journée remplie de saisies longues : aucun écran ne déborde ni ne gliss
     const plus = async (id) => { await p.click('[data-testid=action-plus]'); await p.click(`[data-testid=${id}]`); };
 
     await p.waitForFunction(() => document.querySelectorAll('[data-testid=anneau-tableau] tr').length > 20, null, { timeout: TIMEOUT });
-    await p.waitForSelector('.banners > *', { timeout: TIMEOUT }); // rappel au libellé long
-    await look('accueil', '#app');
+    await p.waitForSelector('[data-testid=reminder-banner]', { timeout: TIMEOUT }); // rappel au libellé long
+    await look('accueil', '.home-scroll');
     for (const [ecran, open, ready] of [
       ['journée', () => p.click('[data-testid=open-historique]'), '[data-testid=tl-item]'],
       ['stats', () => p.click('[data-testid=open-stats]'), '[data-testid=qui]'],

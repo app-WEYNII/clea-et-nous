@@ -276,11 +276,11 @@ export async function checkLayout(page, name) {
       };
       return [...frame.querySelectorAll('*')]
         .filter((el) => el.getBoundingClientRect().right > right + 0.5 && !cut(el)).slice(0, 3)
-        .map((el) => `${el.tagName.toLowerCase()}${el.classList.length ? `.${[...el.classList].join('.')}` : ''} (${Math.round(el.getBoundingClientRect().width)} px)`);
+        .map((el) => `${el.tagName.toLowerCase()}${el.classList.length ? `.${[...el.classList].join('.')}` : ''} (${Math.round(el.getBoundingClientRect().width)} px, « ${el.textContent.trim().slice(0, 20)} »)`);
     };
     return {
       page: document.documentElement.scrollWidth - window.innerWidth,
-      cadres: [...document.querySelectorAll('#app, .screen')]
+      cadres: [...document.querySelectorAll('#app, .home-scroll, .dock, .screen')]
         .map((f) => ({ cadre: f.dataset.testid || `#${f.id}`, px: f.scrollWidth - f.clientWidth, coupables: culprits(f) }))
         .filter((f) => f.px > 0),
       petits: [...document.querySelectorAll('button')]

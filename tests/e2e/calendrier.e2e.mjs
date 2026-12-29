@@ -48,7 +48,7 @@ async function openCal(page, via = 'entete') {
     await checkLayout(page, 'en-tête à 4 boutons');
     await page.click('[data-testid=open-calendrier]');
   } else {
-    await page.click('[data-testid=health-card]');
+    await page.click('[data-testid=hc-med]'); // médicament → écran Santé
     await page.click('[data-testid=sante-calendrier]');
   }
   await page.waitForSelector('[data-testid=screen-calendrier] [data-testid=cal-mois]');
@@ -88,7 +88,7 @@ after(async () => {
 
 test('accès depuis Santé ; aujourd\'hui sélectionné ; « Prochains RDV » sélectionne le jour du RDV', async () => {
   const p = A.page;
-  await p.waitForFunction(() => /Pédiatre/.test(document.querySelector('[data-testid=hc-rdv]')?.textContent || ''), null, { timeout: TIMEOUT });
+  await p.waitForFunction(() => /Pédiatre/.test(document.querySelector('[data-testid=hc-rdv]')?.ariaLabel || ''), null, { timeout: TIMEOUT });
   await openCal(p, 'sante');
   const today = parisKey(Date.now());
   assert.equal(await p.getAttribute(`${day(today)}`, 'data-today'), '');

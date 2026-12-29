@@ -1,6 +1,7 @@
 // Clea & Nous — écran d'accueil (design/maquettes/Accueil-*.dc.html).
 // Lisible d'un coup d'œil : chaque carte = une icône, un libellé, un gros chiffre, une ligne.
-// Navigation (Journée, Réglages) en haut à droite ; actions dans la barre flottante en bas.
+// Navigation (Journée, Réglages) en haut à droite ; rappel, sommeil et actions dans le bloc du bas
+// (bloc-bas.js), sous la zone qui défile.
 
 import { h, canEdit, doerName } from './dom.js';
 import { icon } from './icons.js';
@@ -10,14 +11,15 @@ import {
   lastEvent, lastMeal, daySummary, elapsedParts, formatElapsed, feedingLevel, describeCouche, describeEvent,
   toMs, ongoing, nextBreast, lastSein, teteeState, formatChrono, formatDuration, formatClock, formatWhen,
   awakeMs, nightBounds, nightWakings, parisDay, dayBounds, plural, isEntry, sleepState, HOUR,
-  dueReminders, isFever, healthCard, healthCardText, babyAge, ringData,
+  isFever, healthCard, RDV_TITLE, healthCardText, babyAge, ringData,
 } from '../calc.js';
 import { ringButton, ringKey, ringIsRead } from './anneau.js';
-import { openSante, giveMedication, skipReminder } from './sante.js';
-import { openCouche, openBiberon, openPlus } from './entries.js';
-import { openTetee, openTeteeScreen, openManualTetee, SEIN, SEIN_NOM } from './tetee.js';
-import { toggleSommeil, endSleep, startWaking, resumeSleep, babyName, KIND_LABEL } from './sommeil.js';
-import * as wakePrompt from './wake-prompt.js';
+import { bottomBlock } from './bloc-bas.js';
+import { openSante } from './sante.js';
+import { openCroissance } from './croissance.js';
+import { openCouche, openBiberon } from './entries.js';
+import { openTetee, openTeteeScreen, SEIN, SEIN_NOM } from './tetee.js';
+import { toggleSommeil, babyName, KIND_LABEL } from './sommeil.js';
 import { openStatDetail, openStats } from './stats.js';
 import { keepAwake } from './wakelock.js';
 import { openHistorique } from './historique.js';
@@ -35,10 +37,10 @@ let stopChange = null;
 let tick = null;
 let chronoTick = null;
 let running = null;      // tétée en cours affichée dans la carte Repas
-let sleepingNow = null;  // { sleep, events } : sommeil en cours affiché dans le bandeau
 let signOutHandler = null;
 let head = null;         // éléments de l'en-tête mis à jour au rendu
-let bannersObserver = null; // hauteur des bandeaux → --banners-h
+let bottom = null;       // le bloc du bas (bloc-bas.js)
+let dockObserver = null; // sa hauteur → --dock-h : les toasts se placent au-dessus
 
 /**
  * @param {HTMLElement} el
@@ -50,20 +52,16 @@ export function renderHome(el, context, { onSignOut }) {
   root = el;
   ctx = context;
   signOutHandler = onSignOut;
-  head = header();
+  bottom = bottomBlock(() => ctx);
+  head = header(bottom.pill);
   root.replaceChildren(
-    h('div', { class: 'home', 'data-testid': 'home' }, head.el, h('div', { class: 'home-cards' })),
-    h('div', { class: 'banners', 'data-testid': 'banners' },
-      h('div', { class: 'reminder-banner-slot', style: 'display:contents' }),
-      h('div', { class: 'sleep-banner-slot', style: 'display:contents' })),
-    actionBar());
-  // Place réservée sous les cartes et position des toasts : hauteur réelle des bandeaux.
-  const banners = root.querySelector('.banners');
-  bannersObserver = new ResizeObserver(() => {
-    const hgt = banners.offsetHeight;
-    document.documentElement.style.setProperty('--banners-h', `${hgt ? hgt + 8 : 0}px`);
+    h('div', { class: 'home-scroll', 'data-testid': 'home-scroll' },
+      h('div', { class: 'home', 'data-testid': 'home' }, head.el, h('div', { class: 'home-cards' }))),
+    bottom.el);
+  dockObserver = new ResizeObserver(() => {
+    if (bottom) document.documentElement.style.setProperty('--dock-h', `${bottom.el.offsetHeight}px`);
   });
-  bannersObserver.observe(banners);
+  dockObserver.observe(bottom.el);
   mountSyncStatus(head.status);
   stopChange = sync.onChange(refresh);
   tick = setInterval(refresh, 30_000);             // le temps écoulé avance tout seul
@@ -84,14 +82,13 @@ export function unmountHome() {
   clearInterval(tick);
   clearInterval(chronoTick);
   document.removeEventListener('visibilitychange', refresh);
-  bannersObserver?.disconnect();
-  bannersObserver = null;
-  document.documentElement.style.setProperty('--banners-h', '0px');
+  dockObserver?.disconnect();
+  dockObserver = null;
+  bottom?.unmount();
+  bottom = null;
+  document.documentElement.style.setProperty('--dock-h', '0px');
   keepAwake(false);
   running = null;
-  sleepingNow = null;
-  delete document.body.dataset.sleep;
-  delete document.body.dataset.sleepPrompt;
   root = null;
 }
 
@@ -118,16 +115,7 @@ async function refresh() {
   if (ringIsRead(cards)) {
     [...cards.children].forEach((card, i) => { if (!ringIsRead(card)) card.replaceWith(fresh[i]); });
   } else cards.replaceChildren(...fresh);
-  updateBar(Boolean(running), Boolean(sleeping));
-  sleepingNow = sleeping ? { sleep: sleeping, events } : null;
-  root.querySelector('.sleep-banner-slot').replaceChildren(...(sleeping ? [sleepBanner(sleeping)] : []));
-  root.querySelector('.reminder-banner-slot').replaceChildren(
-    ...dueReminders(ctx.reminders || [], events, now, ctx.babies[0]?.id).map((st) => reminderBanner(st)));
-  if (sleeping) document.body.dataset.sleep = 'on'; else delete document.body.dataset.sleep;
-  if (!sleeping) {
-    delete document.body.dataset.sleepPrompt;
-    wakePrompt.pending(ctx, events, now); // sommeil terminé : la question en attente s'efface
-  }
+  bottom.update(events, now);
   updateChrono();
 }
 
@@ -138,7 +126,8 @@ const cardLabel = (theme, iconName, text) => h('span', { class: `card-label card
 
 // ---------- en-tête ----------
 
-function header() {
+/** @param {HTMLElement} pill pastille des rappels repliés (bloc-bas.js), à côté de « Synchronisé » */
+function header(pill) {
   const name = h('h1', { class: 'home-name' });
   const age = h('span', { class: 'home-age' });
   const status = h('span', { id: 'sync-status', class: 'sync-pill', role: 'status', 'aria-live': 'polite' },
@@ -158,7 +147,8 @@ function header() {
     onclick: () => openReglages(ctx, { onSignOut: signOutHandler }),
   }, icon('reglages', 21));
   // Grille : pastille (2 lignes) | prénom | boutons ronds ; dessous, l'âge et la pastille de
-  // synchro se partagent toute la largeur (« 11 mois et 30 jours » tient en entier).
+  // synchro se partagent toute la largeur (« 11 mois et 30 jours » tient en entier). Un rappel
+  // replié : les deux pastilles passent sur leur propre ligne.
   const el = h('header', { class: 'home-head' },
     initial,
     name,
@@ -176,7 +166,7 @@ function header() {
         onclick: () => openCalendrier(ctx),
       }, icon('agenda', 21)),
       settings),
-    h('div', { class: 'home-sub' }, age, status));
+    h('div', { class: 'home-sub' }, age, h('div', { class: 'home-pills' }, pill, status)));
   return { el, name, age, status, initial, settings, settingsLabel };
 }
 
@@ -266,9 +256,9 @@ function runningCard(t) {
     h('span', { class: 'meta-end meta-link' }, 'Ouvrir le chrono')));
 }
 
-/** Met à jour les chiffres du chrono (tétée et bandeau de sommeil) sans reconstruire l'écran. */
+/** Met à jour les chiffres des chronos (tétée, ligne de sommeil) sans reconstruire l'écran. */
 function updateChrono() {
-  updateSleepBanner();
+  bottom?.tick();
   const el = root?.querySelector('[data-testid=chrono]');
   if (!el || !running) return;
   const st = teteeState(running, Date.now());
@@ -283,118 +273,13 @@ function updateChrono() {
     : `Tétée en cours, sein ${SEIN[st.activeSein]}`;
 }
 
-// ---------- bandeau de sommeil (permanent tant qu'elle dort) ----------
-// Calculé à partir des heures enregistrées (started_at du sommeil, des réveils) : juste après
-// fermeture / réouverture de l'app et identique sur tous les téléphones, garde comprise.
-
-function sleepBanner(sleep) {
-  const by = doerName(ctx, sleep);
-  const kind = sleep.data?.kind === 'nuit' ? 'nuit' : 'sieste';
-  const waking = h('button', {
-    type: 'button', class: 'sb-btn', 'data-testid': 'sleep-waking',
-    onclick: () => {
-      const st = sleepState(sleep, sleepingNow?.events || [], Date.now());
-      return st.open ? resumeSleep(ctx, st.open) : startWaking(ctx, sleep);
-    },
-  });
-  const stop = h('button', {
-    type: 'button', class: 'sb-btn sb-btn-strong', 'data-testid': 'sleep-stop',
-    'aria-label': `Terminer : ${babyName(ctx)} se réveille`,
-    onclick: () => endSleep(ctx, sleep),
-  }, 'Terminer');
-  return h('section', {
-    class: 'sleep-banner', 'data-testid': 'sleep-banner', 'data-id': sleep.id, 'data-kind': kind,
-    'aria-label': 'Sommeil en cours',
-  },
-  h('button', { type: 'button', class: 'sb-main', onclick: () => openStatDetail(ctx, 'sommeil'), 'aria-live': 'off' },
-    h('span', { class: 'sb-icon', 'data-sleep': 'icon' }),
-    h('span', { class: 'sb-text' },
-      h('span', { class: 'sb-title' },
-        h('span', { 'data-sleep': 'label' }), ' ',
-        h('span', { class: 'sb-chrono', 'data-sleep': 'chrono' })),
-      h('span', { class: 'sb-detail', 'data-sleep': 'detail' }),
-      h('span', { class: 'sr-only', 'data-sleep': 'by' }, by ? `couchée par ${by}` : ''))),
-  h('div', { class: 'sb-actions' }, waking, stop),
-  // Question restée sans réponse, sur CE téléphone seulement (voir wake-prompt.js).
-  h('div', { class: 'sb-prompt', 'data-testid': 'sleep-prompt', hidden: true },
-    h('span', { class: 'sb-prompt-text', 'data-sleep': 'prompt' }),
-    h('button', {
-      type: 'button', class: 'sb-btn sb-btn-strong', 'data-testid': 'sleep-prompt-yes',
-      onclick: async () => { await wakePrompt.answer(ctx, true); updateSleepBanner(); },
-    }, 'Oui'),
-    h('button', {
-      type: 'button', class: 'sb-btn', 'data-testid': 'sleep-prompt-no',
-      onclick: async () => { await wakePrompt.answer(ctx, false); updateSleepBanner(); },
-    }, 'Non')));
-}
-
-function updateSleepBanner() {
-  const el = root?.querySelector('[data-testid=sleep-banner]');
-  if (!el || !sleepingNow) return;
-  const { sleep, events } = sleepingNow;
-  const now = Date.now();
-  const st = sleepState(sleep, events, now);
-  const kind = sleep.data?.kind === 'nuit' ? 'nuit' : 'sieste';
-  const awake = Boolean(st.open);
-  el.dataset.state = awake ? 'reveillee' : 'dort';
-  const set = (k, v) => { const x = el.querySelector(`[data-sleep=${k}]`); if (x.textContent !== v) x.textContent = v; };
-  if (el.dataset.icon !== String(awake)) {
-    el.dataset.icon = String(awake);
-    el.querySelector('[data-sleep=icon]').replaceChildren(icon(awake ? 'soleil' : 'lune', 22));
-  }
-  const reveils = st.wakings ? ` · ${plural(st.wakings, 'réveil')}` : '';
-  if (awake) {
-    set('label', 'Réveillée');
-    set('chrono', formatChrono(now - st.openSinceMs));
-    set('detail', `${KIND_LABEL[kind]} · dormi ${formatDuration(st.sleptMs)}${reveils}`);
-  } else {
-    set('label', KIND_LABEL[kind]);
-    set('chrono', formatChrono(st.totalMs));
-    set('detail', st.wakings
-      ? `dormi ${formatDuration(st.sleptMs)}${reveils}`
-      : `depuis ${formatClock(toMs(sleep.started_at))}`);
-  }
-  const ask = wakePrompt.pending(ctx, events, now);
-  const promptEl = el.querySelector('[data-testid=sleep-prompt]');
-  if (promptEl.hidden !== !ask) promptEl.hidden = !ask;
-  if (ask) set('prompt', `Saisie à ${formatClock(ask.atMs)} : réveillée ?`);
-  if (ask) document.body.dataset.sleepPrompt = 'on'; else delete document.body.dataset.sleepPrompt;
-
-  const btn = el.querySelector('[data-testid=sleep-waking]');
-  const label = awake ? 'Rendormie' : 'Réveillée';
-  if (btn.textContent !== label) {
-    btn.textContent = label;
-    btn.setAttribute('aria-label', awake
-      ? `${babyName(ctx)} s'est rendormie`
-      : `${babyName(ctx)} se réveille un moment (le sommeil continue)`);
-  }
-}
-
-// ---------- bandeau de rappel (santé) ----------
-// Une fois l'heure passée, tant que rien n'est noté aujourd'hui (jour de Paris) : ni prise,
-// ni « Pas aujourd'hui ». Une prise notée sur n'importe quel téléphone le fait disparaître.
-
-function reminderBanner({ reminder, dueMs }) {
-  const busy = (btn, run) => async () => {
-    const label = btn.textContent;
-    btn.disabled = true;
-    const slow = setTimeout(() => { btn.textContent = 'Vérification…'; }, 400); // réseau lent : on voit qu'il se passe quelque chose
-    try { await run(); } finally { clearTimeout(slow); btn.textContent = label; btn.disabled = false; }
-  };
-  const give = h('button', { type: 'button', class: 'rb-btn rb-btn-strong', 'data-testid': 'reminder-give' }, 'Donnée');
-  give.addEventListener('click', busy(give, () => giveMedication(ctx, { nom: reminder.label, dose: reminder.dose, reminderId: reminder.id })));
-  const skip = h('button', { type: 'button', class: 'rb-btn', 'data-testid': 'reminder-skip' }, "Pas aujourd'hui");
-  skip.addEventListener('click', busy(skip, () => skipReminder(ctx, reminder)));
-  return h('section', {
-    class: 'reminder-banner', 'data-testid': 'reminder-banner', 'data-id': reminder.id, 'aria-label': `Rappel : ${reminder.label}`,
-  },
-  h('span', { class: 'rb-icon' }, icon('pilule', 22)),
-  h('span', { class: 'rb-title' }, `${reminder.label} : pas encore notée aujourd'hui`),
-  h('span', { class: 'rb-detail' }, [reminder.dose, `rappel à ${formatClock(dueMs)}`].filter(Boolean).join(' · ')),
-  h('div', { class: 'rb-actions' }, give, skip));
-}
-
 // ---------- cartes Sommeil et Couche ----------
+
+/** « dont 28 min dormies », « dont 1 h dormie ». */
+const sleptLabel = (ms) => {
+  const min = Math.floor(ms / 60_000);
+  return `dont ${formatDuration(ms)} ${min <= 1 || min === 60 ? 'dormie' : 'dormies'}`;
+};
 
 function sleepCard(events, now, sleeping) {
   const last = sleeping || lastEvent(events, 'sommeil');
@@ -409,23 +294,22 @@ function sleepCard(events, now, sleeping) {
   const night = nightBounds(now, ns, ne);
   const wakings = night ? nightWakings(events, night.start, night.end) : 0;
   const kind = last.data?.kind === 'nuit' ? 'nuit' : 'sieste';
-  // Elle dort : le type en pastille (« Sieste » / « Nuit ») et l'heure d'endormissement.
+  // Sommeil en cours : « Sieste » ou « Nuit » en titre (elle peut être réveillée un moment : on
+  // n'écrit pas « dort »), sa durée depuis l'endormissement, puis le temps dormi s'il y a un réveil.
   let detail;
   if (sleeping) {
     const st = sleepState(sleeping, events, now);
-    detail = h('span', { class: 'card-detail card-detail-row' },
-      h('span', { class: 'kind-pill', 'data-kind': kind, 'data-testid': 'sleep-kind-pill' }, KIND_LABEL[kind]),
-      st.open ? 'réveillée' : st.wakings ? plural(st.wakings, 'réveil') : `depuis ${formatClock(toMs(sleeping.started_at))}`);
+    detail = st.wakings || st.open ? sleptLabel(st.sleptMs) : `depuis ${formatClock(toMs(sleeping.started_at))}`;
   } else {
-    detail = h('span', { class: 'card-detail' }, wakings
+    detail = wakings
       ? `${plural(wakings, 'réveil')} ${night.current ? 'cette nuit' : 'la nuit dernière'}`
-      : `réveillée ${formatWhen(toMs(last.ended_at), now)}`);
+      : `réveillée ${formatWhen(toMs(last.ended_at), now)}`;
   }
 
   const content = [
-    cardLabel('sommeil', 'lune', sleeping ? 'Dort depuis' : 'Éveillée'),
+    cardLabel('sommeil', 'lune', sleeping ? KIND_LABEL[kind] : 'Éveillée'),
     h('span', { class: 'card-num' }, shortElapsed(sleeping ? now - toMs(sleeping.started_at) : awakeMs(events, now))),
-    detail,
+    h('span', { class: 'card-detail' }, detail),
   ];
   // Un tap ouvre la page Sommeil (qui propose aussi sieste / nuit et le réveil quand elle dort).
   return h('button', {
@@ -511,63 +395,30 @@ function todayCard(events, now) {
 // ---------- carte Santé (bloc D2) ----------
 
 /**
- * Trois cases : dernière température (24 h), médicament du jour (rappel donné / à donner,
- * deux prises en couleur d'alerte), prochain RDV (sans limite de date). Gris neutre ; la
- * couleur d'alerte est réservée à la fièvre et aux deux prises. Un tap ouvre l'écran Santé.
+ * Trois boutons : la température (moins de 24 h ; ouvre Santé) ou, sans elle, le dernier poids
+ * (ouvre la courbe) ; le médicament du jour (ouvre Santé) ; le prochain RDV, sans limite de date
+ * (ouvre le calendrier à son jour). Gris neutre ; la couleur d'alerte est réservée à la fièvre et
+ * à deux prises du même médicament.
  */
 function santeCard(events, now) {
-  const t = healthCardText(healthCard(events, ctx.reminders || [], now, ctx.babies[0]?.id), now, (e) => doerName(ctx, e));
-  const cell = (testid, iconName, c, attrs = {}) => h('span', {
-    class: 'hc-cell', 'data-testid': testid, 'data-alert': c.alert ? 'true' : null, 'data-ok': c.ok ? 'true' : null, ...attrs,
+  const data = healthCard(events, ctx.reminders || [], now, ctx.babies[0]);
+  const t = healthCardText(data, now, (e) => doerName(ctx, e));
+  const cell = (testid, iconName, c, onclick, { more = '', ...attrs } = {}) => h('button', {
+    type: 'button', class: 'hc-cell', 'data-testid': testid, onclick,
+    'data-alert': c.alert ? 'true' : null, 'data-ok': c.ok ? 'true' : null, 'data-due': c.due ? 'true' : null,
+    'aria-label': [`${c.k} : ${c.v}`, c.s, more].filter(Boolean).join(', '), ...attrs,
   },
-  h('span', { class: 'hc-k' }, icon(iconName, 15), h('span', { class: 'hc-k-text' }, c.k)),
+  h('span', { class: 'hc-k' }, iconName ? icon(iconName, 15) : null, h('span', { class: 'hc-k-text' }, c.k), iconName ? null : icon('suivant', 13, 2.6)),
   h('span', { class: 'hc-v' }, c.v),
   h('span', { class: 'hc-s' }, c.s));
-  return h('button', {
-    type: 'button', class: 'card card-tap health-card', 'data-testid': 'health-card',
-    'aria-label': `Santé : ${[t.temp, t.med, t.rdv].map((c) => `${c.k} ${c.v} ${c.s}`).join(', ')}`,
-    onclick: () => openSante(ctx),
-  },
-  cell('hc-temp', 'thermometre', t.temp, { 'data-fever': String(Boolean(t.temp.alert)) }),
-  cell('hc-med', 'pilule', t.med),
-  cell('hc-rdv', 'calendrier', t.rdv));
-}
-
-// ---------- barre d'actions flottante ----------
-
-function actionBar() {
-  const btn = (name, iconName, label, theme, onclick) => h('button', {
-    type: 'button', class: `action action-${theme}`, 'data-testid': `action-${name}`, onclick,
-  }, h('span', { class: 'action-icon' }, icon(iconName, 24)), h('span', { class: 'action-label' }, label));
-
-  const plus = h('button', {
-    type: 'button', class: 'action action-plus', 'data-testid': 'action-plus', 'aria-label': 'Autre saisie',
-    onclick: () => openPlus(ctx, { openManualTetee: () => openManualTetee(ctx) }),
-  }, icon('plus', 22, 2.2));
-  const dodo = btn('dodo', 'lune', 'Dodo', 'sommeil', () => toggleSommeil(ctx));
-  const couche = btn('couche', 'couche', 'Couche', 'couche', () => openCouche(ctx));
-  // Mode garde : Biberon / Couche / Dodo / + (ni tétée ni tire-lait) ; le biberon devient l'action forte.
-  const buttons = isParent()
-    ? [btn('tetee', 'goutte', 'Tétée', 'repas-strong', () => openTetee(ctx)),
-      btn('biberon', 'biberon', 'Biberon', 'repas', () => openBiberon(ctx)), couche, dodo, plus]
-    : [btn('biberon', 'biberon', 'Biberon', 'repas-strong', () => openBiberon(ctx)), couche, dodo, plus];
-  return h('nav', { class: 'actionbar', 'aria-label': 'Ajouter', 'data-count': String(buttons.length) }, ...buttons);
-}
-
-/** États de la barre : Dodo devient Réveil quand elle dort ; Tétée signale une tétée en cours. */
-function updateBar(teteeRunning, sleeping) {
-  const dodo = root?.querySelector('[data-testid=action-dodo]');
-  if (dodo) {
-    dodo.dataset.state = sleeping ? 'dort' : 'eveillee';
-    dodo.querySelector('.action-icon').replaceChildren(icon(sleeping ? 'soleil' : 'lune', 24));
-    dodo.querySelector('.action-label').textContent = sleeping ? 'Réveil' : 'Dodo';
-    dodo.setAttribute('aria-label', sleeping ? `${babyName(ctx)} se réveille` : `${babyName(ctx)} s'endort`);
-  }
-  const tetee = root?.querySelector('[data-testid=action-tetee]');
-  if (tetee) {
-    tetee.dataset.state = teteeRunning ? 'en-cours' : '';
-    tetee.querySelector('.action-label').textContent = teteeRunning ? 'En cours' : 'Tétée';
-  }
+  const { rdv } = data;
+  return h('section', { class: 'card health-card', 'data-testid': 'health-card', 'aria-label': 'Santé' },
+    t.temp
+      ? cell('hc-temp', 'thermometre', t.temp, () => openSante(ctx), { 'data-fever': String(Boolean(t.temp.alert)) })
+      : cell('hc-poids', null, t.poids, () => openCroissance(ctx)),
+    cell('hc-med', 'pilule', t.med, () => openSante(ctx)),
+    cell('hc-rdv', 'calendrier', t.rdv, () => openCalendrier(ctx, rdv ? { day: parisDay(toMs(rdv.started_at)) } : {}),
+      { more: rdv ? RDV_TITLE[rdv.data?.categorie] : '' }));
 }
 
 /**

@@ -208,9 +208,17 @@ test('message reçu : notification affichée ; la nouvelle remplace l\'ancienne 
 test('un tap ouvre le rappel ; « Donnée » l\'enregistre ; la notification disparaît sur l\'autre téléphone', async () => {
   await deliver(A.page, vit('10:00'));
   await until(() => shown(A.page), (n) => n.length === 1, 'notification sur l\'autre téléphone');
-  await tap(B.ctx);
   const p = B.page;
+  // « Pas encore » a replié la ligne : toucher la notification la rouvre, en plus de la feuille.
+  const line = `[data-testid=reminder-banner][data-id="${VITD}"]`;
+  await p.click(`${line} [data-testid=reminder-later]`);
+  await p.waitForSelector(line, { state: 'detached' });
+  await p.waitForSelector('[data-testid=reminder-pill]:not([hidden])');
+  assert.equal((await shown(p)).length, 1, '« Pas encore » ne touche pas aux notifications');
+  await tap(B.ctx);
   await p.waitForSelector('[data-testid=sheet-rappel-du-jour]', { timeout: TIMEOUT });
+  assert.equal(await p.locator(line).count(), 1, 'la ligne est revenue');
+  assert.equal(await p.locator('[data-testid=reminder-pill]:not([hidden])').count(), 0);
   await waitText(p, '[data-testid=rappel-etat]', /Pas encore notée aujourd'hui\./);
   assert.equal((await shown(p)).length, 0, 'la notification touchée est fermée');
   await checkLayout(p, 'rappel ouvert par une notification (Pixel 7)');

@@ -7,6 +7,7 @@ import * as sync from '../sync.js';
 import { showNotice } from './toast.js';
 import { openReminderCheck } from './sante.js';
 import { openCalendrier } from './calendrier.js';
+import { reopen } from '../plus-tard.js';
 import { parseTarget, parisDay, toMs } from '../calc.js';
 import { pushState, enablePush, disablePush, sendTrial, checkPush, pushWanted, tidyNotifications, PushError } from '../push.js';
 
@@ -87,7 +88,7 @@ async function takePending() {
 }
 
 async function openTarget(ctx, target) {
-  if (target.kind === 'rappel') { openReminderCheck(ctx, target.id); return; }
+  if (target.kind === 'rappel') { reopen(target.id); openReminderCheck(ctx, target.id); return; } // sa ligne revient aussi
   // RDV : son jour dans le calendrier. Déplacé ou supprimé depuis : on relit d'abord.
   await Promise.race([sync.pullDelta(), new Promise((r) => { setTimeout(r, 2000); })]);
   const rdv = await store.getEvent(target.id);

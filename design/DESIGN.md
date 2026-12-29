@@ -12,7 +12,7 @@ Les maquettes de référence sont dans `design/maquettes/*.dc.html`. Ce sont des
 
 ## Principes
 - **Lisible d'un coup d'œil.** Chaque carte contient une icône, un libellé court, un **gros chiffre** et une seule ligne de détail. Pas de phrases à lire.
-- **Les actions sont séparées de la navigation.** Les actions sont dans la barre flottante en bas. Historique et Réglages sont deux boutons ronds en haut à droite.
+- **Les actions sont séparées de la navigation.** Les actions sont dans le bloc du bas. Historique et Réglages sont deux boutons ronds en haut à droite.
 - **Une couleur par thème** : repas en terracotta, sommeil en indigo, couches en vert.
 - **La nuit, c'est la même app en tamisé.** Cette règle **remplace** l'ancienne (« texte ambre ou rouge uniquement »). Fond `#000`, aucun blanc, les mêmes couleurs par thème mais assourdies.
 - **Police système** : `-apple-system, BlinkMacSystemFont, "SF Pro Text", Roboto, "Segoe UI", sans-serif`, avec `font-variant-numeric: tabular-nums` partout. **Supprimer Atkinson Hyperlegible** (fichier dans vendor, `@font-face`, préchargement, entrée de précache, test associé).
@@ -21,7 +21,7 @@ Les maquettes de référence sont dans `design/maquettes/*.dc.html`. Ce sont des
 ## Couleurs
 **Jour**
 - Fond `#F6F1EA` · surfaces `#FFFFFF` · texte `#2B2622` · texte secondaire `#6F655C` · séparateurs `#F1EAE1` · bouton neutre `#F1EAE1`
-- Ombre des cartes `0 2px 10px rgba(43,38,34,.06)` · ombre de la barre flottante `0 6px 24px rgba(43,38,34,.14)`
+- Ombre des cartes `0 2px 10px rgba(43,38,34,.06)` · ombre du bloc du bas, vers le haut, `0 -4px 20px rgba(43,38,34,.12)` (la nuit : un filet)
 - Repas : fort `#B9532A` (texte blanc) · doux `#F8EEE8` (texte `#8E3F1F`) · barre de progression `#D98A63` sur `#F3E6DD` · pastille de l'en-tête `#F3D9C8` / `#9A4422`
 - Sommeil : fort `#4B5AA8` · doux `#ECEEF8` (texte `#3A4790`)
 - Couche : fort `#2F7A68` · doux `#E8F3EF` (texte `#1F5A4C`)
@@ -37,7 +37,7 @@ Les maquettes de référence sont dans `design/maquettes/*.dc.html`. Ce sont des
 - **vert « fait »**, dans la carte Santé de l'accueil seulement, pour la valeur de la case médicament quand tout est fait aujourd'hui : « Donnée ✓ » (un rappel donné) et, avec plusieurs rappels, « 2/2 faits ». Vert du thème Couche (`#2F7A68` jour, `#7DBAA9` nuit, variable `--couche`). Exception validée par Luc le 11 déc. 2026 (bloc D2). Rien d'autre en vert : ni « Pas aujourd'hui », ni l'écran Santé, ni le calendrier.
 
 ## Formes et tailles
-- Rayons : cartes 24 à 26 · boutons d'action 20 · barre flottante 28 · pastilles 12 · feuilles 28 (en haut) · boutons d'icône ronds.
+- Rayons : cartes 24 à 26 · boutons d'action 20 · bloc du bas 26 (en haut) · ses boutons 16 · pastilles 12 · feuilles 28 (en haut) · boutons d'icône ronds.
 - Texte : chiffre principal 50/700 · chiffres des cartes 30/700 · chrono 84/300 · libellés 14/600 · détails 14–15 · titres d'écran 22–24/700.
 - Zones de tap d'au moins 44 px ; boutons d'action de 70 px de haut ; cartes G/D de 190 à 240 px.
 
@@ -45,15 +45,16 @@ Les maquettes de référence sont dans `design/maquettes/*.dc.html`. Ce sont des
 1. **Accueil**
    - En-tête : pastille avec l'initiale (ou la photo), prénom, puis sur une même ligne l'âge (« 18 jours », « 3 mois et 19 jours », « 1 an et 2 mois ») et la pastille de synchro. Cette ligne passe sous les boutons ronds : l'âge tient toujours en entier, sans toucher la pastille. Calculé depuis `birth_at`, à l'heure de naissance près ; si la date est vide, on ne l'affiche pas.
    - Carte Repas : « Dernier repas · il y a · 2 h 10 » (depuis la fin du repas), badge **PROCHAIN D / Droit**, barre de progression vers `feeding_alert_hours` avec « rappel à 3 h », ligne de détail « Tétée 18 min · par Maman ».
-   - Deux cartes Sommeil (« Éveillée » ou « Dort depuis ») et Couche.
-   - Carte Santé (bloc D2) : trois cases côte à côte, Température / médicament du jour / Prochain RDV (libellé 12/600 avec icône 15 px, valeur 18/700, détail 13), séparées par un filet ; un tap ouvre l'écran Santé. Couleurs : voir « Santé » ci-dessus.
+   - Deux cartes Sommeil (« Éveillée », « Sieste » ou « Nuit » en titre ; « dont 28 min dormies » s'il y a des réveils) et Couche.
+   - Carte Santé (bloc D2, v34) : trois boutons côte à côte, Température de moins de 24 h ou Poids (teinte `--chart-croissance`, chevron) / médicament du jour / Prochain RDV (libellé 12/600 avec icône 15 px, valeur 18/700, détail 13), séparés par un filet ; ils ouvrent Santé ou la courbe, Santé, le calendrier. Rappel dû : « À donner » en brun (`--sync-warn-ink`), comme sa pastille. Couleurs : voir « Santé » ci-dessus.
    - Carte « Aujourd'hui », depuis minuit à toute heure (la nuit aussi) : l'anneau de la journée et, à côté, les pastilles de compteurs qui lui servent de légende, puis les 2 dernières saisies (heure · celui qui l'a fait) et un lien « Tout voir ». Pas de lignes santé (elles sont dans la carte Santé).
-   - Barre flottante : Tétée / Biberon / Couche / Dodo (le bouton devient « Réveil » quand Cléa dort) / +.
+   - Bloc du bas (v34, maquette du 29 déc. 2026) : une surface opaque, collée au bord, coins hauts arrondis, de la couleur des cartes. Une ligne de rappel (pilule, nom 16/700, dose 13, « Donnée » en encre pleine, « Pas encore » neutre), un filet, une ligne de sommeil en indigo (« Réveillée 6:52 », « Sieste en cours », un bouton doux), puis Tétée / Biberon / Couche / Dodo (« Fin dodo » quand Cléa dort) / +. Boutons des lignes : 48 px de haut.
+   - Rappel replié (« Pas encore ») : pastille « Vitamine D à donner » (couleurs `--sync-warn-*`, 14/700) à gauche de « Synchronisé », les deux sur leur propre ligne, à droite.
 2. **Nouvelle tétée** (feuille) : deux grandes cartes G et D ; le sein conseillé est rempli et porte un badge « Conseillé ». En bas, un lien « Oublié le chrono ? Noter une tétée passée ».
 3. **Tétée en cours** : chrono total, puis « depuis HH:MM · lancée par X ». Deux cartes G et D avec leur temps et un badge « En cours », « En pause » ou « Changer » ; un tap sur l'autre carte change de sein. Pause et Terminer en bas.
 4. **Couche** (feuille) : une rangée « Changée par » (pastilles de 44 px, une par membre, les parents d'abord ; moi présélectionné, cerné d'encre comme « Maintenant », même largeur choisi ou non), trois grands boutons Pipi / Caca / Les deux avec le compteur sur 24 h, puis la ligne « C'était : Maintenant / −10 min / −30 min / Autre… ».
 5. **Toast après saisie** : même comportement qu'aujourd'hui (Annuler · Modifier l'heure), restylé en carte arrondie au-dessus de la barre d'actions.
-6. **Écrans non maquettés** (historique, réglages, biberon, tire-lait, connexion) : même langage (cartes, pastilles, feuilles, couleurs par thème). Biberon : « Donné par » en haut, comme pour la couche. Réglages : « Version 32 » tout en bas (13, encre atténuée, centré).
+6. **Écrans non maquettés** (historique, réglages, biberon, tire-lait, connexion) : même langage (cartes, pastilles, feuilles, couleurs par thème). Biberon : « Donné par » en haut, comme pour la couche. Réglages : « Version 34 » tout en bas (13, encre atténuée, centré).
 7. **Mode garde** : barre Biberon / Couche / Dodo / +. Dans la carte Repas, pas de badge sein : le dernier repas, tous types confondus.
 8. **Anneau de la journée** (accueil et écran Journée) : 270°, ouvert en bas, 0h à gauche et 24h à droite. De l'extérieur vers le centre : sommeil (arcs indigo), repas (traits terracotta), pipi (ronds verts), caca (losanges ocre). Une piste, une forme et une couleur par sorte : jamais la couleur seule. Trait fin « maintenant » en encre de texte ; au centre, « Dernier · 11:01 · Couche ». Au bord extérieur, une graduation par heure (1 px, atténuée), plus longue et plus épaisse toutes les 3 h. Lecture au doigt : curseur en encre de texte terminé par un rond creux, repère lu cerné d'encre, « maintenant » atténué ; au centre, trois lignes (heure, nom, détail) ; dans la Journée, le détail complet sous l'anneau, sur une hauteur réservée (au repos : « Glisse le doigt sur l'anneau pour lire les heures »). Légende (les compteurs sur l'accueil), tableau pour les lecteurs d'écran, teintes validées en jour et en nuit.
 9. **Courbes par jour** (Repas ; Pipis et cacas) : trait de 2 px, points de 8 px, valeurs en encre ; aujourd'hui en creux et pointillé, « en cours ». À deux séries : une forme et une couleur chacune, moyenne en pointillé de la même couleur, chiffre au bout. **Répartitions** : une ligne par part (libellé, barre fine arrondie au bout, nombre en gras, pourcentage).

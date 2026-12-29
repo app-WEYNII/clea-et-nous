@@ -184,7 +184,7 @@ function exportSection(ctx) {
 }
 
 // ---------- rappels (parents) ----------
-// Une heure de début ; le bandeau s'affiche une fois l'heure passée, tant que rien n'est noté. Répétition
+// Une heure de début ; la ligne de rappel s'affiche une fois l'heure passée, tant que rien n'est noté. Répétition
 // et heure de fin ne servent qu'aux notifications (téléphones qui les ont activées).
 // « Désactiver » plutôt que supprimer : les prises passées gardent leur rappel.
 

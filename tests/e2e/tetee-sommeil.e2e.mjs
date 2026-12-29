@@ -195,19 +195,19 @@ test('sommeil : s\'endort dans A, se réveille dans B, sieste / nuit', async () 
   for (const x of [A, B, G]) {
     await x.page.waitForSelector('[data-testid=sleep][data-state=dort]', { timeout: TIMEOUT });
   }
-  assert.match(await B.page.textContent('[data-testid=sleep]'), /Dort depuis/);
-  assert.equal(await B.page.textContent('[data-testid=action-dodo] .action-label'), 'Réveil');
+  assert.equal(await B.page.textContent('[data-testid=action-dodo] .action-label'), 'Fin dodo');
 
-  // Le type choisi automatiquement s'affiche en pastille ; le toast propose de l'inverser
+  // Le type choisi automatiquement est le titre de la carte ; le toast propose de l'inverser
   const auto = await A.page.getAttribute('[data-testid=sleep]', 'data-kind');
   const label = { sieste: 'Sieste', nuit: 'Nuit' };
   const inverse = auto === 'nuit' ? 'sieste' : 'nuit';
-  assert.equal((await B.page.textContent('[data-testid=sleep-kind-pill]')).trim(), label[auto]);
+  const title = () => B.page.textContent('[data-testid=sleep] .card-label');
+  assert.equal((await title()).trim(), label[auto]);
   assert.equal((await A.page.textContent('[data-testid=toast-kind]')).trim(), `Changer en ${inverse}`);
   await A.page.click('[data-testid=toast-kind]');
   await waitText(A.page, '[data-testid=toast-text]', new RegExp(`${label[inverse]} commencée`));
   await B.page.waitForSelector(`[data-testid=sleep][data-kind=${inverse}]`, { timeout: TIMEOUT });
-  assert.equal((await B.page.textContent('[data-testid=sleep-kind-pill]')).trim(), label[inverse]);
+  assert.equal((await title()).trim(), label[inverse]);
 
   // Bascule manuelle du type depuis la carte, figée ensuite
   const kind = await A.page.getAttribute('[data-testid=sleep]', 'data-kind');

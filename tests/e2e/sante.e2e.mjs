@@ -1,10 +1,10 @@
 // Clea & Nous — V2, bloc A : santé. A : parent (iPhone 13) ; G : garde (Pixel 7).
 // Foyer « TEST e2e » uniquement. Rappels créés par REST (parent), supprimés à la fin.
-// - la garde donne la vitamine depuis le bandeau → le rappel disparaît chez le parent ;
+// - la garde donne la vitamine depuis la ligne de rappel → elle disparaît chez le parent ;
 // - 2e prise du parent → avertissement : Annuler, puis « Ajouter une 2e prise » ; hors ligne, confirmation ;
-// - « Pas aujourd'hui » de la garde masque le bandeau chez le parent ;
+// - « Pas aujourd'hui » de la garde (feuille du rappel) masque la ligne chez le parent ;
 // - fièvre mise en évidence ; RDV futur sur l'accueil, mais ni dans la journée ni dans les stats ;
-// - soins en un tap ; écran Santé ; captures Pixel 7 bandeau sommeil + bandeau rappel (jour, nuit).
+// - soins en un tap ; écran Santé ; captures Pixel 7 rappel + sommeil (jour, nuit).
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -61,9 +61,10 @@ after(async () => {
   await env?.server?.close();
 });
 
-test('bandeau de rappel chez les deux ; la garde donne la vitamine → le rappel disparaît chez le parent', async () => {
+test('ligne de rappel chez les deux ; la garde donne la vitamine → le rappel disparaît chez le parent', async () => {
   for (const x of [A, G]) await x.page.waitForSelector(BANNER(VITD), { timeout: TIMEOUT });
-  assert.match(await A.page.textContent(BANNER(VITD)), /Vitamine D \(e2e\) : pas encore notée aujourd'hui/);
+  assert.equal(await A.page.getAttribute(BANNER(VITD), 'aria-label'), "Rappel : Vitamine D (e2e), pas encore notée aujourd'hui");
+  assert.equal((await A.page.textContent(BANNER(VITD))).trim(), 'Vitamine D (e2e)1 goutteDonnéePas encore');
   await G.page.click(`${BANNER(VITD)} [data-testid=reminder-give]`);
   await waitText(G.page, '[data-testid=toast-text]', /Vitamine D \(e2e\) : prise enregistrée/);
   await G.page.waitForSelector(BANNER(VITD), { state: 'detached', timeout: TIMEOUT });
@@ -102,15 +103,21 @@ test('2e prise du parent le même jour : avertissement, Annuler, puis « Ajouter
   await G.page.waitForSelector('[data-testid=hc-med][data-alert=true]', { timeout: TIMEOUT });
 });
 
-test('« Pas aujourd\'hui » de la garde masque le bandeau chez le parent ; visible dans la journée', async () => {
+/** « Pas aujourd'hui » : dans la feuille ouverte en touchant le nom du rappel. */
+async function skipToday(page, id) {
+  await page.click(`${BANNER(id)} [data-testid=reminder-open]`);
+  await page.click('[data-testid=sheet-rappel-du-jour] [data-testid=rappel-pas-aujourdhui]');
+}
+
+test('« Pas aujourd\'hui » de la garde masque la ligne chez le parent ; visible dans la journée', async () => {
   await reminder(FER, 'Fer (e2e)', { dose: null }); // Realtime sur reminders → contexte rechargé partout
   for (const x of [A, G]) await x.page.waitForSelector(BANNER(FER), { timeout: TIMEOUT });
-  await G.page.click(`${BANNER(FER)} [data-testid=reminder-skip]`);
+  await skipToday(G.page, FER);
   await waitText(G.page, '[data-testid=toast-text]', /Fer \(e2e\) : pas aujourd'hui/);
   await A.page.waitForSelector(BANNER(FER), { state: 'detached', timeout: TIMEOUT });
   await untilServer(`type=eq.rappel_saute&deleted_at=is.null&select=data`, (r) => r.length === 1 && r[0].data.reminder_id === FER);
-  // Écran Santé (ouvert par un tap sur la carte) : « pas aujourd'hui », par qui.
-  await A.page.click('[data-testid=health-card]');
+  // Écran Santé (ouvert par un tap sur le médicament) : « pas aujourd'hui », par qui.
+  await A.page.click('[data-testid=hc-med]');
   await waitText(A.page, '[data-testid=sante-med]', /Fer \(e2e\).*pas aujourd'hui par Garde test/);
   await A.page.click('[data-testid=screen-back]');
   await A.page.click('[data-testid=open-historique]');
@@ -152,8 +159,12 @@ test('RDV futur : sur la carte Santé, ni dans la journée ni dans les dernière
   await A.page.fill('[data-testid=rdv-notes]', 'Visite du mois');
   await A.page.click('[data-testid=rdv-save]');
   await waitText(A.page, '[data-testid=toast-text]', /RDV pédiatre noté · demain 10:30/);
-  await waitText(A.page, '[data-testid=hc-rdv]', /Prochain RDVPédiatredemain 10:30/);
-  await waitText(G.page, '[data-testid=hc-rdv]', /Prochain RDVPédiatredemain 10:30/);
+  for (const x of [A, G]) await waitText(x.page, '[data-testid=hc-rdv]', /Prochain RDV10:30demain/);
+  assert.equal(await A.page.getAttribute('[data-testid=hc-rdv]', 'aria-label'), 'Prochain RDV : 10:30, demain, Pédiatre');
+  // Son bouton ouvre le calendrier au jour du RDV.
+  await A.page.click('[data-testid=hc-rdv]');
+  await A.page.waitForSelector(`[data-testid=cal-jour][data-day="${parisDate(1)}"]`, { timeout: TIMEOUT });
+  await A.page.click('[data-testid=screen-back]');
   assert.equal(await A.page.locator('[data-testid=recent][data-type=rdv]').count(), 0);
   await A.page.click('[data-testid=open-historique]');
   await A.page.waitForSelector('[data-testid=timeline]');
@@ -183,7 +194,7 @@ test('soins en un tap depuis « + » ; écran Santé', async () => {
   await G.page.click('[data-testid=screen-back]');
 });
 
-test('captures Pixel 7 : bandeau de sommeil ET bandeau de rappel, jour et nuit ; toast au-dessus', async () => {
+test('captures Pixel 7 : rappel ET sommeil dans le bloc du bas, jour et nuit ; toast au-dessus', async () => {
   await reminder(CAPT, 'Vitamine K (e2e)');
   await G.page.waitForSelector(BANNER(CAPT), { timeout: TIMEOUT });
   await G.page.click('[data-testid=action-dodo]');
@@ -196,26 +207,28 @@ test('captures Pixel 7 : bandeau de sommeil ET bandeau de rappel, jour et nuit ;
     await G.page.waitForSelector(BANNER(CAPT), { timeout: TIMEOUT });
     await checkLayout(G.page, `bandeaux sommeil + rappel (Pixel 7, ${theme})`);
     if (theme === 'nuit') await checkNoWhite(G.page, 'bandeaux sommeil + rappel (Pixel 7, nuit)');
-    // Rien de masqué : le bas des cartes passe au-dessus des bandeaux une fois défilé.
+    // Rien de masqué : le bas des cartes est au-dessus du bloc une fois défilé.
     const r = await G.page.evaluate(() => {
-      const app = document.getElementById('app'); // l'accueil défile dans son cadre (D1)
-      app.scrollTo(0, app.scrollHeight);
+      const zone = document.querySelector('[data-testid=home-scroll]');
+      zone.scrollTo(0, zone.scrollHeight);
       const last = [...document.querySelectorAll('.home-cards > *')].pop().getBoundingClientRect();
-      const banners = document.querySelector('[data-testid=banners]').getBoundingClientRect();
-      return { lastBottom: last.bottom, bannersTop: banners.top };
+      return { lastBottom: last.bottom, dockTop: document.querySelector('[data-testid=dock]').getBoundingClientRect().top };
     });
-    assert.ok(r.lastBottom <= r.bannersTop + 1, `cartes sous les bandeaux (${theme}) : ${JSON.stringify(r)}`);
-    await G.page.evaluate(() => document.getElementById('app').scrollTo(0, 0));
+    assert.ok(r.lastBottom <= r.dockTop, `cartes sous le bloc du bas (${theme}) : ${JSON.stringify(r)}`);
+    await G.page.evaluate(() => document.querySelector('[data-testid=home-scroll]').scrollTo(0, 0));
     await G.page.screenshot({ path: `${SHOTS}pixel-7-${theme}-bandeaux-sommeil-rappel.png`, animations: 'disabled' });
   }
-  // Un toast s'affiche au-dessus des deux bandeaux.
-  await G.page.click(`${BANNER(CAPT)} [data-testid=reminder-skip]`);
+  // Un toast s'affiche au-dessus du bloc, à sa nouvelle hauteur (la ligne de rappel est partie).
+  await skipToday(G.page, CAPT);
   await G.page.waitForSelector('[data-testid=toast]');
+  await G.page.waitForSelector(BANNER(CAPT), { state: 'detached' });
+  await G.page.waitForFunction(() => document.documentElement.style.getPropertyValue('--dock-h') === `${document.querySelector('[data-testid=dock]').offsetHeight}px`);
+  await G.page.evaluate(() => Promise.all(document.querySelector('[data-testid=toast]').getAnimations().map((a) => a.finished)));
   const pos = await G.page.evaluate(() => ({
     toast: document.querySelector('[data-testid=toast]').getBoundingClientRect().bottom,
-    banners: document.querySelector('[data-testid=banners]').getBoundingClientRect().top,
+    dock: document.querySelector('[data-testid=dock]').getBoundingClientRect().top,
   }));
-  assert.ok(pos.toast <= pos.banners + 1, `toast au-dessus des bandeaux : ${JSON.stringify(pos)}`);
+  assert.ok(pos.toast < pos.dock && pos.toast > pos.dock - 40, `toast juste au-dessus du bloc : ${JSON.stringify(pos)}`);
   await G.page.evaluate(() => localStorage.removeItem('clea-et-nous-theme'));
 });
 

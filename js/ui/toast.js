@@ -20,7 +20,7 @@ let current = null;
  *   (« Changer en sieste ») ; run renvoie le message de confirmation.
  * @param {{ text: string, yes: object, no: object, onClose?: () => void }} [opts.question]
  *   question à deux réponses (« elle est réveillée ? ») : le toast reste alors 10 s ;
- *   fermé sans réponse, onClose prévient l'appelant (la question passe dans le bandeau).
+ *   fermé sans réponse, onClose prévient l'appelant (la question passe dans le bloc du bas).
  */
 export function showToast({ message, event, baseMs: base, onUndo, onChangeTime, extra, question }) {
   current?.dismiss();
@@ -79,7 +79,7 @@ export function showToast({ message, event, baseMs: base, onUndo, onChangeTime, 
   function finish(msg) {
     text.textContent = msg;
     actions.replaceChildren();
-    questionRow?.remove(); // sans réponse, la question passe dans le bandeau
+    questionRow?.remove(); // sans réponse, la question passe dans le bloc du bas
     questionRow = null;
     arm(2500);
   }

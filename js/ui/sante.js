@@ -74,7 +74,7 @@ function confirmDose({ title, text, yes }) {
 }
 
 /**
- * Enregistre une prise (depuis le bandeau, un rappel ou un médicament récent, ou à la main).
+ * Enregistre une prise (depuis la ligne de rappel, un rappel ou un médicament récent, ou à la main).
  * Les prises du jour sont d'abord revérifiées sur le serveur. Déjà notée : « Déjà notée à 09:02 par
  * Maman », et rien n'est ajouté sans confirmation. Vérification impossible (pas de réseau) : on le dit,
  * et on demande aussi.
@@ -102,7 +102,7 @@ export async function giveMedication(ctx, { nom, dose, reminderId = null }, atMs
   return record(ctx, { type: 'medicament', data }, `${name} : prise enregistrée`, atMs);
 }
 
-/** « Pas aujourd'hui » sur un rappel : visible par tous, masque le bandeau pour la journée. */
+/** « Pas aujourd'hui » sur un rappel : visible par tous, masque la ligne de rappel pour la journée. */
 export async function skipReminder(ctx, reminder) {
   const row = await sync.save({
     baby_id: reminder.baby_id || babyIdOf(ctx),
