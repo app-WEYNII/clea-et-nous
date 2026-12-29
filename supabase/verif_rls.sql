@@ -1,9 +1,9 @@
 -- =====================================================================
 -- Clea & Nous — vérification des règles d'accès (RLS, droits, index uniques)
 -- Rejouable. Crée un foyer de TEST et 3 faux comptes (@example.invalid),
--- simule chaque rôle, puis supprime tout ce qu'il a créé. 392 tests (bloc E, cascade, notifications et calendrier compris).
+-- simule chaque rôle, puis supprime tout ce qu'il a créé. 468 tests (bloc E, cascade, notifications, calendrier et nom d'un RDV compris).
 -- Les tests 138 à 174 exigent la migration 20261226_souvenirs_photos ; 175 à 214 : 20261227_souvenirs_videos ;
--- 215 à 331 : 20261228_notifications ; 332 à 392 : 20261229_calendrier.
+-- 215 à 331 : 20261228_notifications ; 332 à 392 : 20261229_calendrier ; 393 à 468 : 20261230_rdv_precision.
 -- Résultat : une ligne par test (attendu / obtenu / ok).
 -- =====================================================================
 

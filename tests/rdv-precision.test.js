@@ -39,7 +39,7 @@ describe('titre d\'un RDV', () => {
   test('la base a la même règle : les mêmes expressions dans les trois', () => {
     const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
     const rule = '^(rdv|rendez[- ]vous)([ :-]+|$)';
-    const sql = read('supabase/migrations/_proposition/20261230_rdv_precision.sql').match(/function private\.rdv_titre[\s\S]*?\$\$;/)[0];
+    const sql = read('supabase/schema.sql').match(/function private\.rdv_titre[\s\S]*?\$\$;/)[0];
     assert.ok(sql.includes(`'${rule}', '', 'i'`));
     for (const f of ['js/calc.js', 'supabase/functions/calendrier/traitement.js']) assert.equal(read(f).split(`/${rule}/i`).length, 2, f);
   });

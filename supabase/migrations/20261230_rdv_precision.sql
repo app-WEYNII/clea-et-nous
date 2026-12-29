@@ -1,5 +1,7 @@
 -- =====================================================================
 -- Clea & Nous — le nom d'un rendez-vous « autre » (v38) : data.precision, par exemple « ostéopathe ».
+-- APPLIQUÉE le 29 déc. 2026 (go de Luc), après l'essai à blanc (supabase/essais/rdv_precision_essai_a_blanc.sql,
+-- 79/79). Reprise dans schema.sql ; tests 393 à 468 de verif_rls (468/468).
 --
 -- Aucune saisie réécrite ; aucune table, policy ni donnée modifiée. Quatre changements :
 --   1. events_sante_check accepte data.precision sur un RDV (tout le reste de la règle est identique) ;

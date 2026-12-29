@@ -159,6 +159,13 @@ alter table public.events add constraint events_sante_check check (coalesce(
     when 'rdv' then
       data->>'categorie' in ('pediatre', 'pmi', 'vaccin', 'autre')
       and coalesce(length(data->>'notes'), 0) <= 1000
+      -- precision : absente, ou un texte de 60 caractères au plus, sans retour à la ligne ni autre
+      -- caractère de contrôle. Lue pour « autre » seulement (private.rdv_titre, calendrier_rdv).
+      and case when not data ? 'precision' then true
+               when jsonb_typeof(data->'precision') = 'string'
+                 then length(data->>'precision') <= 60
+                      and data->>'precision' !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'
+               else false end
     when 'soin' then
       data->>'soin' in ('bain', 'cordon', 'ongles')
     when 'rappel_saute' then
@@ -901,6 +908,24 @@ as $$
 $$;
 revoke all on function private.nom_normalise(text) from public, anon, authenticated;
 
+-- Titre d'un RDV (v38). Même règle que rdvTitle (js/calc.js) et rdvTitle (functions/calendrier/traitement.js) : les changer ensemble.
+create or replace function private.rdv_titre(p_data jsonb)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select case p_data->>'categorie'
+    when 'pediatre' then 'RDV pédiatre'
+    when 'pmi' then 'RDV PMI'
+    when 'vaccin' then 'RDV vaccin'
+    -- « ostéopathe » → « RDV ostéopathe » ; « RDV » ou « rendez-vous » déjà écrit devant : pas deux fois.
+    when 'autre' then coalesce('RDV ' || nullif(btrim(regexp_replace(btrim(p_data->>'precision'),
+      '^(rdv|rendez[- ]vous)([ :-]+|$)', '', 'i')), ''), 'Rendez-vous')
+    else 'Rendez-vous' end
+$$;
+revoke all on function private.rdv_titre(jsonb) from public, anon, authenticated;
+
 -- Ce qui est dû à p_now, pour tous les foyers. Un créneau vaut 20 min : au-delà, il est perdu
 -- (pas de rattrapage). Tout est recalculé à chaque passage : un RDV déplacé ou supprimé suit.
 create or replace function private.push_dues(p_now timestamptz default now())
@@ -959,8 +984,7 @@ as $$
          'rdv:' || e.id || ':' || m.quoi || ':' || extract(epoch from e.started_at)::bigint,
          'rdv-' || e.id,
          case when mur.t::date = jour.j then 'Aujourd''hui ' else 'Demain ' end || to_char(mur.t, 'HH24:MI') || ' · '
-           || case e.data->>'categorie' when 'pediatre' then 'RDV pédiatre' when 'pmi' then 'RDV PMI'
-                                        when 'vaccin' then 'RDV vaccin' else 'Rendez-vous' end,
+           || private.rdv_titre(e.data),
          case when m.quoi = 'heure' then 'Dans moins d''une heure' else '' end,
          'rdv:' || e.id,
          m.ttl
@@ -1201,7 +1225,8 @@ set search_path = ''
 as $$
   select (
     select coalesce(jsonb_agg(jsonb_build_object(
-             'id', e.id, 'categorie', e.data->>'categorie', 'debut', e.started_at, 'modifie', e.updated_at)
+             'id', e.id, 'categorie', e.data->>'categorie', 'debut', e.started_at, 'modifie', e.updated_at,
+             'precision', case when e.data->>'categorie' = 'autre' then e.data->>'precision' end)
              order by e.started_at, e.id), '[]'::jsonb)
       from public.events e
      where e.household_id = l.household_id

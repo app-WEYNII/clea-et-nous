@@ -325,6 +325,8 @@ test('modifier un souvenir : une photo ajoutée, une légende changée, une phot
   await waitPhotosSent(A.page);
   assert.equal(photos.sent.filter((p) => p.includes(avant.data.photos[0].id)).length, 2);
   await A.page.click('[data-testid=screen-back]');
+  // Un souvenir ouvert ne se redessine pas : la garde doit avoir reçu le changement AVANT de l'ouvrir.
+  await waitSettled(G.page, (events, i) => events.some((e) => e.id === i && e.data.photos?.at(-1)?.legende === 'Le sapin'), avant.id);
   await openSouvenirs(G.page);
   await card(G.page, 'Premier Noël').click();
   await G.page.waitForFunction(() => [...document.querySelectorAll('[data-testid=souvenir-legende-lue]')].map((e) => e.textContent).join() === 'Grand-père,Tata Julie,Le sapin', null, { timeout: TIMEOUT });
