@@ -1,21 +1,23 @@
 // Clea & Nous — V2, bloc 0 : bandeau de sommeil, réveils sans clore le sommeil, garde qui
 // pilote le sommeil d'un parent, avis du serveur (refus / neutralisation / « déjà en cours »).
 // A : parent (iPhone 13) ; G : garde (Pixel 7). Foyer « TEST e2e » uniquement.
+// Tout se passe hier à partir de 15 h (fakeDay) : même résultat à toute heure du lancement.
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitStatus, waitRealtime, localEvent, waitLocal,
-  checkLayout, checkNoWhite, recordPipi, waitChronoAtLeast, waitChronoSince, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
+  checkLayout, checkNoWhite, recordPipi, waitChronoAtLeast, waitChronoSince, fakeDay, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
 
+const jour = fakeDay();
 let env, A, G;
 
 before(async () => {
   env = await setup();
   await cleanTestHousehold(env.parent, env.garde);
-  A = await openApp(env, env.parent, 'A', { device: devices['iPhone 13'] });
-  G = await openApp(env, env.garde, 'G', { device: devices['Pixel 7'] });
+  A = await openApp(env, env.parent, 'A', { device: devices['iPhone 13'], prepare: jour.prepare });
+  G = await openApp(env, env.garde, 'G', { device: devices['Pixel 7'], prepare: jour.prepare });
   for (const x of [A, G]) await waitRealtime(x.page);
 });
 
@@ -162,7 +164,7 @@ test('journée et stats : durée totale, temps dormi, nombre de réveils', async
   const [last] = await onServer('type=eq.sommeil&deleted_at=is.null&select=id,baby_id&order=started_at.desc&limit=1');
   // Un sommeil passé (−90 → −30 min), créé par le parent, pour y ajouter un réveil à la main.
   const past = crypto.randomUUID();
-  const now = Date.now();
+  const now = jour.now();
   await restWrite(env.parent, 'POST', 'events', {
     id: past, household_id: TEST_HOUSEHOLD, baby_id: last.baby_id, type: 'sommeil',
     started_at: new Date(now - 90 * 60_000).toISOString(), ended_at: new Date(now - 30 * 60_000).toISOString(),
@@ -228,7 +230,7 @@ test('avis : une modification neutralisée ou refusée par le serveur s\'affiche
   const parentRow = (await onServer(`id=eq.${pipiId}&select=baby_id`))[0];
   await restWrite(env.parent, 'POST', 'events', {
     id: reactionId, household_id: TEST_HOUSEHOLD, baby_id: parentRow.baby_id, type: 'reaction',
-    started_at: new Date().toISOString(), data: { cible: pipiId, emoji: '👍' },
+    started_at: new Date(jour.now()).toISOString(), data: { cible: pipiId, emoji: '👍' },
   });
   await waitLocal(G.page, reactionId);
   await appModule(G.page, 'js/sync.js', (m, id) => m.softDelete(id), reactionId);
@@ -259,7 +261,7 @@ test('avis : une modification neutralisée ou refusée par le serveur s\'affiche
     }
     await restWrite(env.parent, 'POST', 'events', {
       id: sauteId, household_id: TEST_HOUSEHOLD, baby_id: babyId, type: 'rappel_saute',
-      started_at: new Date().toISOString(), data: { reminder_id: rem1 },
+      started_at: new Date(jour.now()).toISOString(), data: { reminder_id: rem1 },
     });
     await waitLocal(A.page, sauteId);
     await appModule(A.page, 'js/sync.js', (m, a) => m.save({ id: a.id, data: { reminder_id: a.r } }), { id: sauteId, r: rem2 });

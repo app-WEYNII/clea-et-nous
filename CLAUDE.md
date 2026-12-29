@@ -68,6 +68,7 @@ package.json         # dépendances de DÉVELOPPEMENT (playwright, bcryptjs) ; l
 - `videos.e2e.mjs` et `videos-ajout.e2e.mjs` tournent dans le **Google Chrome installé** (`setup('chrome')`) : le Chromium de Playwright n'a ni H.264 ni AAC. Vidéos fabriquées par le test (`video-test.mjs`), aucune vraie vidéo dans le dépôt. Pas d'essai sur un vrai téléphone Android au 27 déc. 2026.
 - `notifications.e2e.mjs` (Chrome installé : le Chromium de Playwright n'affiche pas de notifications) : l'abonnement du navigateur et la fonction sont **toujours simulés** (`push-simule.mjs`), la table et ses droits sont réels. `E2E_PUSH=simule` simule aussi la table : a servi avant la migration.
 - Horloge figée (`ctx.clock.setFixedTime`, minuteurs réels) pour ce qui dépend de l'heure (anneau à 20 h 01, semaine de couches) : toujours une heure **passée**, sinon la session de test expire.
+- **Saisies « il y a N minutes » : `fakeDay()`** (`helpers.mjs`), jamais `Date.now()` : le test se passe hier à partir de 15 h, téléphone compris, et l'horloge avance. Sinon, lancé juste après minuit, ses saisies tombent la veille (vu le 29 déc. 2026). Utilisé par `sommeil-reveils` et `captures`.
 - `captures.e2e.mjs` : capture de chaque écran en iPhone 13 et Pixel 7, de jour et de nuit (plein écran, comme l'app installée), dans `test-results/`, à comparer aux maquettes.
 
 ## Utilisateurs et rôles

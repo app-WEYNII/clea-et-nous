@@ -2,14 +2,16 @@
 // à comparer aux maquettes de design/maquettes. Chaque écran est aussi vérifié : pas de
 // défilement horizontal, zones de tap ≥ 44 px, et la nuit aucun blanc.
 // Foyer « TEST e2e » uniquement ; données remises à zéro avant chaque série.
+// Tout se passe hier à partir de 15 h (fakeDay) : même journée type à toute heure du lancement.
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitStatus, checkLayout, checkNoWhite, finger, ringPoint,
+  setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitStatus, checkLayout, checkNoWhite, finger, ringPoint, fakeDay,
   TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
 
+const jour = fakeDay();
 let env;
 let original;
 let babyId;
@@ -36,7 +38,7 @@ after(async () => {
 /** Une journée type, proche des maquettes : tétée il y a 2 h 10, couche il y a 1 h 05… */
 async function seed(night) {
   await cleanTestHousehold(env.parent, env.garde);
-  const now = Date.now();
+  const now = jour.now();
   // Plage nuit du foyer : contient l'heure actuelle la nuit (réveils de la carte Sommeil), l'exclut le jour.
   const range = night
     ? { night_start: paris(now - 3 * 60 * MIN), night_end: paris(now + 5 * 60 * MIN) }
@@ -72,8 +74,7 @@ async function seed(night) {
     id: vitd, household_id: TEST_HOUSEHOLD, baby_id: babyId, label: 'Vitamine D', dose: '1 goutte', time_of_day: '00:00', active: true,
   });
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' });
-  const given = Math.max(now - 180 * MIN, Date.parse(`${day.format(new Date(now))}T00:05:00+01:00`));
-  await ev('medicament', given, null, { nom: 'Vitamine D', dose: '1 goutte', reminder_id: vitd });
+  await ev('medicament', now - 180 * MIN, null, { nom: 'Vitamine D', dose: '1 goutte', reminder_id: vitd });
   await ev('temperature', now - 300 * MIN, null, { celsius: 37.2 });
   await ev('rdv', Date.parse(`${day.format(new Date(now + 19 * 86_400_000))}T17:15:00+01:00`), null, { categorie: 'pediatre', notes: 'Vaccins des 2 mois' });
 }
@@ -117,7 +118,7 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
       await seed(theme === 'nuit');
 
       // ---------- parent ----------
-      const P = await openApp(env, env.parent, `${name} ${theme}`, { device, theme });
+      const P = await openApp(env, env.parent, `${name} ${theme}`, { device, theme, prepare: jour.prepare });
       const p = P.page;
       assert.equal(await p.getAttribute('html', 'data-theme'), theme);
       await p.waitForSelector('[data-testid=next-breast]', { timeout: TIMEOUT });
@@ -292,7 +293,7 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
       await P.ctx.close();
 
       // ---------- garde ----------
-      const G = await openApp(env, env.garde, `${name} ${theme} garde`, { device, theme });
+      const G = await openApp(env, env.garde, `${name} ${theme} garde`, { device, theme, prepare: jour.prepare });
       const g = G.page;
       await g.waitForSelector('[data-testid=hero]');
       assert.equal(await g.locator('[data-testid=next-breast]').count(), 0);

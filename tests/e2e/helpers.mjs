@@ -9,6 +9,7 @@ import { loadEnv } from './env.mjs';
 import { passwordSession, rest } from './session.mjs';
 import { startServer } from './server.mjs';
 import { AUTH_STORAGE_KEY, SUPABASE_URL, SUPABASE_KEY } from '../../config.js';
+import { parisDay, parisWallToMs, shiftDay } from '../../js/calc.js';
 
 export const TEST_HOUSEHOLD = 'e2e00000-0000-4000-8000-000000000001';
 export const TIMEOUT = 15_000;
@@ -99,6 +100,21 @@ export async function openApp(env, session, label, { device = {}, theme = 'jour'
   assert.equal(hh, TEST_HOUSEHOLD, `${label} n'est pas sur le foyer de test`);
   await page.evaluate(() => { window.__sansRechargement = true; });
   return { ctx, page };
+}
+
+/**
+ * Fausse journée : le test se passe hier à partir de 15 h (Paris), quelle que soit l'heure du lancement.
+ * Les saisies « il y a N minutes » restent ainsi dans la journée affichée, même lancées juste après minuit.
+ * Hier et non aujourd'hui : une heure à venir ferait expirer la session de test. L'horloge avance
+ * (contrairement à setFixedTime) : les chronos tournent, un rechargement de la page garde l'heure.
+ * `now` : l'heure de cette journée, à utiliser à la place de Date.now() pour les saisies ;
+ * `prepare` : option d'openApp, met le téléphone à la même heure.
+ */
+export function fakeDay(hour = 15) {
+  const day = shiftDay(parisDay(Date.now()), -1);
+  const shift = Date.now() - parisWallToMs(day.y, day.mo, day.d, hour, 0);
+  const now = () => Date.now() - shift;
+  return { now, prepare: (ctx) => ctx.clock.install({ time: now() }) };
 }
 
 export const notReloaded = (page) => page.evaluate(() => window.__sansRechargement === true);
