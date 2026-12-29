@@ -229,7 +229,7 @@ const dateValue = (ms) => { const p = parisParts(ms); return `${p.y}-${pad(p.mo)
 /**
  * « Avec » (la catégorie) et, pour « Autre », « Quel rendez-vous ? » (facultatif). Saisie et modification.
  * Ce que l'on a écrit reste dans le champ si l'on change de catégorie puis revient ; n'est enregistré qu'avec « Autre ».
- * @returns {{ el: HTMLElement, read: () => { categorie: string, precision?: string } }}
+ * @returns {{ els: HTMLElement[], read: () => { categorie: string, precision?: string } }}
  */
 export function rdvFields(data, testid) {
   let { categorie } = data;
@@ -246,9 +246,10 @@ export function rdvFields(data, testid) {
   const show = () => { more.hidden = categorie !== 'autre'; };
   show();
   return {
-    el: h('div', { class: 'field-stack' },
+    els: [
       segmented('Avec', [['pediatre', 'Pédiatre'], ['pmi', 'PMI'], ['vaccin', 'Vaccin'], ['autre', 'Autre']], categorie, (v) => { categorie = v; show(); }, `${testid}-cat`),
-      more),
+      more,
+    ],
     read: () => {
       const precision = categorie === 'autre' ? cleanPrecision(input.value) : '';
       return { categorie, ...(precision ? { precision } : {}) };
@@ -275,7 +276,7 @@ export function openRdv(ctx, { date: day = null } = {}) {
     await record(ctx, { type: 'rdv', data }, `${rdvTitle(data)} noté · ${formatRdvWhen(ms, Date.now())}`, ms, { changeTime: false });
   };
   sheet.body.append(
-    what.el,
+    ...what.els,
     h('div', { class: 'field-row' },
       h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Date'), date),
       h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Heure'), time)),

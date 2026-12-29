@@ -210,7 +210,8 @@ grant execute on function public.calendrier_rdv(text) to service_role;
   quand := ((now() at time zone 'Europe/Paris')::date + 2 + time '10:30') at time zone 'Europe/Paris';
   ids := jsonb_build_object('hh', hh, 'b', b, 'P', P, 'G', G, 'O', O, 'h1', md5(P::text) || md5(G::text), 'quand', quand,
     'veille', ((quand at time zone 'Europe/Paris')::date - 1 + time '19:00') at time zone 'Europe/Paris', 'heure', quand - interval '1 hour',
-    'e1', gen_random_uuid(), 'e2', gen_random_uuid(), 'e3', gen_random_uuid(), 'e4', gen_random_uuid(), 'e5', gen_random_uuid());
+    'e1', gen_random_uuid(), 'e2', gen_random_uuid(), 'e3', gen_random_uuid(), 'e4', gen_random_uuid(), 'e5', gen_random_uuid(),
+    'e60', repeat('é', 60), 'e61', repeat('é', 61), 'b60', repeat('👶', 60), 'n1000', repeat('n', 1000), 'n1001', repeat('n', 1001));
   -- P parent, G garde, O parent d'un autre foyer, A sans connexion, V l'Edge Function (service_role), S postgres.
   -- #R id|données : noter un RDV (x : id au hasard, daté d'un an) ; #E type|données : une autre saisie ; #P id : relire
   -- sa précision ; #T données : son titre ; #D instant : notifications dues ; #F : ce que reçoit l'Edge Function.
@@ -219,9 +220,9 @@ grant execute on function public.calendrier_rdv(text) to service_role;
     ['G', 'Garde : « autre » avec une précision', '#R e2|{"categorie":"autre","precision":"RDV kiné"}', '#P e2', 'RDV kiné'],
     ['P', 'Sans précision : comme avant', '#R e3|{"categorie":"autre"}', '#P e3', 'aucune'],
     ['P', 'Pédiatre, une précision restée là (téléphone pas à jour) : acceptée', '#R e4|{"categorie":"pediatre","precision":"SECRET"}', '#P e4', 'SECRET'],
-    ['P', '60 caractères', '#R x|{"categorie":"autre","precision":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}', '', 'accepté'],
-    ['P', '61 caractères', '#R x|{"categorie":"autre","precision":"ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}', '', 'refusé (23514)'],
-    ['P', '60 émojis', '#R x|{"categorie":"autre","precision":"👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶👶"}', '', 'accepté'],
+    ['P', '60 caractères', '#R x|{"categorie":"autre","precision":"{e60}"}', '', 'accepté'],
+    ['P', '61 caractères', '#R x|{"categorie":"autre","precision":"{e61}"}', '', 'refusé (23514)'],
+    ['P', '60 émojis', '#R x|{"categorie":"autre","precision":"{b60}"}', '', 'accepté'],
     ['P', 'Texte vide', '#R x|{"categorie":"autre","precision":""}', '', 'accepté'],
     ['P', 'Virgule, point-virgule, barre oblique inverse, guillemets', $q$#R e5|{"categorie":"autre","precision":"a, b; c\\d \"e\" 'f'"}$q$, '#P e5', 'a, b; c\d "e" ''f'''],
     ['P', '(ce RDV est supprimé)', $q$update public.events set deleted_at = now() where id = '{e5}'$q$, '', 'accepté'],
@@ -230,18 +231,18 @@ grant execute on function public.calendrier_rdv(text) to service_role;
     ['P', 'Refusé : retour à la ligne (CRLF)', '#R x|{"categorie":"autre","precision":"ostéo\r\nEND:VEVENT"}', '', 'refusé (23514)'],
     ['P', 'Refusé : tabulation', '#R x|{"categorie":"autre","precision":"ostéo\tEND:VEVENT"}', '', 'refusé (23514)'],
     ['P', 'Refusé : tabulation verticale', '#R x|{"categorie":"autre","precision":"ostéo\u000bEND:VEVENT"}', '', 'refusé (23514)'],
-    ['P', 'Refusé : U+0085', '#R x|{"categorie":"autre","precision":"ostéoEND:VEVENT"}', '', 'refusé (23514)'],
-    ['P', 'Refusé : U+2028', '#R x|{"categorie":"autre","precision":"ostéo END:VEVENT"}', '', 'refusé (23514)'],
-    ['P', 'Refusé : U+2029', '#R x|{"categorie":"autre","precision":"ostéo END:VEVENT"}', '', 'refusé (23514)'],
-    ['P', 'Refusé : U+007F', '#R x|{"categorie":"autre","precision":"ostéoEND:VEVENT"}', '', 'refusé (23514)'],
+    ['P', 'Refusé : U+0085', '#R x|{"categorie":"autre","precision":"ostéo\u0085END:VEVENT"}', '', 'refusé (23514)'],
+    ['P', 'Refusé : U+2028', '#R x|{"categorie":"autre","precision":"ostéo\u2028END:VEVENT"}', '', 'refusé (23514)'],
+    ['P', 'Refusé : U+2029', '#R x|{"categorie":"autre","precision":"ostéo\u2029END:VEVENT"}', '', 'refusé (23514)'],
+    ['P', 'Refusé : U+007F', '#R x|{"categorie":"autre","precision":"ostéo\u007fEND:VEVENT"}', '', 'refusé (23514)'],
     ['P', 'Refusé : nombre', '#R x|{"categorie":"autre","precision":12}', '', 'refusé (23514)'],
     ['P', 'Refusé : null', '#R x|{"categorie":"autre","precision":null}', '', 'refusé (23514)'],
     ['P', 'Refusé : liste', '#R x|{"categorie":"autre","precision":["ostéopathe"]}', '', 'refusé (23514)'],
     ['P', 'Refusé : objet', '#R x|{"categorie":"autre","precision":{"a":1}}', '', 'refusé (23514)'],
     ['P', 'Règle inchangée : catégorie inconnue', '#R x|{"categorie":"dentiste"}', '', 'refusé (23514)'],
     ['P', 'Règle inchangée : sans catégorie', '#R x|{"precision":"ostéopathe"}', '', 'refusé (23514)'],
-    ['P', 'Règle inchangée : notes de 1001 caractères', '#R x|{"categorie":"pmi","notes":"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"}', '', 'refusé (23514)'],
-    ['P', 'Règle inchangée : notes de 1000 caractères', '#R x|{"categorie":"pmi","notes":"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"}', '', 'accepté'],
+    ['P', 'Règle inchangée : notes de 1001 caractères', '#R x|{"categorie":"pmi","notes":"{n1001}"}', '', 'refusé (23514)'],
+    ['P', 'Règle inchangée : notes de 1000 caractères', '#R x|{"categorie":"pmi","notes":"{n1000}"}', '', 'accepté'],
     ['P', 'Règle inchangée : temperature {"celsius":38.5}', '#E temperature|{"celsius":38.5}', '', 'accepté'],
     ['P', 'Règle inchangée : temperature {"celsius":46}', '#E temperature|{"celsius":46}', '', 'refusé (23514)'],
     ['P', 'Règle inchangée : temperature {}', '#E temperature|{}', '', 'refusé (23514)'],
@@ -323,6 +324,9 @@ grant execute on function public.calendrier_rdv(text) to service_role;
     out := out || E'\n' || i || ' | ' || t[2] || ' | ' || coalesce(res, 'null') || case when res = t[5] then ' | OK' else ' | ÉCART, attendu : ' || t[5] end;
   end loop;
 
+  -- Empreintes de ce qui est installé (sans commentaires ni blancs) : les mêmes que sur la copie locale.
+  out := out || E'\n' || 'EMPREINTES : ' || (select string_agg(left(md5(regexp_replace(regexp_replace(prosrc, '--[^\n]*', '', 'g'), '\s+', '', 'g')), 12), ' ' order by proname) from pg_proc where pronamespace in ('public'::regnamespace, 'private'::regnamespace) and proname in ('calendrier_rdv', 'push_dues', 'rdv_titre'))
+    || ' ' || (select left(md5(pg_get_constraintdef(oid)), 12) from pg_constraint where conname = 'events_sante_check');
   out := out || E'\n' || 'TESTS : ' || i || ' · ÉCARTS : ' || ecarts;
   raise exception '%', out using errcode = 'P0001';  -- annule TOUT
 end;

@@ -179,8 +179,9 @@ test('garde : note le sien ; RDV passé dans la Journée, l\'impression et l\'ex
   await p.click('[data-testid=reg-impression]');
   await waitText(p, '[data-testid=impr-rdv]', /kiné · /);
   await waitText(p, '[data-testid=impr-rdv]', /À venir · rendez-vous/);
-  await p.click('[data-testid=screen-back] >> nth=-1');
-  await p.evaluate(() => { navigator.canShare = undefined; });
+  await back(p);
+  await p.click('[data-testid=open-reglages]');
+  await p.evaluate(() => Object.defineProperty(navigator, 'canShare', { value: undefined, configurable: true }));
   const [download] = await Promise.all([p.waitForEvent('download'), p.click('[data-testid=reg-export]')]);
   const { saisies } = JSON.parse(readFileSync(await download.path(), 'utf8'));
   assert.deepEqual(saisies.filter((e) => e.type === 'rdv').map((e) => e.data.precision ?? null).sort(), [null, 'rendez-vous kiné'].sort());

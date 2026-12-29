@@ -412,7 +412,7 @@ async function openEdit(ctx, event) {
       break;
     case 'rdv':
       rdvWhat = rdvFields(d, 'edit-rdv');
-      fields.push(rdvWhat.el);
+      fields.push(...rdvWhat.els);
       rdvNotes = h('textarea', { class: 'input textarea', rows: '3', maxlength: '1000', 'aria-label': 'Notes', 'data-testid': 'edit-rdv-notes' });
       rdvNotes.value = d.notes || '';
       fields.push(h('div', { class: 'field' }, h('p', { class: 'field-label' }, 'Notes'), rdvNotes));

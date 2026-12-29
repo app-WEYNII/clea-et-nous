@@ -1824,12 +1824,12 @@ button.reply-quote { text-decoration: underline; text-decoration-color: var(--li
 .agenda-hint { font-size: 13px; opacity: 0.8; }
 /* S'abonner | Copier le lien : deux boutons de même taille, côte à côte */
 .agenda-paire { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.agenda-paire .agenda-opt { flex-direction: column; justify-content: center; gap: 8px; padding: 14px 8px; text-align: center; }
+.agenda-paire .agenda-opt { flex-direction: column; justify-content: center; gap: 8px; padding: 10px 8px; text-align: center; }
 .agenda-paire .agenda-txt { align-items: center; }
 .abo-etapes { padding: 2px 0; font-size: 15px; color: var(--ink); }
 .abo-etapes-titre { margin: 0 0 4px; font-weight: 700; }
-.abo-etapes ol { display: flex; flex-direction: column; gap: 4px; margin: 0; padding-left: 22px; }
-.abo-notes { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 4px; padding-left: 18px; font-size: 14px; color: var(--ink-2); }
+.abo-etapes ol { display: flex; flex-direction: column; gap: 2px; margin: 0; padding-left: 22px; }
+.abo-notes { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 4px; padding-left: 18px; font-size: 14px; color: var(--ink-2); }
 
 /* Écran Santé */
 .sante { display: flex; flex-direction: column; gap: 14px; }
