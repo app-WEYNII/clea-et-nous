@@ -1,21 +1,23 @@
 // Clea & Nous — croissance (V2, bloc B) : pesées et mesures, courbes SVG faites main.
 // Poids en kilos à la virgule (stocké en grammes), taille et périmètre crânien en cm.
-// Aucune courbe de référence, aucun commentaire médical : les mesures de Cléa, telles quelles.
+// Les mesures de Cléa sur les repères de l'OMS (js/oms-filles.js, chargé à l'ouverture seulement) :
+// une place (« entre −1 et M »), jamais une alerte ni un conseil.
 // Droits (appliqués par le serveur, inchangés) : chacun saisit ; la garde ne modifie que
 // ses propres mesures (sur celles des autres : le commentaire seulement).
 
 import { h, authorName } from './dom.js';
-import { icon } from './icons.js';
 import { openSheet } from './sheet.js';
 import { openScreen } from './screen.js';
-import { record } from './entries.js';
+import { record, segmented } from './entries.js';
+import { babyName } from './sommeil.js';
 import { openEventEdit } from './historique.js';
-import { lineChart } from './charts.js';
+import { growthCurve } from './charts.js';
 import * as sync from '../sync.js';
 import * as store from '../store.js';
 import {
   toMs, parisParts, parisWallToMs, sameParisDay, parseKg, parseCm, weightError, lengthError, headError,
   kgInput, GROWTH, growthSeries, growthSummary, growthGain, formatGain, formatGrowth, describeGrowth, ageAt,
+  ageParts, growthChart, growthPeriodFor, GROWTH_PERIODS, omsPlace,
 } from '../calc.js';
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -119,60 +121,107 @@ function sourceLine(ctx, point, now) {
 export function growthRows(ctx, events, now) {
   return growthSummary(events, babyOf(ctx), now).filter((g) => g.last).map((g) => h('li', {
     class: 'sante-row', 'data-testid': `croissance-${g.kind}`,
-  }, h('button', { type: 'button', class: 'sante-btn', onclick: () => openCroissance(ctx) },
+  }, h('button', { type: 'button', class: 'sante-btn', onclick: () => openCroissance(ctx, { kind: g.kind }) },
     h('span', { class: 'sante-text' }, `${GROWTH[g.kind].label} ${formatGrowth(g.kind, g.last.value)}`),
     h('span', { class: 'sante-sub' }, [g.gain ? formatGain(g.kind, g.gain) : null, sourceLine(ctx, g.last, now)].filter(Boolean).join(' · ')))));
 }
 
-/** Écran Croissance : dernière valeur et écart pour chaque mesure, sa courbe, puis la liste des mesures. */
-export function openCroissance(ctx) {
+/** Écran Croissance, ouvert sur une mesure (le poids par défaut). */
+export function openCroissance(ctx, { kind } = {}) {
   const screen = openScreen({ id: 'croissance', title: 'Croissance', onClose: () => stop() });
-  const stop = sync.onChange(render);
-  const content = h('div', { class: 'croissance' });
-  screen.body.append(
-    h('button', { type: 'button', class: 'btn btn-primary btn-wide', 'data-testid': 'croissance-ajouter', onclick: () => openMeasure(ctx) },
-      icon('balance', 20), ' Nouvelle pesée / mesure'),
-    content);
+  const view = growthView(ctx, { kind });
+  const stop = sync.onChange(view.draw);
+  screen.body.append(view.el);
+  view.draw();
+  return screen;
+}
 
-  async function render() {
+/**
+ * Les courbes de croissance : écran Croissance et onglet de Stats. Une mesure à la fois, sur les repères
+ * de l'OMS ; un tap sur un point donne sa valeur, sa date, l'âge et sa place. Ni alerte, ni couleur de
+ * jugement, ni conseil.
+ * @returns {{ el: HTMLElement, draw: () => Promise<void> }}
+ */
+export function growthView(ctx, { kind = 'poids' } = {}) {
+  let period = null;  // null : choisie selon son âge
+  let chosen = null;  // instant de la mesure touchée ; null : la dernière
+  let all = false;    // toutes les mesures, ou les 3 dernières
+  let turn = 0;
+  const tabs = segmented('Mesure', Object.entries(GROWTH).map(([k, g]) => [k, g.label]), kind, (k) => { kind = k; chosen = null; all = false; draw(); }, 'croissance-onglet');
+  tabs.classList.add('screen-tabs');
+  tabs.firstChild.classList.add('sr-only');
+  const content = h('div', { class: 'croissance-corps' });
+
+  async function draw() {
+    const mine = ++turn;
+    const [oms, rows] = await Promise.all([import('../oms-filles.js'), store.listEvents(ctx.householdId)]);
+    if (mine !== turn) return; // un tap plus récent a déjà redessiné
     const now = Date.now();
-    const events = (await store.listEvents(ctx.householdId)).filter((e) => !e.deleted_at);
+    const events = rows.filter((e) => !e.deleted_at);
     const birth = birthMs(ctx);
-    const cards = growthSummary(events, babyOf(ctx), now).map((g) => {
-      const points = g.series.map((p) => ({
-        ms: p.ms, value: p.value, when: p.birth ? 'naissance' : dateLabel(p.ms, now), age: p.birth ? null : ageAt(birth, p.ms),
-      }));
-      return h('section', { class: 'card card-chart', 'data-testid': `croissance-carte-${g.kind}` },
-        h('span', { class: 'card-label' }, GROWTH[g.kind].label),
-        g.last
-          ? h('p', { class: 'growth-big', 'data-testid': `croissance-${g.kind}-valeur` }, formatGrowth(g.kind, g.last.value))
-          : null,
-        g.last
-          ? h('p', { class: 'card-detail', 'data-testid': `croissance-${g.kind}-detail` },
-            [g.gain ? `${formatGain(g.kind, g.gain)} depuis la précédente` : null, sourceLine(ctx, g.last, now)].filter(Boolean).join(' · '))
-          : null,
-        lineChart({
-          points, format: (v) => formatGrowth(g.kind, v), title: `${GROWTH[g.kind].label} au fil du temps`,
-          testid: `courbe-${g.kind}`, empty: 'Aucune mesure pour l\'instant.',
-        }));
-    });
+    content.replaceChildren(
+      birth == null || birth > now
+        ? h('p', { class: 'card card-detail', 'data-testid': 'croissance-sans-naissance' }, `La courbe a besoin de la date de naissance de ${babyName(ctx)} (Réglages).`)
+        : curveCard(oms.OMS_FILLES, events, birth, now),
+      h('p', { class: 'growth-note', 'data-testid': 'croissance-note' }, "Repères de l'OMS, différents de ceux du carnet. Seul un médecin peut dire si la courbe est bonne."),
+      measureList(events, birth, now),
+      h('button', { type: 'button', class: 'btn btn-ink btn-wide', 'data-testid': 'croissance-ajouter', onclick: () => openMeasure(ctx) }, 'Nouvelle mesure'));
+  }
 
-    const list = events.filter((e) => e.type === 'croissance' && toMs(e.started_at) <= now)
+  function curveCard(table, events, birth, now) {
+    const name = GROWTH[kind].label;
+    const series = growthSeries(events, babyOf(ctx), kind, now);
+    const shownPeriod = period || growthPeriodFor(ageParts(birth, now)?.days);
+    const chart = growthChart(series, birth, table, kind, shownPeriod);
+    const { points } = chart;
+    const at = points.findIndex((p) => p.ms === chosen);
+    const selected = at < 0 ? points.length - 1 : at;
+    const p = points[selected] || series[series.length - 1] || null;
+    const gain = p ? growthGain(series.slice(0, series.findIndex((q) => q.ms === p.ms && q.event === p.event) + 1)) : null;
+    const by = p?.event ? authorName(ctx, p.event) : '';
+    const line = (parts) => parts.filter(Boolean).join(' · ');
+    return h('section', { class: 'card card-chart', 'data-testid': `croissance-carte-${kind}` },
+      h('div', { class: 'growth-read' },
+        h('p', { class: 'growth-big', 'data-testid': `croissance-${kind}-valeur` }, p ? formatGrowth(kind, p.value) : '—'),
+        h('p', { class: 'card-detail', 'data-testid': `croissance-${kind}-place` }, p ? line([p.place, gain && formatGain(kind, gain)]) : "Aucune mesure pour l'instant."),
+        h('p', { class: 'card-detail', 'data-testid': `croissance-${kind}-detail` },
+          p ? line([dateLabel(p.ms, now), ageAt(birth, p.ms), p.birth ? `fiche de ${babyName(ctx)}` : by && `par ${by}`]) : '')),
+      periodChoice(shownPeriod),
+      growthCurve({
+        chart, selected, title: `${name} selon l'âge, avec les repères de l'OMS pour les filles`, testid: `courbe-${kind}`,
+        axis: (v) => String(kind === 'poids' ? v / 1000 : v).replace('.', ','),
+        rows: series.map((q) => [dateLabel(q.ms, now), ageAt(birth, q.ms), formatGrowth(kind, q.value), omsPlace(table, kind, ageParts(birth, q.ms)?.days, q.value) || '']),
+        onSelect: (i) => { chosen = points[i].ms; draw(); },
+      }),
+      h('div', { class: 'chart-legend growth-legend' },
+        h('span', { class: 'chart-legend-item' }, h('span', { class: 'growth-key', 'aria-hidden': 'true' }), `Mesures (${GROWTH[kind].unit})`),
+        h('span', { class: 'chart-legend-item' }, h('span', { class: 'growth-key growth-key-oms', 'aria-hidden': 'true' }), 'M : médiane des filles')));
+  }
+
+  function periodChoice(value) {
+    const el = segmented('Période', GROWTH_PERIODS.map((q) => [q.id, q.label]), value, (id) => { period = id; draw(); }, 'croissance-periode');
+    el.firstChild.classList.add('sr-only');
+    return el;
+  }
+
+  /** Les mesures de l'onglet, de la plus récente à la plus ancienne ; un tap ouvre la modification. */
+  function measureList(events, birth, now) {
+    const list = events.filter((e) => e.type === 'croissance' && e.data?.[GROWTH[kind].key] != null && toMs(e.started_at) <= now)
       .sort((a, b) => toMs(b.started_at) - toMs(a.started_at))
       .map((e) => {
         const by = authorName(ctx, e);
         return h('li', { class: 'sante-row', 'data-testid': 'croissance-mesure', 'data-id': e.id },
           h('button', { type: 'button', class: 'sante-btn', onclick: () => openEventEdit(ctx, e) },
-            h('span', { class: 'sante-text' }, describeGrowth(e.data)),
+            h('span', { class: 'sante-text' }, formatGrowth(kind, e.data[GROWTH[kind].key])),
             h('span', { class: 'sante-sub' }, [dateLabel(toMs(e.started_at), now), ageAt(birth, toMs(e.started_at)), by ? `par ${by}` : null].filter(Boolean).join(' · '))));
       });
-
-    content.replaceChildren(
-      ...cards,
-      h('section', { class: 'card card-list', 'data-testid': 'croissance-liste' },
-        h('h3', { class: 'card-title' }, 'Mesures'),
-        h('ul', { class: 'sante-list' }, ...(list.length ? list : [h('li', { class: 'sante-empty' }, 'Aucune mesure pour l\'instant.')]))));
+    return h('section', { class: 'card card-list', 'data-testid': 'croissance-liste' },
+      h('h3', { class: 'card-title' }, 'Mesures'),
+      h('ul', { class: 'sante-list' }, ...(list.length ? list.slice(0, all ? list.length : 3) : [h('li', { class: 'sante-empty' }, "Aucune mesure pour l'instant.")])),
+      list.length > 3 && !all
+        ? h('button', { type: 'button', class: 'btn btn-neutral btn-wide', 'data-testid': 'croissance-toutes', onclick: () => { all = true; draw(); } }, `Voir les ${list.length} mesures`)
+        : null);
   }
-  render();
-  return screen;
+
+  return { el: h('div', { class: 'croissance' }, tabs, content), draw };
 }

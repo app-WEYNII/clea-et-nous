@@ -1,7 +1,7 @@
 // Clea & Nous — « Sommeil en cours : elle est réveillée ? » après une saisie pendant un sommeil.
 // A : parent (iPhone 13) ; G : garde (Pixel 7). Foyer « TEST e2e » uniquement.
-// Toast de 10 s ; sans réponse, la question reste dans le bandeau du téléphone qui a fait la
-// saisie, jusqu'à une réponse ou la fin du sommeil.
+// Toast de 10 s ; sans réponse, la question prend la place de la ligne de sommeil sur le téléphone
+// qui a fait la saisie, jusqu'à une réponse ou la fin du sommeil.
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -92,7 +92,8 @@ test('sans réponse : la question reste dans le bandeau de CE téléphone ; « O
   // Le toast se ferme seul au bout de 10 s : la question passe dans le bandeau.
   await A.page.waitForSelector('[data-testid=toast]', { state: 'detached', timeout: 15_000 });
   await A.page.waitForSelector(`${PROMPT}:not([hidden])`);
-  assert.match(await A.page.textContent(PROMPT), /Saisie à \d{1,2}:\d{2} : réveillée \?/);
+  assert.match(await A.page.textContent(PROMPT), /Elle est réveillée \?saisie à \d{1,2}:\d{2}/);
+  assert.equal(await A.page.isVisible('[data-testid=sleep-waking]'), false, 'à la place de la ligne, pas en plus');
   assert.equal(await promptVisible(G.page), 0, 'invisible sur les autres téléphones');
   await checkLayout(A.page, 'bandeau avec question (iPhone 13, jour)');
   await A.page.screenshot({ path: `${SHOTS}iphone-13-jour-bandeau-question.png`, animations: 'disabled' });
@@ -104,6 +105,8 @@ test('sans réponse : la question reste dans le bandeau de CE téléphone ; « O
   await A.page.click('[data-testid=sleep-prompt-yes]');
   await waitBannerState(A.page, 'reveillee');
   await A.page.waitForSelector(`${PROMPT}[hidden]`, { state: 'attached' });
+  assert.equal((await A.page.textContent('[data-testid=sleep-waking]')).trim(), 'Rendormie');
+  assert.equal(await A.page.isVisible('[data-testid=sleep-waking]'), true, 'la ligne est revenue');
   const [couche] = await untilServer(`id=eq.${coucheId}&select=started_at`, (r) => r.length === 1);
   const [w] = await untilServer(`type=eq.reveil&data->>cible=eq.${sleepId}&ended_at=is.null&deleted_at=is.null&select=started_at`, (r) => r.length === 1);
   assert.equal(Date.parse(w.started_at), Date.parse(couche.started_at));
@@ -152,7 +155,7 @@ test('question en attente : disparaît à la fin du sommeil ; annuler la saisie 
   await recordPipi(A.page);
   await A.page.waitForSelector('[data-testid=toast]', { state: 'detached', timeout: 15_000 });
   await A.page.waitForSelector(`${PROMPT}:not([hidden])`);
-  await G.page.click('[data-testid=sleep-stop]'); // la garde termine le sommeil
+  await G.page.click('[data-testid=action-dodo]'); // « Fin dodo » : la garde termine le sommeil
   await A.page.waitForSelector(BANNER, { state: 'detached', timeout: TIMEOUT });
   assert.equal(await A.page.evaluate(() => localStorage.getItem('clea-et-nous-wake-prompt')), null);
   await G.page.evaluate(() => localStorage.removeItem('clea-et-nous-theme'));

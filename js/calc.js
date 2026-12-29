@@ -516,7 +516,7 @@ export function suggestsAwake(e) {
  * sommeil concerné, ou null. Oui si : un sommeil est en cours, atMs tombe pendant ce
  * sommeil (ni avant l'endormissement, ni dans le futur), aucun réveil n'est ouvert, et
  * aucun réveil noté ne couvre atMs ni ne commence après (elle a déjà été vue réveillée).
- * sleepId : ne regarder que ce sommeil (question en attente dans le bandeau).
+ * sleepId : ne regarder que ce sommeil (question en attente dans le bloc du bas).
  */
 export function wakingPrompt(events, atMs, nowMs, sleepId = null) {
   const sleep = sleepId
@@ -530,7 +530,7 @@ export function wakingPrompt(events, atMs, nowMs, sleepId = null) {
 }
 
 /**
- * Question restée sans réponse (bandeau du téléphone qui a fait la saisie) : toujours
+ * Question restée sans réponse (sur le téléphone qui a fait la saisie) : toujours
  * d'actualité ? prompt = { sleepId, eventId }. Suit l'heure de la saisie si elle a été
  * modifiée ; disparaît si la saisie est annulée, si le sommeil se termine, ou si un réveil
  * a été noté entre-temps (ici ou ailleurs). Renvoie { sleep, atMs } ou null.
@@ -1559,6 +1559,39 @@ export function parseTarget(text) {
   return m ? { kind: m[1], id: m[2] } : null;
 }
 
+/** Prochain créneau d'un rappel, strictement après nowMs : aujourd'hui, sinon le premier de demain (Paris). */
+export function nextSlotMs(reminder, nowMs) {
+  const slots = reminderSlots(reminder);
+  const today = parisDay(nowMs);
+  for (const day of [today, addDays(today, 1)]) {
+    for (const slot of slots.length ? slots : ['00:00']) {
+      const [h, mi] = slot.split(':').map(Number);
+      const ms = parisWallToMs(day.y, day.mo, day.d, h, mi);
+      if (ms > nowMs) return ms;
+    }
+  }
+  return dayBounds(addDays(today, 1)).end;
+}
+
+/** « Pas encore » touché à atMs : la ligne reste repliée jusqu'au créneau suivant du rappel. */
+export const laterHides = (reminder, atMs, nowMs) =>
+  Number.isFinite(atMs) && atMs <= nowMs && nowMs < nextSlotMs(reminder, atMs);
+
+/**
+ * La ligne de rappel de l'accueil : une seule, même si plusieurs rappels sont dus.
+ * @param {object[]} due dueReminders()
+ * @param {Object<string, number>} later rappels repliés sur ce téléphone : { [id]: instant du tap }
+ * @param {string|null} frontId rappel redemandé : il passe devant
+ * @returns {{ shown: object|null, waiting: object[] }} shown : la ligne ; waiting : ceux de la
+ *   pastille, en commençant par celui qu'un tap doit montrer
+ */
+export function reminderLine(due, later, frontId, nowMs) {
+  const open = due.filter((st) => !laterHides(st.reminder, later[st.reminder.id], nowMs));
+  const shown = open.find((st) => st.reminder.id === frontId) || open[0] || null;
+  const at = due.indexOf(shown); // −1 : aucune ligne, la pastille commence par le premier
+  return { shown, waiting: [...due.slice(at + 1), ...due.slice(0, Math.max(at, 0))] };
+}
+
 /** « Pas aujourd'hui » de ce rappel pour le jour de Paris de nowMs, ou null. */
 export function skipOfDay(events, reminderId, nowMs) {
   return events.find((e) => e.type === 'rappel_saute' && !e.deleted_at && e.data?.reminder_id === reminderId
@@ -1569,7 +1602,7 @@ export function skipOfDay(events, reminderId, nowMs) {
  * État d'un rappel aujourd'hui (jour de Paris) :
  * - 'donne' : au moins une prise aujourd'hui (takes) ;
  * - 'saute' : « Pas aujourd'hui » noté (skip) ;
- * - 'du' : heure passée, rien de noté → bandeau ;
+ * - 'du' : heure passée, rien de noté → ligne de rappel ;
  * - 'a-venir' : heure pas encore passée.
  */
 export function reminderStatus(reminder, events, nowMs) {
@@ -1581,7 +1614,7 @@ export function reminderStatus(reminder, events, nowMs) {
   return { reminder, state, dueMs, takes, skip };
 }
 
-/** Rappels dont le bandeau s'affiche maintenant (heure passée, ni donné, ni « pas aujourd'hui »). */
+/** Rappels à donner maintenant (heure passée, ni donné, ni « pas aujourd'hui »). */
 export function dueReminders(reminders, events, nowMs, babyId = null) {
   return activeReminders(reminders, babyId)
     .map((r) => reminderStatus(r, events, nowMs))
@@ -1664,32 +1697,35 @@ export function formatRdvWhen(ms, nowMs) {
 const weekdayShortFmt = new Intl.DateTimeFormat('fr-FR', { timeZone: TZ, weekday: 'short' });
 const dayMonthShortFmt = new Intl.DateTimeFormat('fr-FR', { timeZone: TZ, day: 'numeric', month: 'short' });
 
-/** RDV à venir, en court (une case de la carte Santé) : « auj. 10:30 », « demain 10:30 », « lun. 10:30 », « 30 déc. 17:15 ». */
-export function formatRdvShort(ms, nowMs) {
-  if (ms <= nowMs) return formatWhen(ms, nowMs);
+/**
+ * RDV à venir en deux lignes courtes (une case de la carte Santé, 95 px sur un écran de 375) :
+ * « 13:00 / aujourd'hui », « 13:00 / demain », « sam. 13:00 / dans 4 jours », « 30 déc. / à 17:15 ».
+ */
+export function rdvCell(ms, nowMs) {
   const diff = dayNumber(ms) - dayNumber(nowMs);
   const clock = formatClock(ms);
-  if (diff === 0) return `auj. ${clock}`;
-  if (diff === 1) return `demain ${clock}`;
-  if (diff < 7) return `${weekdayShortFmt.format(new Date(ms))} ${clock}`;
-  return `${dayMonthShortFmt.format(new Date(ms))} ${clock}`;
+  if (diff >= 7) return { v: dayMonthShortFmt.format(new Date(ms)), s: `à ${clock}` };
+  return { v: diff < 2 ? clock : `${weekdayShortFmt.format(new Date(ms))} ${clock}`, s: daysUntilLabel(ms, nowMs) };
 }
 
 /** Catégorie de RDV en titre : « Pédiatre », « PMI », « Vaccin », « RDV » (autre). */
 export const RDV_TITLE = { pediatre: 'Pédiatre', pmi: 'PMI', vaccin: 'Vaccin', autre: 'RDV' };
 
 /**
- * Carte Santé de l'accueil (bloc D2) : dernière température des 24 h, médicament du jour,
- * prochain RDV (sans limite de date). Données brutes ; healthCardText les met en mots.
+ * Carte Santé de l'accueil (bloc D2, v34) : dernière température des 24 h ou, sans elle, dernier
+ * poids ; médicament du jour ; prochain RDV (sans limite de date). Données brutes ; healthCardText
+ * les met en mots.
  * med.kind :
  * - 'double' : un médicament pris 2 fois ou plus aujourd'hui (prioritaire : couleur d'alerte) ;
  * - 'rappel' : un seul rappel actif (state : donne, saute, du, a-venir) ;
  * - 'rappels' : plusieurs rappels actifs (done / total, premier restant) ;
  * - 'prise' : pas de rappel, dernière prise des 24 h ; 'aucun' : rien.
  */
-export function healthCard(events, reminders, nowMs, babyId = null) {
+export function healthCard(events, reminders, nowMs, baby = null) {
+  const babyId = baby?.id ?? null;
   const live = events.filter((e) => !e.deleted_at && (!babyId || !e.baby_id || e.baby_id === babyId));
   const temp = lastTemperature(live, nowMs);
+  const poids = temp ? null : growthSeries(live, baby, 'poids', nowMs).at(-1) || null;
   const rdv = upcomingRdvs(live, nowMs)[0] || null;
 
   const active = activeReminders(reminders, babyId);
@@ -1700,27 +1736,38 @@ export function healthCard(events, reminders, nowMs, babyId = null) {
     med = { kind: 'double', nom: double.nom, count: double.today };
   } else if (active.length === 1) {
     const st = reminderStatus(active[0], live, nowMs);
-    med = { kind: 'rappel', nom: active[0].label, state: st.state, dueMs: st.dueMs, take: st.takes.at(-1) || null, skip: st.skip };
+    const nextMs = nextSlotMs(active[0], nowMs); // le créneau d'aujourd'hui où la ligne et la notification reviennent
+    med = {
+      kind: 'rappel', nom: active[0].label, state: st.state, nextMs: sameParisDay(nextMs, nowMs) ? nextMs : null,
+      take: st.takes.at(-1) || null, skip: st.skip,
+    };
   } else if (active.length > 1) {
     const sts = active.map((r) => reminderStatus(r, live, nowMs));
     const left = sts.filter((s) => s.state === 'du' || s.state === 'a-venir');
-    med = { kind: 'rappels', done: sts.length - left.length, total: sts.length, next: left[0]?.reminder.label || null };
+    med = {
+      kind: 'rappels', done: sts.length - left.length, total: sts.length, next: left[0]?.reminder.label || null,
+      due: sts.some((s) => s.state === 'du'),
+    };
   } else {
     const g = groups.find((x) => !x.reminder && x.last);
     med = g ? { kind: 'prise', nom: g.nom, take: g.last } : { kind: 'aucun' };
   }
-  return { temp, med, rdv };
+  return { temp, poids, med, rdv };
 }
 
 /**
- * Textes des trois cases de la carte Santé : { k (libellé), v (valeur), s (détail), alert, ok }.
+ * Textes des trois cases de la carte Santé : { k (libellé), v (valeur), s (détail), alert, ok, due }.
+ * La première est « temp » ou, sans température de moins de 24 h, « poids » (l'autre est null).
  * nameOf(e) : nom affiché de l'auteur d'une saisie (« Maman »), ou ''.
  */
 export function healthCardText(card, nowMs, nameOf = () => '') {
   const by = (e) => { const n = nameOf(e); return n ? ` · ${n}` : ''; };
   const temp = card.temp
     ? { k: 'Température', v: formatCelsius(card.temp.data?.celsius), s: formatWhen(toMs(card.temp.started_at), nowMs), alert: isFever(card.temp.data?.celsius) }
-    : { k: 'Température', v: '—', s: 'rien en 24 h' };
+    : null;
+  const poids = card.temp ? null : card.poids
+    ? { k: 'Poids', v: formatKg(card.poids.value), s: 'voir la courbe' }
+    : { k: 'Poids', v: '—', s: 'pas encore noté' };
 
   const m = card.med;
   let med;
@@ -1729,19 +1776,19 @@ export function healthCardText(card, nowMs, nameOf = () => '') {
     case 'rappel':
       if (m.state === 'donne') med = { k: m.nom, v: 'Donnée ✓', s: `${formatClock(toMs(m.take.started_at))}${by(m.take)}`, ok: true };
       else if (m.state === 'saute') med = { k: m.nom, v: "Pas aujourd'hui", s: nameOf(m.skip) ? `par ${nameOf(m.skip)}` : '' };
-      else med = { k: m.nom, v: 'À donner', s: `rappel à ${formatClock(m.dueMs)}` };
+      else med = { k: m.nom, v: 'À donner', s: m.nextMs ? `rappel à ${formatClock(m.nextMs)}` : 'pas encore notée', due: m.state === 'du' };
       break;
     case 'rappels':
-      med = { k: 'Rappels', v: `${m.done}/${m.total} faits`, s: m.next ? `${m.next} à donner` : 'tout est fait', ok: !m.next };
+      med = { k: 'Rappels', v: `${m.done}/${m.total} faits`, s: m.next ? `${m.next} à donner` : 'tout est fait', ok: !m.next, due: m.due };
       break;
     case 'prise': med = { k: 'Médicament', v: m.nom, s: `${formatClock(toMs(m.take.started_at))}${by(m.take)}` }; break;
     default: med = { k: 'Médicament', v: '—', s: 'rien en 24 h' };
   }
 
   const rdv = card.rdv
-    ? { k: 'Prochain RDV', v: RDV_TITLE[card.rdv.data?.categorie] || 'RDV', s: formatRdvShort(toMs(card.rdv.started_at), nowMs) }
+    ? { k: 'Prochain RDV', ...rdvCell(toMs(card.rdv.started_at), nowMs) }
     : { k: 'Prochain RDV', v: '—', s: 'aucun prévu' };
-  return { temp, med, rdv };
+  return { temp, poids, med, rdv };
 }
 
 /** Dernier soin de ce genre (bain, cordon, ongles), déjà passé, ou null. */
@@ -1860,9 +1907,106 @@ export function formatGain(kind, gain) {
   const sign = gain.delta > 0 ? '+' : gain.delta < 0 ? '−' : '±';
   const abs = Math.abs(gain.delta);
   const amount = kind === 'poids'
-    ? `${sign}${Math.round(abs)}${NBSP}g`
+    ? `${sign}${String(Math.round(abs)).replace(/(?=\d{3}$)\B/, NBSP)}${NBSP}g`
     : `${sign}${String(Math.round(abs * 10) / 10).replace('.', ',')}${NBSP}cm`;
   return `${amount} ${gain.days > 0 ? `en ${gain.days}${NBSP}j` : 'le même jour'}`;
+}
+
+// ---------- repères de l'OMS (v35) ----------
+// Les tables sont dans js/oms-filles.js (produit par outils/oms.mjs), passées en argument : elles ne
+// sont chargées qu'avec l'écran Croissance.
+
+/** Lignes des repères, de la plus basse à la plus haute. */
+export const OMS_LINES = ['-2', '-1', 'M', '+1', '+2'];
+/** « −2 » avec le vrai signe moins ; « M », « +1 » tels quels. */
+export const omsLineName = (line) => line.replace('-', '−');
+
+/** Périodes de la courbe ; days : dernier jour (mois de l'OMS : 30,4375 jours). */
+export const GROWTH_PERIODS = [
+  { id: '3', label: '3\u00a0mois', days: 91, minor: 0.25, major: 1, named: 1 },
+  { id: '6', label: '6\u00a0mois', days: 183, minor: 0.5, major: 1, named: 2 },
+  { id: '12', label: '1\u00a0an', days: 365, minor: 1, major: 3, named: 3 },
+  { id: '24', label: '2\u00a0ans', days: 730, minor: 1, major: 6, named: 6 },
+];
+const OMS_MONTH = 30.4375;
+
+/** Période choisie selon l'âge : la plus courte qui le contient ; 2 ans au-delà. */
+export const growthPeriodFor = (ageDays) =>
+  (GROWTH_PERIODS.find((p) => (ageDays ?? 0) <= p.days) || GROWTH_PERIODS.at(-1)).id;
+
+/** Valeurs des lignes un jour donné, dans l'unité de la saisie (g ou cm) ; null hors de la table. */
+export function omsAt(table, kind, day) {
+  const lines = table[kind];
+  if (!Number.isInteger(day) || day < 0 || day >= lines.M.length) return null;
+  const k = kind === 'poids' ? 1 : 1000;
+  return Object.fromEntries(OMS_LINES.map((l) => [l, lines[l][day] / k]));
+}
+
+/**
+ * Place d'une mesure parmi les repères de son jour : « entre −1 et M », « sur M », « sous −2 »,
+ * « au-dessus de +2 ». Un constat, jamais un jugement. « sur » : la même valeur, à la précision de
+ * la saisie (1 g ; 0,1 cm). null hors de la table (après 2 ans).
+ */
+export function omsPlace(table, kind, day, value) {
+  const at = omsAt(table, kind, day);
+  if (!at) return null;
+  const same = kind === 'poids' ? 0.5 : 0.05;
+  const on = OMS_LINES.find((l) => Math.abs(at[l] - value) < same);
+  if (on) return `sur ${omsLineName(on)}`;
+  const above = OMS_LINES.findIndex((l) => value < at[l]);
+  if (above === 0) return 'sous −2';
+  if (above < 0) return 'au-dessus de +2';
+  return `entre ${omsLineName(OMS_LINES[above - 1])} et ${omsLineName(OMS_LINES[above])}`;
+}
+
+/** Axe vertical : bornes sur le quadrillage, traits fins et traits chiffrés (4 à 8 chiffres environ). */
+export function growthAxis(kind, min, max) {
+  const steps = kind === 'poids' ? [[1000, 500], [2000, 1000], [5000, 1000]] : [[1, 0.5], [2, 1], [5, 1], [10, 5]];
+  const [major, minor] = steps.find(([step]) => (max - min) / step <= 7) || steps[steps.length - 1];
+  const lo = Math.floor(min / minor) * minor;
+  const hi = Math.ceil(max / minor) * minor;
+  const grid = [];
+  for (let k = 0; lo + k * minor <= hi + 1e-9; k++) {
+    const v = lo + k * minor;
+    grid.push({ v, major: Math.abs(v / major - Math.round(v / major)) < 1e-9 });
+  }
+  return { lo, hi, grid };
+}
+
+/**
+ * Tout ce qu'il faut pour dessiner une courbe : lignes de l'OMS, mesures à leur âge, quadrillage.
+ * @param {{ ms, value, event, birth }[]} series growthSeries()
+ * @param {string} periodId GROWTH_PERIODS
+ * @returns {{ days: number, lines: Object<string, {day, v}[]>, points: object[], y: object, x: object[] }}
+ *   points : mesures de la période, avec day et place
+ */
+export function growthChart(series, birthMs, table, kind, periodId) {
+  const period = GROWTH_PERIODS.find((p) => p.id === periodId);
+  const { days } = period;
+  const step = Math.max(1, Math.floor(days / 120)); // un point tous les 3 à 6 px suffit à une ligne lisse
+  const sampled = [];
+  for (let d = 0; d < days; d += step) sampled.push(d);
+  sampled.push(days);
+  const rows = sampled.map((day) => ({ day, at: omsAt(table, kind, day) }));
+  const lines = Object.fromEntries(OMS_LINES.map((l) => [l, rows.map((r) => ({ day: r.day, v: r.at[l] }))]));
+
+  const points = series.map((p) => ({ ...p, day: ageParts(birthMs, p.ms)?.days }))
+    .filter((p) => p.day <= days)
+    .map((p) => ({ ...p, place: omsPlace(table, kind, p.day, p.value) }));
+
+  const values = [...lines['-2'], ...lines['+2']].map((p) => p.v).concat(points.map((p) => p.value));
+  const y = growthAxis(kind, Math.min(...values), Math.max(...values));
+  const x = [];
+  for (let k = 0; k * period.minor * OMS_MONTH <= days + 1; k++) {
+    const months = k * period.minor;
+    x.push({
+      day: Math.min(days, months * OMS_MONTH),
+      major: Number.isInteger(months / period.major),
+      name: !Number.isInteger(months / period.named) ? null : months === 0 ? 'naissance'
+        : months % 12 ? `${months}${NBSP}mois` : plural(months / 12, 'an'),
+    });
+  }
+  return { days, lines, points, y, x };
 }
 
 /**

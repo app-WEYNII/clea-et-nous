@@ -90,8 +90,12 @@ test('bandeau : compteur calculé depuis l\'heure enregistrée, identique partou
   await G.page.reload();
   await G.page.waitForSelector(`${BANNER}[data-id="${id}"]`, { timeout: TIMEOUT });
   await waitChronoSince(G.page, CHRONO, startMs);
-  assert.match(await G.page.textContent(`${BANNER} [data-sleep=label]`), /Sieste|Nuit/);
-  assert.equal((await G.page.textContent('[data-testid=sleep-stop]')).trim(), 'Terminer');
+  assert.equal(await G.page.textContent(`${BANNER} [data-sleep=label]`), 'Dort');
+  assert.match(await G.page.textContent(`${BANNER} [data-sleep=detail]`), /^(Sieste|Nuit) en cours$/);
+  assert.equal((await G.page.textContent('[data-testid=sleep-waking]')).trim(), 'Réveillée');
+  // Un seul bouton sur la ligne : terminer, c'est « Fin dodo », juste en dessous.
+  assert.equal(await G.page.locator(`${BANNER} .dock-btn:visible`).count(), 1);
+  assert.equal(await G.page.textContent('[data-testid=action-dodo] .action-label'), 'Fin dodo');
 
   for (const [x, dev] of [[A, 'iphone-13'], [G, 'pixel-7']]) {
     await checkLayout(x.page, `bandeau ${dev}`);
@@ -125,14 +129,14 @@ test('réveil sans clore le sommeil : le parent note « Réveillée », la garde
   assert.equal(s.ended_at, null);
 });
 
-test('« Terminer » pendant un réveil noté par le parent : la garde clôt le sommeil à l\'heure du réveil', async () => {
+test('« Fin dodo » pendant un réveil noté par le parent : la garde clôt le sommeil à l\'heure du réveil', async () => {
   const sleepId = await A.page.getAttribute(BANNER, 'data-id');
   await A.page.click('[data-testid=sleep-waking]');
   for (const x of [A, G]) await x.page.waitForSelector(`${BANNER}[data-state=reveillee]`, { timeout: TIMEOUT });
   await waitStatus(A.page, 'Synchronisé');
   const [open] = await untilServer('type=eq.reveil&ended_at=is.null&deleted_at=is.null&select=id,started_at', (r) => r.length === 1);
 
-  await G.page.click('[data-testid=sleep-stop]');
+  await G.page.click('[data-testid=action-dodo]');
   await waitText(G.page, '[data-testid=toast-text]', /se réveille/);
   for (const x of [A, G]) {
     await x.page.waitForSelector(BANNER, { state: 'detached', timeout: TIMEOUT });
@@ -154,13 +158,13 @@ test('« Terminer » pendant un réveil noté par le parent : la garde clôt le 
   // Elle se rendort, puis le parent termine pour de bon.
   await A.page.click('[data-testid=sleep-waking]');
   await A.page.waitForSelector(`${BANNER}[data-state=dort]`);
-  await A.page.click('[data-testid=sleep-stop]');
+  await A.page.click('[data-testid=action-dodo]');
   for (const x of [A, G]) await x.page.waitForSelector(BANNER, { state: 'detached', timeout: TIMEOUT });
   await waitStatus(A.page, 'Synchronisé');
 });
 
 test('journée et stats : durée totale, temps dormi, nombre de réveils', async () => {
-  // Le sommeil du bandeau : 2 réveils (celui retiré par « Terminer » est revenu avec « Annuler »).
+  // Le sommeil du bandeau : 2 réveils (celui retiré par « Fin dodo » est revenu avec « Annuler »).
   const [last] = await onServer('type=eq.sommeil&deleted_at=is.null&select=id,baby_id&order=started_at.desc&limit=1');
   // Un sommeil passé (−90 → −30 min), créé par le parent, pour y ajouter un réveil à la main.
   const past = crypto.randomUUID();
@@ -308,7 +312,7 @@ test('bandeau en mode nuit : aucun blanc, zones de tap (iPhone 13 et Pixel 7)', 
   await A.page.waitForSelector(`${BANNER}[data-state=reveillee]`, { timeout: TIMEOUT });
   await checkNoWhite(A.page, 'bandeau réveillée nuit');
   await A.page.screenshot({ path: `${SHOTS}iphone-13-nuit-bandeau-reveillee.png`, animations: 'disabled' });
-  await A.page.click('[data-testid=sleep-stop]');
+  await A.page.click('[data-testid=action-dodo]');
   for (const x of [A, G]) await x.page.waitForSelector(BANNER, { state: 'detached', timeout: TIMEOUT });
   for (const x of [A, G]) await x.page.evaluate(() => localStorage.setItem('clea-et-nous-theme', 'jour'));
 });

@@ -1,4 +1,4 @@
-// Clea & Nous — v34 : l'abonnement au calendrier. La fonction « calendrier » (fichier servi, réponses) et le
+// Clea & Nous — v36 : l'abonnement au calendrier. La fonction « calendrier » (fichier servi, réponses) et le
 // lien gardé par le téléphone (js/abonnement.js).
 import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';

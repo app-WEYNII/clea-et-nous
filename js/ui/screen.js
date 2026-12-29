@@ -1,6 +1,8 @@
 // Clea & Nous — écran plein (tétée en cours, journée, réglages) posé au-dessus de l'accueil.
 // En-tête : bouton rond « retour », titre centré. Le bouton « retour » d'Android et le
-// geste retour d'iOS le referment : une entrée est ajoutée à l'historique du navigateur.
+// geste retour d'iOS le referment : une entrée est ajoutée à l'historique du navigateur. Chaque
+// ouverture a sa propre clé : le même écran peut déjà être dans l'historique (Stats › Repas, retour,
+// Stats), et son nom seul ferait ignorer le premier retour.
 
 import { h } from './dom.js';
 import { icon } from './icons.js';
@@ -9,7 +11,7 @@ import { closeSheet } from './sheet.js';
 let current = null;
 
 window.addEventListener('popstate', () => {
-  if (current && history.state?.screen !== current.id) current.remove();
+  if (current && history.state?.key !== current.key) current.remove();
 });
 
 /**
@@ -32,8 +34,10 @@ export function openScreen({ id, title, onClose }) {
     h('header', { class: 'screen-head' }, back, heading, h('span', { class: 'screen-head-end', 'aria-hidden': 'true' })),
     body));
 
+  const key = crypto.randomUUID();
   const handle = {
     id,
+    key,
     remove() {
       if (current !== handle) return;
       current = null;
@@ -42,7 +46,7 @@ export function openScreen({ id, title, onClose }) {
       onClose?.();
     },
     close() {
-      if (history.state?.screen === id) history.back(); // déclenche popstate → remove
+      if (history.state?.key === key) history.back(); // déclenche popstate → remove
       else handle.remove();
     },
     setTitle(t) { heading.textContent = t; },
@@ -50,7 +54,7 @@ export function openScreen({ id, title, onClose }) {
   };
   back.addEventListener('click', handle.close);
 
-  history.pushState({ screen: id }, '');
+  history.pushState({ screen: id, key }, '');
   document.body.append(el);
   document.body.classList.add('has-screen');
   current = handle;

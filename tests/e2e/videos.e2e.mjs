@@ -212,7 +212,7 @@ test('modifier un souvenir qui contient des vidéos : ni leur type, ni leur dur�
   await ouvrirSouvenir(A.page, 'Premiers pas', 3);
   await A.page.click('[data-testid=souvenir-modifier]');
   await A.page.waitForSelector('[data-testid=sheet-souvenir]');
-  // Le badge se pose une fois la vignette chargée : on l'attend.
+  // Les vignettes (et leur durée) arrivent une par une : on attend les deux, on ne compte pas tout de suite.
   await A.page.waitForFunction(() => document.querySelectorAll('[data-testid=souvenir-photo-ligne] [data-testid=video-duree]').length === 2, null, { timeout: TIMEOUT });
   await A.page.fill('[data-testid=souvenir-titre]', 'Premiers pas !');
   await A.page.locator('[data-testid=souvenir-legende]').nth(2).fill('Encore une fois');

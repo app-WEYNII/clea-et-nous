@@ -1,4 +1,4 @@
-// Clea & Nous — abonnement au calendrier des RDV (v34) : le lien secret de ce compte.
+// Clea & Nous — abonnement au calendrier des RDV (v36) : le lien secret de ce compte.
 // L'app Calendrier du téléphone relit toute seule une adresse servie par la fonction « calendrier »
 // (supabase/functions/calendrier) : les RDV à venir, titre et heure seulement.
 // - parents seulement (règles du serveur) : le lien d'un compte qui n'est plus parent ne donne plus rien ;

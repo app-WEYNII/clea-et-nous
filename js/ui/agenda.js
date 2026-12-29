@@ -1,6 +1,6 @@
 // Clea & Nous — « Ajouter à mon agenda » (bloc D4) : un RDV vers l'agenda du téléphone.
 // Un seul RDV : tous les rôles (garde comprise). Pour les parents, l'abonnement à tous les RDV vient en
-// premier (v34, abonnement.js) et ce seul RDV reste en secours. Pour un seul RDV, rien ne passe par un serveur : le fichier .ics et les
+// premier (v36, abonnement.js) et ce seul RDV reste en secours. Pour un seul RDV, rien ne passe par un serveur : le fichier .ics et les
 // liens sont fabriqués ici (calc.js). Le lien Google Agenda ouvre le site de Google : seulement sur
 // choix explicite (accord de Luc du 11 déc. 2026), et en repli du lien Android.
 // - iPhone : « Ouvrir dans Calendrier » (fichier .ics en lien data:, que Safari remet à

@@ -14,7 +14,7 @@ declare
 begin
   -- ===== Migration =====
 -- =====================================================================
--- Clea & Nous — les rendez-vous dans le calendrier du téléphone, par abonnement (v34).
+-- Clea & Nous — les rendez-vous dans le calendrier du téléphone, par abonnement (v36).
 -- PROPOSITION : NON appliquée. Essai à blanc : supabase/essais/calendrier_essai_a_blanc.sql.
 --
 -- Aucune saisie réécrite, aucune table, policy ni fonction existante modifiée. Deux ajouts :

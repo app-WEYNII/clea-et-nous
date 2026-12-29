@@ -1,8 +1,8 @@
 // Clea & Nous — statistiques sur 7 jours calendaires (heure de Paris).
 // - openStatDetail : page de détail ouverte par un tap sur une carte de l'accueil
 //   (Repas, Sommeil, Couches) ;
-// - openStats : onglet « Stats » (bouton rond de l'en-tête) : résumé de la semaine
-//   et « Qui a fait quoi ».
+// - openStats : onglet « Stats » (bouton rond de l'en-tête) : la semaine et « Qui a fait quoi »,
+//   ou la croissance (croissance.js › growthView).
 // Les calculs sont dans calc.js (fonctions pures, testées) ; ici, seulement l'affichage.
 
 import { h, memberName, doerName } from './dom.js';
@@ -11,6 +11,7 @@ import { openScreen } from './screen.js';
 import { barChart, dayCurve, balanceBar, shareBars, statTile, shortDay } from './charts.js';
 import { ringKey } from './anneau.js';
 import { segmented, COULEURS, CONSISTANCES } from './entries.js';
+import { growthView } from './croissance.js';
 import { endSleep, startWaking, resumeSleep, setSleepKind, babyName } from './sommeil.js';
 import * as store from '../store.js';
 import * as sync from '../sync.js';
@@ -31,12 +32,16 @@ const countOf = (word) => (v) => `${dec(v)} ${v >= 2 ? `${word}s` : word}`;
 /** Écran rafraîchi à chaque changement des données (sync, Realtime). */
 function liveScreen(id, title, render) {
   let stop = () => {};
+  let turn = 0;
   const screen = openScreen({ id, title, onClose: () => stop() });
   screen.body.classList.add('stats');
   const draw = async () => {
+    const mine = ++turn;
+    const parts = (await render(draw)).filter(Boolean);
+    if (mine !== turn) return; // un changement d'onglet plus récent est déjà parti
     const scroller = screen.body.closest('.screen');
     const scroll = scroller?.scrollTop;
-    screen.body.replaceChildren(...(await render()).filter(Boolean));
+    screen.body.replaceChildren(...parts);
     if (scroller) scroller.scrollTop = scroll;
   };
   stop = sync.onChange(draw);
@@ -239,7 +244,15 @@ function diaperPage(events, now) {
 // ---------- onglet Stats ----------
 
 export function openStats(ctx) {
-  return liveScreen('stats', 'Stats', async () => {
+  let tab = 'semaine';
+  let redraw = null;
+  const growth = growthView(ctx);
+  const tabs = segmented('Stats', [['semaine', 'Semaine'], ['croissance', 'Croissance']], tab, (t) => { tab = t; redraw(); }, 'stats-onglet');
+  tabs.classList.add('screen-tabs');
+  tabs.firstChild.classList.add('sr-only');
+  return liveScreen('stats', 'Stats', async (draw) => {
+    redraw = draw;
+    if (tab === 'croissance') { await growth.draw(); return [tabs, growth.el]; }
     const events = await store.listEvents(ctx.householdId);
     const now = Date.now();
     const { night_start: ns, night_end: ne } = ctx.household;
@@ -249,6 +262,7 @@ export function openStats(ctx) {
     const who = whoDidWhat(events, now, ctx.userId, ctx.members);
 
     return [
+      tabs,
       sevenDays(),
       h('h3', { class: 'stats-h' }, 'La semaine'),
       h('div', { class: 'stat-grid' },

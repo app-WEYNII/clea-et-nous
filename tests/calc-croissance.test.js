@@ -52,6 +52,8 @@ describe('séries de croissance', () => {
     assert.equal(sp(formatGain('poids', { delta: -50, days: 2 })), '−50 g en 2 j');
     assert.equal(sp(formatGain('taille', { delta: 1.5, days: 14 })), '+1,5 cm en 14 j');
     assert.equal(sp(formatGain('poids', { delta: 20, days: 0 })), '+20 g le même jour');
+    assert.equal(sp(formatGain('poids', { delta: 1900, days: 220 })), '+1 900 g en 220 j');
+    assert.equal(sp(formatGain('poids', { delta: 1000, days: 60 })), '+1 000 g en 60 j');
     assert.equal(growthGain([{ ms: 1, value: 1 }]), null);
     assert.equal(formatGain('poids', null), '');
   });

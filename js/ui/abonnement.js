@@ -1,4 +1,4 @@
-// Clea & Nous — « S'abonner au calendrier de Cléa » (v34) : tous les RDV à venir dans l'agenda du
+// Clea & Nous — « S'abonner au calendrier de Cléa » (v36) : tous les RDV à venir dans l'agenda du
 // téléphone, tenus à jour. Le lien lui-même est dans js/abonnement.js.
 // Parents seulement, comme les notifications : la garde n'a pas l'entrée, et le serveur refuse son lien.
 // - iPhone : un lien webcal:, l'app Calendrier propose de s'abonner ; juste à côté, copier le lien (https),

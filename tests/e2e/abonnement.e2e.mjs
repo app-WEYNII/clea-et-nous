@@ -1,4 +1,4 @@
-// Clea & Nous — v34 : s'abonner au calendrier des RDV. Foyer « TEST e2e » uniquement (calendrier-simule.mjs).
+// Clea & Nous — v36 : s'abonner au calendrier des RDV. Foyer « TEST e2e » uniquement (calendrier-simule.mjs).
 // A et B : le parent, sur iPhone 13 et Pixel 7 (le même compte) ; G : garde, Pixel 7.
 // - parents seulement : la garde n'a l'abonnement nulle part, le serveur le lui refuse ; un seul RDV reste pour tous ;
 // - Réglages et « Ajouter à mon agenda » ouvrent la même feuille ; le lien est créé une seule fois ;

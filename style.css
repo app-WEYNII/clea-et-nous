@@ -91,6 +91,9 @@
   /* Croissance (bloc B) : une série par courbe ; teinte validée seule (chroma, luminosité,
      contraste ≥ 3:1 sur la carte), jamais sur le même graphique qu'un thème. */
   --chart-croissance: #00769A;
+  --chart-oms: #9A3F5C;        /* repères de l'OMS, validée avec --chart-croissance (daltonisme, contraste) */
+  --chart-oms-ink: #8C3A57;
+  --oms-zone: rgba(154, 63, 92, 0.1);
 
   --tt-on-bg: #F8EEE8;
   --tt-on-border: #D98A63;
@@ -180,6 +183,9 @@
   --chart-base: #2C2629;
   --chart-avg: #8E8070;
   --chart-croissance: #2CA0C8;
+  --chart-oms: #A9566F;
+  --chart-oms-ink: #C98CA0;
+  --oms-zone: rgba(169, 86, 111, 0.16);
 
   --tt-on-bg: #3A2419;
   --tt-on-border: #B97A58;
@@ -200,10 +206,8 @@
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", Roboto, "Segoe UI", sans-serif;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
-  --bar-bottom: max(22px, calc(var(--safe-bottom) + 8px));
-  --bar-h: 90px;               /* boutons de 70 px + 2 × 10 px */
   --sheet-h: 0px;
-  --banners-h: 0px;            /* bandeaux de l'accueil (rappels, sommeil) + leur marge, mesurés en JS */
+  --dock-h: 0px;               /* bloc du bas de l'accueil (rappel, sommeil, barre), mesuré en JS */
   --page-max: 560px;
 }
 
@@ -373,7 +377,10 @@ button.card { width: 100%; font: inherit; }
   gap: 14px;
   max-width: var(--page-max);
   margin: 0 auto;
-  padding: calc(22px + var(--safe-top)) 16px calc(var(--bar-bottom) + var(--bar-h) + var(--banners-h) + 20px);
+  /* 1 px de trop, exprès : la zone défile toujours, donc garde le geste et son rebond pour elle. Si
+     tout tenait à l'écran, iOS ferait rebondir la page entière, bloc du bas compris. */
+  min-height: calc(100% + 1px);
+  padding: calc(22px + var(--safe-top)) 16px 20px;
 }
 .home-cards { display: flex; flex-direction: column; gap: 14px; }
 
@@ -418,6 +425,29 @@ button.card { width: 100%; font: inherit; }
 /* Sans date de naissance : le prénom se centre sur les deux lignes, la pastille reste à droite. */
 .home-head:has(.home-age:empty) .home-name { grid-row: 1 / span 2; }
 .home-head:has(.home-age:empty) .home-sub { grid-column: 3; justify-content: flex-end; }
+.home-pills { display: flex; flex: none; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+
+/* Rappel replié (« Pas encore ») : sa pastille à côté de « Synchronisé », sur une ligne à elles. */
+.home-head:has(.late-pill-btn:not([hidden])) .home-sub { display: contents; }
+.home-head:has(.late-pill-btn:not([hidden])) .home-age { grid-column: 2 / -1; }
+.home-head:has(.late-pill-btn:not([hidden])) .home-pills { grid-column: 1 / -1; justify-self: end; margin: -2px 0 -8px; }
+.late-pill-btn { display: flex; flex: 0 1 auto; align-items: center; min-width: 0; min-height: 44px; padding: 0; border: none; background: none; }
+.late-pill {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: var(--sync-warn-bg);
+  color: var(--sync-warn-ink);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.late-pill-name { overflow: hidden; text-overflow: ellipsis; }
+.late-pill-end { flex: none; }
 
 .sync-pill {
   display: inline-flex;
@@ -436,21 +466,6 @@ button.card { width: 100%; font: inherit; }
 .sync-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sync-ok-dot); }
 .sync-pill:not([data-state="ok"]) { background: var(--sync-warn-bg); color: var(--sync-warn-ink); }
 .sync-pill:not([data-state="ok"]) .sync-dot { background: var(--sync-warn-dot); }
-
-/* Sieste / Nuit sur la carte Sommeil */
-.kind-pill {
-  display: inline-flex;
-  align-items: center;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 999px;
-  background: var(--sommeil-soft);
-  color: var(--sommeil-soft-ink);
-  font-size: 12px;
-  font-weight: 700;
-}
-.kind-pill[data-kind="nuit"] { background: var(--sommeil-strong); color: var(--sommeil-strong-ink); }
-.card-detail-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
 /* Carte Repas */
 .card-meal { gap: 14px; padding: 20px; border-radius: 26px; }
@@ -517,6 +532,7 @@ button.card { width: 100%; font: inherit; }
 .ring-counts { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .ring-count { display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 22px; color: var(--ink-2); white-space: nowrap; }
 .ring-count .stat-n { font-size: 16px; font-weight: 700; color: var(--ink); }
+@media (max-width: 359px) { .ring-count { gap: 5px; } }
 
 /* Anneau de la journée (js/ui/anneau.js) : couleurs --chart-*, textes toujours en encre */
 .ring { display: block; flex: none; overflow: visible; font-family: inherit; }
@@ -590,21 +606,104 @@ button.card { width: 100%; font: inherit; }
 .dot-couche { background: var(--couche); }
 :root[data-theme="nuit"] .dot-repas { background: var(--repas); }
 
-/* ---------- Barre d'actions flottante ---------- */
-.actionbar {
+/* ---------- Le cadre de l'accueil : une zone qui défile, puis le bloc du bas ---------- */
+/* #app remplit l'écran et ne défile JAMAIS ; seule .home-scroll défile. Le bloc du bas est à côté
+   d'elle, dans la même colonne : ni fixe, ni posé par-dessus. Avant la v34 il était en position fixe
+   DANS le cadre qui défilait : sur iPhone, il remontait avec le défilement et son rebond.
+   La page entière ne défile pas non plus : sous iOS 26 (app installée), son défilement fait remonter
+   le contenu sous l'heure, sans marge annoncée (safe-area-inset-top = 0). */
+body[data-screen="home"] #app {
   position: fixed;
-  right: 12px;
-  bottom: var(--bar-bottom);
-  left: 12px;
-  z-index: 10;
+  inset: 0;
   display: flex;
-  gap: 6px;
-  max-width: calc(var(--page-max) - 24px);
-  margin: 0 auto;
-  padding: 10px;
-  border-radius: 28px;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: var(--bg); /* toujours déclaré : Safari (iOS 26) en tire la barre d'état */
+}
+@media screen {
+  html:has(body[data-screen="home"]), body[data-screen="home"] { overflow: hidden; overscroll-behavior: none; }
+}
+.home-scroll {
+  position: relative; /* les éléments .sr-only (absolus) restent dans la zone, sinon ils feraient défiler #app */
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden; /* garde-fou : overflow-y: auto seul laisserait aussi glisser de côté */
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+/* ---------- Bloc du bas : rappel, sommeil, barre d'actions (js/ui/bloc-bas.js) ---------- */
+/* Opaque et collé au bord, zone sûre comprise. Un doigt qui glisse dessus ne fait rien défiler. */
+.dock {
+  position: relative;
+  z-index: 1; /* son ombre passe sur les cartes */
+  flex: none;
+  padding: 10px 12px max(14px, var(--safe-bottom));
+  border-radius: 26px 26px 0 0;
   background: var(--surface);
-  box-shadow: var(--shadow-bar);
+  color: var(--ink);
+  box-shadow: 0 -4px 20px rgba(43, 38, 34, 0.12);
+  touch-action: pinch-zoom;
+}
+:root[data-theme="nuit"] .dock { border-top: 1px solid var(--line-strong); box-shadow: none; }
+.dock-inner { max-width: calc(var(--page-max) - 24px); margin: 0 auto; }
+.dock-row { padding-bottom: 8px; }
+.dock-slot:not(:empty) + .dock-slot:not(:empty) .dock-row { padding-top: 8px; border-top: 1px solid var(--line); }
+/* Une ligne ; texte très agrandi : les boutons passent dessous plutôt que de couper les mots. */
+.dock-row.dock-reminder, .dock-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.dock-btns { display: flex; flex: none; gap: 8px; margin-left: auto; }
+.dock-main {
+  display: flex;
+  flex: 1 1 min-content;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0 2px 0 6px;
+  border: none;
+  border-radius: 14px;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+.dock-text { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+/* Deux lignes au plus, pour un nom long ou un texte agrandi : sinon une seule. */
+.dock-title { display: -webkit-box; overflow: hidden; font-size: 16px; font-weight: 700; line-height: 1.2; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: break-word; }
+/* width 0 + min-width 100 % : une dose longue est coupée, elle ne demande jamais de place. */
+.dock-sub { overflow: hidden; width: 0; min-width: 100%; font-size: 13px; line-height: 1.3; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
+.dock-sub:empty { display: none; }
+.dock-chrono { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dock-icon { display: flex; flex: none; }
+.dock-reminder .icon { color: var(--sync-warn-ink); }
+.dock-sleep .dock-main { color: var(--sommeil-soft-ink); }
+.dock-btn {
+  flex: none;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 16px;
+  background: var(--neutral);
+  color: var(--neutral-ink);
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.dock-btn:active { filter: brightness(0.94); }
+:root[data-theme="nuit"] .dock-btn:active { filter: brightness(1.3); }
+.dock-btn-strong, .btn-ink { background: var(--ink); color: var(--surface); }
+:root[data-theme="nuit"] :is(.dock-btn-strong, .btn-ink) { background: var(--line-strong); color: var(--ink); }
+.dock-btn-sommeil { background: var(--sommeil-soft); color: var(--sommeil-soft-ink); }
+.dock-btn-sommeil-strong { background: var(--sommeil-strong); color: var(--sommeil-strong-ink); }
+
+.actionbar { display: flex; gap: 6px; }
+
+@media (max-width: 359px) {
+  .dock { padding-right: 8px; padding-left: 8px; }
+  .dock-main { gap: 7px; padding-left: 2px; }
+  .dock-btn { padding: 0 10px; font-size: 14px; }
+  .actionbar { gap: 4px; }
+  .actionbar .action { font-size: 12px; }
 }
 .action {
   display: flex;
@@ -614,12 +713,13 @@ button.card { width: 100%; font: inherit; }
   justify-content: center;
   gap: 5px;
   min-width: 0;
-  height: 70px;
-  padding: 0;
+  min-height: 70px;
+  padding: 6px 0;
   border: none;
   border-radius: 20px;
   font-size: 13px;
   font-weight: 700;
+  line-height: 1.2;
 }
 .action:active { filter: brightness(0.94); }
 :root[data-theme="nuit"] .action:active { filter: brightness(1.3); }
@@ -629,151 +729,10 @@ button.card { width: 100%; font: inherit; }
 .action-sommeil { background: var(--sommeil-soft); color: var(--sommeil-soft-ink); }
 .action-plus { flex: none; width: 52px; background: var(--neutral); color: var(--neutral-ink); }
 .action-icon { display: flex; }
-/* Accueil : il défile dans son propre cadre, comme les écrans (.screen), et non la page entière.
-   Sous iOS 26 (app installée), le défilement de la page fait remonter le contenu sous l'heure et la
-   batterie, sans marge annoncée (safe-area-inset-top = 0) : un cadre fixe le coupe à son bord haut.
-   Le cadre fixe crée son propre empilement : le fondu ci-dessous est donc DANS #app, entre les
-   cartes et la barre d'actions (z-index 10). */
-body[data-screen="home"] #app {
-  position: fixed;
-  inset: 0;
-  background-color: var(--bg); /* toujours déclaré : Safari (iOS 26) en tire la barre d'état */
-  overflow-x: hidden; /* garde-fou : overflow-y: auto seul laisserait aussi glisser de côté */
-  overflow-y: auto;
-  overscroll-behavior-y: contain;
-}
-/* Ce qui défile sous la barre flottante se fond dans le fond (rien de lisible sous la barre). */
-body[data-screen="home"] #app::after {
-  content: "";
-  position: fixed;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  z-index: 9;
-  height: calc(var(--bar-bottom) + var(--bar-h) / 2);
-  background: linear-gradient(to bottom, transparent, var(--bg) 45%);
-  pointer-events: none;
-}
-
 .tl-reveils { display: flex; flex-direction: column; gap: 2px; margin: -4px 0 6px 30px; padding: 0; list-style: none; font-size: 14px; color: var(--ink-2); }
 .wake-row { justify-content: flex-start; margin-bottom: 6px; font-variant-numeric: tabular-nums; }
 .wake-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 14px; color: var(--ink-2); }
 .wake-note { display: block; font-style: italic; }
-
-/* ---------- Bandeaux de l'accueil, au-dessus de la barre : rappels puis sommeil ---------- */
-/* Leur hauteur totale (--banners-h, mesurée en JS) réserve la place sous les cartes et
-   place les toasts au-dessus, quel que soit le nombre de bandeaux. */
-.banners {
-  position: fixed;
-  right: 12px;
-  bottom: calc(var(--bar-bottom) + var(--bar-h) + 8px);
-  left: 12px;
-  z-index: 11;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-width: calc(var(--page-max) - 24px);
-  margin: 0 auto;
-  pointer-events: none;
-}
-.banners > * { pointer-events: auto; }
-
-/* ---------- Bandeau de sommeil (accueil, permanent tant qu'elle dort) ---------- */
-.sleep-banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 8px 8px 6px;
-  border-radius: 24px;
-  background: var(--sommeil-strong);
-  color: var(--sommeil-strong-ink);
-  box-shadow: var(--shadow-bar);
-}
-:root[data-theme="nuit"] .sleep-banner { border: 1px solid var(--line-strong); }
-.sb-main {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  min-height: 52px;
-  padding: 0 4px;
-  border: none;
-  border-radius: 18px;
-  background: none;
-  color: inherit;
-  text-align: left;
-}
-.sb-icon { display: flex; flex: none; }
-.sb-text { display: flex; flex-direction: column; min-width: 0; }
-.sb-title { font-size: 16px; font-weight: 700; white-space: nowrap; }
-.sb-chrono { font-variant-numeric: tabular-nums; }
-.sb-detail { overflow: hidden; font-size: 13px; opacity: 0.85; text-overflow: ellipsis; white-space: nowrap; }
-.sb-actions { display: flex; flex: none; gap: 6px; }
-.sb-btn {
-  min-width: 44px;
-  min-height: 48px;
-  padding: 0 12px;
-  border: none;
-  border-radius: 16px;
-  background: var(--sommeil-soft);
-  color: var(--sommeil-soft-ink);
-  font-size: 14px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-.sb-btn-strong { background: var(--surface); color: var(--sommeil-soft-ink); }
-.sleep-banner[data-state="reveillee"] .sb-icon { color: var(--sommeil-soft-ink); }
-.sleep-banner[data-state="reveillee"] { background: var(--sommeil-soft); color: var(--sommeil-soft-ink); }
-.sleep-banner[data-state="reveillee"] .sb-btn:not(.sb-btn-strong) { background: var(--sommeil-strong); color: var(--sommeil-strong-ink); }
-/* Question restée sans réponse (« Saisie à 03:12 : réveillée ? ») : une ligne au-dessus. */
-.sleep-banner { flex-wrap: wrap; }
-.sb-prompt {
-  display: flex;
-  flex-basis: 100%;
-  order: -1;
-  align-items: center;
-  gap: 6px;
-  padding: 0 0 8px 6px;
-  border-bottom: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-}
-.sb-prompt[hidden] { display: none; }
-.sb-prompt-text { flex: 1; min-width: 0; font-size: 14px; font-weight: 700; }
-.sb-prompt .sb-btn { min-height: 44px; }
-
-/* ---------- Bandeau de rappel (santé : gris neutre) ---------- */
-/* Titre sur toute la largeur ; dessous, le détail à gauche des boutons. */
-.reminder-banner {
-  display: grid;
-  grid-template-areas: "icon title title" "icon detail actions";
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 4px 10px;
-  padding: 10px 8px 8px 14px;
-  border: 1px solid var(--line-strong);
-  border-radius: 24px;
-  background: var(--surface);
-  color: var(--ink);
-  box-shadow: var(--shadow-bar);
-}
-.rb-icon { display: flex; grid-area: icon; align-self: start; padding-top: 2px; color: var(--ink-2); }
-.rb-title { grid-area: title; font-size: 15px; font-weight: 700; line-height: 1.25; }
-.rb-detail { grid-area: detail; font-size: 13px; line-height: 1.3; color: var(--ink-2); }
-.rb-actions { display: flex; grid-area: actions; gap: 6px; }
-.rb-btn {
-  min-width: 44px;
-  min-height: 48px;
-  padding: 0 12px;
-  border: none;
-  border-radius: 16px;
-  background: var(--neutral);
-  color: var(--neutral-ink);
-  font-size: 14px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-.rb-btn-strong { background: var(--ink); color: var(--surface); }
-:root[data-theme="nuit"] .rb-btn-strong { background: var(--line-strong); color: var(--ink); }
 
 /* ---------- Feuilles (panneaux du bas) ---------- */
 .sheet-backdrop {
@@ -923,6 +882,9 @@ body[data-screen="home"] #app::after {
   font-weight: 600;
 }
 .seg-btn[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-btn); font-weight: 700; }
+/* Onglets en haut d'un écran : posés sur le fond de la page, pas sur une carte */
+:root:not([data-theme="nuit"]) .screen-tabs .seg { background: var(--neutral); }
+.screen-tabs .seg-btn { flex: auto; padding: 0 8px; }
 :root[data-theme="nuit"] .seg-btn[aria-pressed="true"] { background: var(--neutral); }
 .sheet .seg-btn[aria-pressed="true"] { background: var(--surface); }
 :root[data-theme="nuit"] .sheet .seg-btn[aria-pressed="true"] { background: var(--neutral); }
@@ -1048,7 +1010,7 @@ body[data-screen="home"] #app::after {
 .toast {
   position: fixed;
   right: 12px;
-  bottom: calc(max(var(--sheet-h), var(--bar-bottom) + var(--bar-h) + var(--banners-h)) + 10px);
+  bottom: calc(max(var(--sheet-h), var(--dock-h)) + 10px);
   left: 12px;
   z-index: 30;
   max-width: calc(var(--page-max) - 24px);
@@ -1122,13 +1084,13 @@ body[data-screen="home"] #app::after {
   position: fixed;
   inset: 0;
   z-index: 15;
-  overflow-x: hidden; /* garde-fou, comme #app ; .pr-scroll garde son propre défilement */
+  overflow-x: hidden; /* garde-fou, comme .home-scroll ; .pr-scroll garde son propre défilement */
   overflow-y: auto;
   background: var(--bg);
 }
 body.has-screen { overflow: hidden; }
-/* Écran plein ouvert : les bandeaux de l'accueil sont dessous, le toast ne les compte pas. */
-body.has-screen .toast { bottom: calc(max(var(--sheet-h), var(--bar-bottom) + var(--bar-h)) + 10px); }
+/* Écran plein ouvert : le bloc du bas de l'accueil est dessous, le toast ne le compte pas. */
+body.has-screen .toast { bottom: calc(max(var(--sheet-h), var(--safe-bottom) + 98px) + 10px); }
 .screen-inner {
   display: flex;
   flex-direction: column;
@@ -1345,7 +1307,16 @@ body.has-screen .toast { bottom: calc(max(var(--sheet-h), var(--bar-bottom) + va
 .chart-bg-repas-2 { background: var(--chart-repas-2); }
 .chart-bg-pipi { background: var(--chart-pipi); }
 .chart-bg-caca { background: var(--chart-caca); }
-/* Courbe de croissance : trait 2 px, points 8 px, anneau de 2 px couleur carte sur le point choisi */
+/* Courbe de croissance : trait 2 px, points 8 px, anneau de 2 px couleur carte. Dessous, les repères de
+   l'OMS : deux zones superposées (−2 à +2, puis −1 à +1 plus soutenue), M en trait plein, ±1 en tirets. */
+.growth-grid { stroke: var(--chart-base); stroke-width: 0.6; }
+.growth-grid-major { stroke-width: 1.2; }
+.oms-zone { fill: var(--oms-zone); }
+.oms-line { fill: none; stroke: var(--chart-oms); stroke-width: 1; stroke-linejoin: round; }
+.oms-line-m { stroke-width: 1.8; }
+.oms-line-1 { stroke-dasharray: 4 3; }
+.oms-name { font-size: 11px; font-weight: 600; fill: var(--chart-oms-ink); font-family: inherit; font-variant-numeric: tabular-nums; }
+.oms-name-m { font-weight: 800; }
 .chart-line { fill: none; stroke: var(--chart-croissance); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .chart-dot { fill: var(--chart-croissance); stroke: var(--surface); stroke-width: 2; }
 /* Courbe par jour (repas ; pipis et cacas) : trait et points au thème, jour en cours en pointillé et point creux ;
@@ -1371,7 +1342,6 @@ body.has-screen .toast { bottom: calc(max(var(--sheet-h), var(--bar-bottom) + va
 }
 .chart-value { font-size: 13px; fill: var(--ink); }
 .chart-avg-value { font-size: 12px; fill: var(--ink-2); }
-.chart-grid { stroke: var(--chart-base); stroke-width: 1; stroke-dasharray: 2 4; }
 .chart-ylabel { font-size: 11px; fill: var(--ink-2); font-family: inherit; font-variant-numeric: tabular-nums; }
 
 /* Balance gauche / droite : 2 px de fond entre les deux parts, repère au milieu (50 %) */
@@ -1670,23 +1640,36 @@ button.reply-quote { text-decoration: underline; text-decoration-color: var(--li
 .tile-label { font-size: 15px; font-weight: 700; }
 .tile-sub { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 
-/* Carte Santé de l'accueil (bloc D2) : trois cases côte à côte, gris neutre. */
-.health-card {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0;
-  padding: 14px 4px;
+/* Carte Santé de l'accueil (bloc D2, v34) : trois boutons côte à côte, gris neutre. */
+.health-card { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; padding: 6px 4px; }
+.hc-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  min-height: 76px;
+  padding: 8px;
+  border: none;
+  border-radius: 18px;
+  background: none;
+  color: inherit;
   text-align: left;
 }
-.hc-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 0 8px; }
-.hc-cell + .hc-cell { border-left: 1px solid var(--line); }
+.hc-cell:active { background: var(--neutral); }
+/* Le filet entre deux boutons : plus court qu'eux, il ne suit pas leur coin arrondi. */
+.hc-cell + .hc-cell { background-image: linear-gradient(var(--line), var(--line)); background-size: 1px calc(100% - 20px); background-position: left center; background-repeat: no-repeat; }
 .hc-k { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 12px; font-weight: 600; color: var(--ink-2); }
-.hc-k svg { flex: none; }
-.hc-k-text, .hc-v, .hc-s { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.hc-v { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.hc-k .icon { flex: none; }
+.hc-k-text, .hc-s { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* Une ligne ; deux si le texte est agrandi (« ven. / 13:00 »), plutôt que « ven. 1… ». */
+.hc-v { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: break-word; line-height: 1.2; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .hc-s { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .hc-cell[data-ok="true"] .hc-v { color: var(--couche); }
+.hc-cell[data-due="true"] .hc-v { color: var(--sync-warn-ink); } /* rappel dû : comme sa ligne et sa pastille */
+.hc-cell[data-testid="hc-poids"] .hc-k { color: var(--chart-croissance); }
 .hc-cell[data-alert="true"] .hc-v, .hc-cell[data-alert="true"] .hc-k { color: var(--alert); }
+@media (max-width: 359px) { .hc-cell { padding: 8px 6px; } .hc-v { font-size: 16px; } }
 .health-badge {
   flex: none;
   padding: 3px 8px;
@@ -1843,8 +1826,16 @@ button.reply-quote { text-decoration: underline; text-decoration-color: var(--li
 .tl-fever .tl-title { color: var(--alert); font-weight: 700; }
 
 /* ---------- Croissance (V2, bloc B) ---------- */
-.croissance { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
-.croissance .card-chart { gap: 4px; }
+.croissance, .croissance-corps { display: flex; flex-direction: column; gap: 12px; }
+.croissance .card-chart { gap: 10px; }
+.croissance .btn-neutral { margin: 4px 0 8px; }
+/* Hauteur réservée : choisir un autre point ne déplace pas la courbe sous le doigt. */
+.growth-read { display: flex; flex-direction: column; gap: 2px; min-height: 80px; }
+.growth-read p { margin: 0; }
+.growth-legend { margin-top: -2px; }
+.growth-key { width: 18px; border-top: 3px solid var(--chart-croissance); border-radius: 2px; }
+.growth-key-oms { border-color: var(--chart-oms); }
+.growth-note { margin: 0 4px; font-size: 13px; line-height: 1.4; color: var(--ink-2); }
 .growth-big { margin: 0; font-size: 30px; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; }
 [data-testid=sante-croissance] .btn-pair { grid-template-columns: 1fr 1fr; margin-top: 8px; }
 
