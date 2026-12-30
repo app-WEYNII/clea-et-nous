@@ -13,7 +13,7 @@ import * as sync from '../sync.js';
 import * as store from '../store.js';
 import {
   ongoing, nextBreast, lastEvent, lastSein, teteeStart, teteeSwitch, teteePause, teteeResume, teteeStop,
-  teteeState, teteeSetStart, teteeSetEnd, manualTetee, formatDuration, formatClock, formatChrono,
+  teteeState, teteeSetStart, teteeSetEnd, keepSeconds, manualTetee, formatDuration, formatClock, formatChrono,
   atClockTime, MINUTE, toMs,
 } from '../calc.js';
 
@@ -98,7 +98,10 @@ export async function teteeAction(id, action) {
     onUndo: () => sync.save({ id, ended_at: null, data: cur.data }),
     onChangeTime: async (ms) => {
       const latest = await store.getEvent(id);
-      if (latest) await sync.save({ id, ...teteeSetEnd(latest, ms) });
+      if (!latest) return ms;
+      const fixed = teteeSetEnd(latest, keepSeconds(ms, toMs(latest.ended_at || stopped.ended_at), Date.now()));
+      await sync.save({ id, ...fixed });
+      return toMs(fixed.ended_at); // dans une pause : la fin du dernier sein
     },
   });
 }

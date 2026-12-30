@@ -190,7 +190,7 @@ describe('sommeil', () => {
 
 function DAYS(n) { return n * 24 * HOUR; }
 
-import { teteeSetStart, teteeSetEnd } from '../js/calc.js';
+import { teteeSetStart, teteeSetEnd, keepSeconds, describeEvent, mealStats } from '../js/calc.js';
 
 describe('tétée : modifier l\'heure', () => {
   test('début avancé de 10 min : le premier segment aussi', () => {
@@ -211,5 +211,97 @@ describe('tétée : modifier l\'heure', () => {
     assert.equal(r2.data.segments.length, 1);
     assert.equal(teteeState({ ...t, ...r2 }, T0 + HOUR).totalMs, 5 * MINUTE);
     assert.equal(teteeSetEnd(t, T0 - HOUR).ended_at, iso(T0), 'jamais avant le début');
+  });
+});
+
+describe('tétée terminée : corriger l\'heure de fin (v40)', () => {
+  const NOW = T0 + 5 * HOUR;
+  const at = (min) => T0 + min * MINUTE;
+  /** segs : [sein, début, fin] en minutes après T0. */
+  const tetee = (endMin, ...list) => ev('tetee', at(list[0][1]), {
+    ended_at: iso(at(endMin)), data: { segments: list.map(([sein, a, b]) => ({ sein, start: iso(at(a)), end: iso(at(b)) })) },
+  });
+  const setEnd = (e, min) => ({ ...e, ...teteeSetEnd(e, at(min)) });
+  const minutes = (e) => { const s = teteeState(e, NOW); return [s.totalMs, s.G, s.D].map((ms) => ms / MINUTE); };
+  /** Règle de la v40 : elle finit avec son dernier segment. */
+  const endsTogether = (e) => assert.equal(e.ended_at, e.data.segments.at(-1).end);
+
+  test('exemple réel : 20:07 → 20:19, fin repoussée à 20:24 : 17 min partout', () => {
+    const start = parisWallToMs(2026, 12, 9, 20, 7);
+    const e = ev('tetee', start, { ...manualTetee(start, 'G', 12, 0) });
+    const fixed = { ...e, ...teteeSetEnd(e, start + 17 * MINUTE) };
+    assert.deepEqual(minutes(fixed), [17, 17, 0]);
+    endsTogether(fixed);
+    const now = start + HOUR;
+    assert.equal(describeEvent(fixed, now).detail.replace(/\s/g, ' '), '17 min, gauche 17 min');
+    const s = mealStats([fixed], now);
+    assert.deepEqual([s.teteeMoyenneMs, s.seins.G, s.seins.D], [17 * MINUTE, 17 * MINUTE, 0]);
+  });
+
+  test('deux seins : les minutes ajoutées vont au dernier utilisé', () => {
+    const e = setEnd(tetee(20, ['G', 0, 10], ['D', 10, 20]), 25);
+    assert.deepEqual(minutes(e), [25, 10, 15]);
+    endsTogether(e);
+  });
+
+  test('pause au milieu : jamais comptée, que la fin soit repoussée ou non', () => {
+    const e = tetee(20, ['G', 0, 5], ['G', 12, 20]);
+    assert.deepEqual(minutes(setEnd(e, 20)), [13, 13, 0]);
+    assert.deepEqual(minutes(setEnd(e, 25)), [18, 18, 0]);
+  });
+
+  test('arrêtée pendant une pause : finit avec son dernier sein ; repoussée, elle le prolonge', () => {
+    let data = teteeStart('G', T0);
+    data = teteePause(teteeSwitch(data, at(6)), at(10));
+    const running = ev('tetee', T0, { data });
+    const e = { ...running, ...teteeStop(running, at(18)) };
+    assert.equal(e.ended_at, iso(at(10)));
+    assert.deepEqual(minutes(setEnd(e, 10)), [10, 6, 4], 'même heure : rien ne change');
+    assert.deepEqual(minutes(setEnd(e, 15)), [15, 6, 9]);
+  });
+
+  test('fin avancée dans une pause : la pause ne compte pas, même après un nouvel enregistrement', () => {
+    const e = setEnd(tetee(20, ['G', 0, 5], ['D', 12, 20]), 8);
+    assert.deepEqual(minutes(e), [5, 5, 0]);
+    assert.equal(e.ended_at, iso(at(5)), 'elle finit au début de la pause');
+    assert.deepEqual(minutes({ ...e, ...teteeSetEnd(e, Date.parse(e.ended_at)) }), [5, 5, 0]);
+  });
+
+  test('fin repoussée puis avancée : retour exact à la durée de départ', () => {
+    const e = tetee(12, ['G', 0, 7], ['D', 7, 12]);
+    assert.deepEqual(setEnd(setEnd(e, 17), 12).data, e.data);
+    assert.deepEqual(minutes(setEnd(setEnd(e, 17), 9)), [9, 7, 2]);
+  });
+
+  test('tétée abîmée avant la v40 : la même heure de fin la répare, une seule fois', () => {
+    const broken = tetee(17, ['G', 0, 7], ['D', 7, 12]);
+    assert.deepEqual(minutes(broken), [12, 7, 5]);
+    const fixed = setEnd(broken, 17);
+    assert.deepEqual(minutes(fixed), [17, 7, 10]);
+    assert.deepEqual(setEnd(fixed, 17), fixed);
+  });
+
+  test('tétée sans segment : rien à prolonger, l\'heure de fin suit', () => {
+    const e = ev('tetee', T0, { ended_at: iso(at(10)), data: {} });
+    assert.equal(teteeSetEnd(e, at(15)).ended_at, iso(at(15)));
+  });
+
+  test('secondes : invisibles dans le champ, elles restent celles d\'origine', () => {
+    const end = at(12) + 42_000;
+    assert.equal(keepSeconds(at(12), end, NOW), end, 'heure inchangée : même instant');
+    assert.equal(keepSeconds(at(17), end, NOW), end + 5 * MINUTE, '+5 min : 5 min pile');
+    assert.equal(keepSeconds(end - 5 * MINUTE, end, NOW), end - 5 * MINUTE, 'bouton « −5 min »');
+    assert.equal(keepSeconds(at(17), end, at(17) + 10_000), at(17) + 10_000, 'jamais dans le futur');
+    assert.equal(keepSeconds(at(18), end, at(17)), at(18), 'minute à venir : rendue telle quelle, l\'appelant la refuse');
+  });
+
+  test('tétée passée : la même durée dans l\'heure de fin, le détail et les stats', () => {
+    for (const [a, b] of [[10, 10], [15, 0], [0, 8], [1, 2]]) {
+      const e = ev('tetee', T0, manualTetee(T0, 'D', a, b));
+      endsTogether(e);
+      assert.equal(Date.parse(e.ended_at) - T0, (a + b) * MINUTE);
+      assert.deepEqual(minutes(e), [a + b, b, a]);
+      assert.equal(mealStats([e], NOW).teteeMoyenneMs, (a + b) * MINUTE);
+    }
   });
 });

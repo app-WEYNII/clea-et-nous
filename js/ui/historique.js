@@ -24,7 +24,7 @@ import * as store from '../store.js';
 import * as sync from '../sync.js';
 import {
   parisDay, shiftDay, dayLabel, dayLines, describeDodo, nightOf, daySummary, describeEvent, formatClock, formatDuration,
-  toMs, wallTimeOnDay, teteeSetStart, teteeSetEnd, describeCouche, sleepWakings, sleepPieces, wakingError, plural, MINUTE,
+  toMs, wallTimeOnDay, teteeSetStart, teteeSetEnd, keepSeconds, describeCouche, sleepWakings, sleepPieces, wakingError, plural, MINUTE, HOUR,
   isFever, parseCelsius, temperatureError, parisParts, parisWallToMs, dayBounds, ringData, doneBy, withDoer, DOER_LABEL,
 } from '../calc.js';
 
@@ -453,17 +453,27 @@ async function openEdit(ctx, event) {
       await sync.save({ id: e.id, data: withComment(e.data, comment.input.value) });
       return;
     }
+    // Une tétée garde ses secondes, que les champs ne montrent pas : corriger un commentaire ou une
+    // seule des deux heures ne change pas sa durée d'autre chose.
+    const readTime = ({ input }, was, afterMs) => {
+      if (e.type !== 'tetee') return wallTimeOnDay(day, input.value, afterMs);
+      if (input.value === formatClock(toMs(was))) return toMs(was);
+      const ms = wallTimeOnDay(day, input.value, afterMs);
+      return ms == null ? null : keepSeconds(ms, toMs(was), Date.now());
+    };
     let startMs;
     if (rdvDate) {
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rdvDate.value);
       const t = /^(\d{1,2}):(\d{2})$/.exec(start.input.value);
       startMs = m && t ? parisWallToMs(+m[1], +m[2], +m[3], +t[1], +t[2]) : null;
-    } else startMs = wallTimeOnDay(day, start.input.value);
+    } else startMs = readTime(start, e.started_at);
     if (startMs == null) { error.textContent = 'Heure invalide.'; return; }
-    const endMs = end ? wallTimeOnDay(day, end.input.value, startMs) : null;
+    const endMs = end ? readTime(end, e.ended_at, startMs) : null;
     if (end && endMs == null) { error.textContent = 'Heure de fin invalide.'; return; }
     // Un RDV peut être à venir ; le reste a forcément déjà eu lieu.
     if (e.type !== 'rdv' && (startMs > Date.now() || (endMs && endMs > Date.now()))) { error.textContent = "Cette heure n'est pas encore passée."; return; }
+    // Une fin tapée avant le début est lue comme celle du lendemain : la tétée durerait presque 24 h.
+    if (e.type === 'tetee' && end && (endMs < startMs || endMs - startMs > 12 * HOUR)) { error.textContent = 'La fin doit suivre le début.'; return; }
 
     let patch = { id: e.id, started_at: iso(startMs) };
     if (e.type === 'tetee') {

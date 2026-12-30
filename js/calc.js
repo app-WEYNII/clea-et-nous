@@ -645,14 +645,36 @@ export function teteeSetStart(tetee, startMs) {
   return { started_at: iso(s.length ? toMs(s[0].start) : startMs), data: { ...tetee.data, segments: s } };
 }
 
-/** Nouvelle heure de fin d'une tétée terminée : les segments au-delà sont raccourcis. */
+/**
+ * Nouvelle heure de fin d'une tétée terminée. Elle finit toujours avec son dernier segment (comme
+ * teteeStop) : la durée, qui vient des segments, et ended_at disent la même chose.
+ * - fin repoussée : le dernier segment va jusqu'à elle (les minutes vont au dernier sein utilisé) ;
+ * - fin avancée : les segments sont raccourcis, ceux d'après disparaissent ; si elle tombe dans une
+ *   pause, la tétée finit au début de cette pause. Garder l'heure demandée ferait compter la pause à
+ *   l'enregistrement suivant.
+ * La même heure de fin répare une tétée d'avant la v40, dont la fin avait été repoussée seule.
+ */
 export function teteeSetEnd(tetee, endMs) {
   const end = Math.max(endMs, toMs(tetee.started_at));
-  const s = segs(tetee.data)
+  const all = segs(tetee.data);
+  const last = all[all.length - 1];
+  const s = all
     .filter((x, i) => i === 0 || toMs(x.start) < end)
-    .map((x) => ({ ...x, end: iso(Math.min(x.end ? toMs(x.end) : end, end)) }))
-    .map((x) => (toMs(x.end) < toMs(x.start) ? { ...x, end: x.start } : x));
-  return { ended_at: iso(end), data: { ...tetee.data, segments: s } };
+    .map((x) => {
+      const stop = x === last || !x.end ? end : Math.min(toMs(x.end), end);
+      return { ...x, end: iso(Math.max(stop, toMs(x.start))) };
+    });
+  return { ended_at: s.length ? s[s.length - 1].end : iso(end), data: { ...tetee.data, segments: s } };
+}
+
+/**
+ * Heure corrigée à la minute (champ « HH:MM », « −5 min »…) : les secondes d'origine restent, car
+ * rien ne les montre. Sans elles, valider une heure inchangée changerait la durée. Elles ne mènent
+ * jamais dans le futur ; une minute à venir est rendue telle quelle (à l'appelant de la refuser).
+ */
+export function keepSeconds(ms, originalMs, nowMs) {
+  const minute = ms - (ms % MINUTE);
+  return minute > nowMs ? ms : Math.min(minute + (originalMs % MINUTE), nowMs);
 }
 
 // ---------- historique (jours calendaires de Paris) ----------
