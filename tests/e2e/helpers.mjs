@@ -210,14 +210,14 @@ export async function waitSettled(page, pred, arg) {
 }
 
 /** Attend qu'un event soit (ou ne soit plus) présent en local. */
-export async function waitLocal(page, id, present = true) {
-  const deadline = Date.now() + TIMEOUT;
+export async function waitLocal(page, id, present = true, ms = TIMEOUT) {
+  const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     const has = (await localEvents(page)).some((e) => e.id === id);
     if (has === present) return;
     await page.waitForTimeout(150);
   }
-  assert.fail(`event ${id} ${present ? 'absent' : 'toujours présent'} après ${TIMEOUT} ms`);
+  assert.fail(`event ${id} ${present ? 'absent' : 'toujours présent'} après ${ms} ms`);
 }
 
 /** Identifiant de la saisie annoncée par le toast (différent du précédent). */

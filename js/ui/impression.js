@@ -66,14 +66,14 @@ export function openImpression(ctx) {
     const table = h('table', { class: 'pr-table', 'data-testid': 'impr-jours' },
       h('thead', {}, h('tr', {},
         h('th', { scope: 'col' }, 'Jour'), h('th', { scope: 'col' }, 'Repas'), h('th', { scope: 'col' }, 'Biberons'),
-        h('th', { scope: 'col' }, 'Dormi'), h('th', { scope: 'col' }, 'Réveils'), h('th', { scope: 'col' }, 'Pipis'), h('th', { scope: 'col' }, 'Cacas'))),
+        h('th', { scope: 'col' }, 'Dormi'), h('th', { scope: 'col' }, 'Réveils la nuit'), h('th', { scope: 'col' }, 'Pipis'), h('th', { scope: 'col' }, 'Cacas'))),
       h('tbody', {}, ...r.days.map((d) => h('tr', {},
         h('th', { scope: 'row' }, dayFmt.format(asDate(d.day)).replace('.', '')),
         h('td', {}, String(d.repas), d.repas ? h('span', { class: 'pr-sub' }, ` (${plural(d.tetees, 'tétée')}, ${d.biberons} bib.)`) : null),
         h('td', {}, d.biberonMl ? `${d.biberonMl} ml` : '—'),
         h('td', {}, formatDuration(d.dormiMs),
           d.dormiMs ? h('span', { class: 'pr-sub pr-block' }, `nuit ${formatDuration(d.nuitMs)} · siestes ${formatDuration(d.siesteMs)}`) : null),
-        h('td', {}, String(d.reveils)),
+        h('td', {}, String(d.reveils ?? '—')),
         h('td', {}, String(d.pipis)),
         h('td', {}, String(d.cacas))))));
 
@@ -83,7 +83,7 @@ export function openImpression(ctx) {
       s.biberonMl ? `${s.biberonMl} ml de biberon` : null,
       s.teteeMoyenneMs != null ? `tétée moyenne ${formatDuration(s.teteeMoyenneMs)}` : null,
       s.intervalMoyenMs != null ? `${formatDuration(s.intervalMoyenMs)} entre deux repas en moyenne, de début à début` : null,
-      s.plusLongue ? `plus longue période dormie : ${formatDuration(s.plusLongue.ms)}` : null,
+      s.plusLongue ? `plus long dodo : ${formatDuration(s.plusLongue.ms)}` : null,
     ].filter(Boolean).join(' · ');
 
     const growth = r.croissance.filter((g) => g.last).map((g) => li(

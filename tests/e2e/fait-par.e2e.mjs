@@ -180,14 +180,11 @@ test('biberon « Donné par » ; sommeil « Couchée par » seulement en modifia
   await waitSettled(p, (events, [id, g]) => events.some((e) => e.id === id && e.data.fait_par === g), [s.id, gardeId]);
   assert.deepEqual([(await row(s.id)).created_by, (await row(s.id)).data.kind], [parentId, s.data.kind], 'le reste ne change pas');
   await back(p);
-  // La garde pilote ce sommeil (sieste / nuit) : le nom reste.
+  // La garde termine ce dodo : le nom reste.
   await waitSettled(G.page, (events, [id, g]) => events.some((e) => e.id === id && e.data.fait_par === g), [s.id, gardeId]);
-  await G.page.click('[data-testid=sleep]');
-  const other = s.data.kind === 'nuit' ? 'sieste' : 'nuit';
-  await G.page.click(`[data-testid=sleep-kind-${other}]`);
-  await waitSettled(G.page, (events, [id, k]) => events.some((e) => e.id === id && e.data.kind === k), [s.id, other]);
-  assert.deepEqual([(await row(s.id)).data.fait_par, (await row(s.id)).data.kind], [gardeId, other]);
-  await back(G.page);
+  await G.page.click('[data-testid=action-dodo]');
+  await waitSettled(G.page, (events, id) => events.some((e) => e.id === id && e.ended_at), s.id);
+  assert.deepEqual([(await row(s.id)).data.fait_par, (await row(s.id)).data.kind], [gardeId, s.data.kind]);
 });
 
 test('après coup : attribuer une ancienne saisie, puis la rendre à son auteur ; membre inconnu', async () => {

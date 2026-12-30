@@ -1,6 +1,7 @@
 // Clea & Nous — v37 : moins d'endroits différents.
 // - Barre : Repas (parents) ou Biberon (garde), puis Couche / Dodo / Souvenirs / + ;
 // - feuille Repas : un sein, le biberon, une tétée passée ; tétée en cours : « En cours » → chrono ;
+// - v39 : le carré « prochain sein » ouvre la feuille Repas, le reste de la carte les stats ;
 // - « Journal » s'appelle « Souvenirs » partout ;
 // - en-tête de la garde : Calendrier et Affichage, nommés ; Stats en bas de la Journée ;
 // - l'âge sur un souvenir : le jour même, le lendemain, à 1 an et 3 mois, à la naissance, sans date.
@@ -111,6 +112,88 @@ test('feuille Repas ; « En cours » ouvre le chrono ; biberon par « + » penda
   for (const x of [P, G]) await x.ctx.close();
 });
 
+test('carré « prochain sein » : il ouvre la feuille Repas, le reste de la carte les stats ; clavier ; garde', async () => {
+  const P = await openApp(env, env.parent, 'P', { device: devices['iPhone 13'], prepare: jour.prepare });
+  const p = P.page;
+  await p.waitForSelector('[data-testid=next-breast]', { timeout: TIMEOUT });
+
+  // Deux boutons côte à côte, jamais l'un dans l'autre, chacun son nom.
+  const parts = await p.evaluate(() => {
+    const [next, stats] = ['next-breast', 'hero-stats'].map((id) => document.querySelector(`[data-testid=${id}]`));
+    const [n, card] = [next.getBoundingClientRect(), document.querySelector('[data-testid=hero]').getBoundingClientRect()];
+    return {
+      tags: [next.tagName, stats.tagName], nested: next.contains(stats) || stats.contains(next) || document.querySelectorAll('button button').length > 0,
+      labels: [next.ariaLabel, stats.ariaLabel], order: Boolean(stats.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING),
+      w: n.width, h: n.height, right: card.right - n.right, top: n.top - card.top,
+    };
+  });
+  assert.deepEqual([parts.tags, parts.nested, parts.order], [['BUTTON', 'BUTTON'], false, true]);
+  assert.match(parts.labels[0], /^Prochain sein : (gauche|droit)\. Noter un repas$/);
+  assert.match(parts.labels[1], /^Dernier repas il y a .*Voir les stats des repas$/);
+  assert.ok(parts.w >= 44 && parts.h >= 44, JSON.stringify(parts));
+
+  /** Rien d'autre ne s'ouvre, même un instant plus tard. */
+  const only = async (sel, not) => {
+    await p.waitForSelector(sel, { timeout: TIMEOUT });
+    await p.waitForTimeout(300);
+    assert.equal(await p.locator(not).count(), 0, `${sel} seul`);
+  };
+  const SHEET = '[data-testid=sheet-repas]';
+  const STATS = '[data-testid=screen-stats-repas]';
+  const side = await p.textContent('[data-testid=next-breast] .next-badge-v');
+  await p.tap('[data-testid=next-breast]');
+  await only(SHEET, '.screen');
+  assert.equal(await p.getAttribute(`[data-testid=tetee-start-${side}]`, 'data-next'), 'true', 'sein conseillé mis en avant');
+  assert.equal((await localEvents(p)).filter((e) => e.type === 'tetee' && !e.ended_at).length, 0, 'le chrono ne démarre pas tout seul');
+  await p.click('.sheet-close');
+
+  // Le reste de la carte : le libellé, le temps, la ligne du bas, le bas à droite, sous le carré.
+  const box = await p.locator('[data-testid=hero]').boundingBox();
+  const under = async (sel) => { const b = await p.locator(`[data-testid=hero] ${sel}`).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+  for (const point of [await under('.card-label'), await under('.meal-time'), await under('.meta-row'), [box.x + box.width - 40, box.y + box.height - 10]]) {
+    await p.touchscreen.tap(...point);
+    await only(STATS, SHEET);
+    await back(p);
+  }
+
+  // Clavier : le carré suit la carte ; Entrée et Espace.
+  for (const key of ['Enter', 'Space']) {
+    await p.focus('[data-testid=hero-stats]');
+    await p.keyboard.press(key);
+    await only(STATS, SHEET);
+    await back(p);
+    await p.focus('[data-testid=hero-stats]');
+    await p.keyboard.press('Tab');
+    assert.equal(await p.evaluate(() => document.activeElement.dataset.testid), 'next-breast');
+    await p.keyboard.press(key);
+    await only(SHEET, '.screen');
+    await p.click('.sheet-close');
+  }
+
+  // On voit qu'il se touche : il change d'aspect sous le doigt, pas la carte.
+  const look = () => p.$$eval('[data-testid=next-breast], [data-testid=hero]', (els) => els.map((e) => { const c = getComputedStyle(e); return [c.transform, c.filter, c.backgroundColor, c.opacity].join('|'); }));
+  await p.waitForTimeout(300);
+  const [cardOff, badgeOff] = await look();
+  await p.hover('[data-testid=next-breast]');
+  await p.mouse.down();
+  await p.waitForTimeout(300);
+  const [cardOn, badgeOn] = await look();
+  await p.mouse.move(5, 5);
+  await p.mouse.up();
+  assert.notEqual(badgeOn, badgeOff, 'état appuyé du carré');
+  assert.equal(cardOn, cardOff, 'la carte ne réagit pas quand on touche le carré');
+  assert.equal(await p.locator('.sheet, .screen').count(), 0, 'doigt parti ailleurs : rien ne s\'ouvre');
+  await P.ctx.close();
+
+  // Garde : pas de carré, la carte entière est un bouton (stats).
+  const G = await openApp(env, env.garde, 'G', { device: devices['Pixel 7'], prepare: jour.prepare });
+  await G.page.waitForFunction(() => document.querySelector('[data-testid=hero]')?.tagName === 'BUTTON', null, { timeout: TIMEOUT });
+  assert.equal(await G.page.locator('[data-testid=next-breast], [data-testid=hero-stats]').count(), 0);
+  await G.page.tap('[data-testid=hero]');
+  await G.page.waitForSelector(STATS, { timeout: TIMEOUT });
+  await G.ctx.close();
+});
+
 test('raccourcis Android : Biberon et Couche ouvrent leur feuille, Dodo endort, chez la garde aussi', async () => {
   const urls = await (await fetch(`${env.server.url}manifest.json`)).json();
   assert.deepEqual(urls.shortcuts.map((s) => s.url), ['./?action=biberon', './?action=couche', './?action=dodo', './?action=tetee']);
@@ -122,7 +205,7 @@ test('raccourcis Android : Biberon et Couche ouvrent leur feuille, Dodo endort, 
       assert.equal(await X.page.locator('[data-testid=sheet-repas]').count(), 0, `${label} : ${kind} directement`);
     }
     await X.page.goto(`${env.server.url}?action=dodo`);
-    await X.page.waitForFunction(() => /(Sieste|Nuit) commencée/.test(document.querySelector('[data-testid=toast-text]')?.textContent || ''), null, { timeout: TIMEOUT });
+    await X.page.waitForFunction(() => /s'endort/.test(document.querySelector('[data-testid=toast-text]')?.textContent || ''), null, { timeout: TIMEOUT });
     await X.page.click('[data-testid=toast-undo]');
     await waitSettled(X.page, (events) => events.filter((e) => e.type === 'sommeil').every((e) => e.deleted_at)); // sinon l'autre téléphone la croit endormie
     await X.ctx.close();

@@ -3,7 +3,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  MINUTE, HOUR, parisWallToMs, parisDay, summary24h, daySummary, eventsOnDay, lastEvent, firstEventMs,
+  MINUTE, HOUR, parisWallToMs, parisDay, summary24h, daySummary, dayBounds, dayLines, lastEvent, firstEventMs,
   mealStats, sleepStats, diaperStats, whoDidWhat, nextBreast, ongoing,
   REACTIONS, SOCIAL_TYPES, isSocial, canReply, repliesOf, reactionsOf, ownReaction, replyCount, quotedReply,
 } from '../js/calc.js';
@@ -47,8 +47,8 @@ describe('les calculs ignorent les types reponse et reaction', () => {
     assert.deepEqual(summary24h(all, NOW), summary24h(plain, NOW));
     const day = parisDay(NOW);
     assert.deepEqual(daySummary(all, day, NOW), daySummary(plain, day, NOW));
-    assert.deepEqual(eventsOnDay(all, day).map((e) => e.id), eventsOnDay(plain, day).map((e) => e.id));
-    assert.ok(eventsOnDay(all, day).every((e) => !isSocial(e)));
+    assert.deepEqual(dayLines(all, dayBounds(day), NOW), dayLines(plain, dayBounds(day), NOW));
+    assert.ok(dayLines(all, dayBounds(day), NOW).every((l) => !isSocial(l.event)));
   });
 
   test('dernier event, sein conseillé, en cours, première saisie', () => {

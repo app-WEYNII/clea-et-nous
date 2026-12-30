@@ -5,12 +5,12 @@
 
 import { h, doerName } from './dom.js';
 import { icon } from './icons.js';
-import { dueReminders, reminderLine, sleepState, formatChrono, formatClock, plural, ongoing } from '../calc.js';
+import { dueReminders, reminderLine, sleepNow, dodoKind, nightOf, KIND_LABEL, formatChrono, formatClock, ongoing } from '../calc.js';
 import { giveMedication, openReminderCheck } from './sante.js';
 import { openCouche, openBiberon, openPlus } from './entries.js';
 import { openRepas, openManualTetee } from './tetee.js';
 import { openSouvenirs } from './journal.js';
-import { toggleSommeil, startWaking, resumeSleep, babyName, KIND_LABEL } from './sommeil.js';
+import { toggleSommeil, babyName } from './sommeil.js';
 import { openStatDetail } from './stats.js';
 import * as wakePrompt from './wake-prompt.js';
 import { laterMap, frontReminder, notYet, reopen, onLaterChange } from '../plus-tard.js';
@@ -34,10 +34,10 @@ export function bottomBlock(getCtx) {
     el,
     pill: reminder.pill,
     update(events, now) {
-      const sleeping = ongoing(events, 'sommeil');
+      const { current, sleep: open } = sleepNow(events, now); // réveil resté ouvert (v38) : elle est éveillée
       reminder.update(events, now);
-      sleep.update(sleeping, events, now);
-      bar.update(Boolean(ongoing(events, 'tetee')), Boolean(sleeping));
+      sleep.update(current ? { sleep: open, dodo: current } : null, events, now);
+      bar.update(Boolean(ongoing(events, 'tetee')), Boolean(current));
     },
     tick: () => sleep.tick(),
     unmount: () => reminder.unmount(),
@@ -103,27 +103,22 @@ function reminderSlot(getCtx) {
 }
 
 // ---------- sommeil (tant qu'elle dort) ----------
-// Calculé à partir des heures enregistrées (started_at du sommeil, des réveils) : juste après
-// fermeture / réouverture de l'app et identique sur tous les téléphones, garde comprise.
-// Terminer le sommeil : le bouton « Fin dodo » de la barre, juste en dessous.
+// Le chrono du dodo en cours, calculé à partir des heures enregistrées : juste après fermeture /
+// réouverture de l'app et identique sur tous les téléphones, garde comprise. Pas de bouton ici :
+// « Réveillée » est dans la barre, juste en dessous.
 
 function sleepSlot(getCtx) {
   const el = h('div', { class: 'dock-slot' });
-  let now0 = null; // { sleep, events } : le sommeil affiché
+  let shown = null; // { sleep, dodo, events } : le dodo affiché
   let parts = null;
 
   function row(sleep) {
-    const label = h('span', { 'data-sleep': 'label' });
     const chrono = h('span', { class: 'dock-chrono', 'data-sleep': 'chrono' });
     const detail = h('span', { class: 'dock-sub', 'data-sleep': 'detail' });
     const by = h('span', { class: 'sr-only', 'data-sleep': 'by' });
-    const ico = h('span', { class: 'dock-icon' });
-    const main = h('button', { type: 'button', class: 'dock-main', 'aria-live': 'off', onclick: () => openStatDetail(getCtx(), 'sommeil') },
-      ico, lines(h('span', { class: 'dock-title' }, label, ' ', chrono), detail), by);
-    const waking = btn('dock-btn-sommeil', 'sleep-waking', '', () => {
-      const st = sleepState(now0.sleep, now0.events, Date.now());
-      return st.open ? resumeSleep(getCtx(), st.open) : startWaking(getCtx(), now0.sleep);
-    });
+    const line = h('div', { class: 'dock-line' },
+      h('button', { type: 'button', class: 'dock-main', 'aria-live': 'off', onclick: () => openStatDetail(getCtx(), 'sommeil') },
+        h('span', { class: 'dock-icon' }, icon('lune', 22)), lines(h('span', { class: 'dock-title' }, 'Dort ', chrono), detail), by));
     // Question restée sans réponse, sur CE téléphone seulement (wake-prompt.js) : elle prend la place de la ligne.
     const askSub = h('span', { class: 'dock-sub', 'data-sleep': 'prompt' });
     const answer = async (yes) => { await wakePrompt.answer(getCtx(), yes); tick(); };
@@ -132,36 +127,15 @@ function sleepSlot(getCtx) {
       h('div', { class: 'dock-btns' },
         btn('dock-btn-sommeil-strong', 'sleep-prompt-yes', 'Oui', () => answer(true)),
         btn('dock-btn-sommeil', 'sleep-prompt-no', 'Non', () => answer(false))));
-    const line = h('div', { class: 'dock-line' }, main, h('div', { class: 'dock-btns' }, waking));
-    const section = h('section', { class: 'dock-row dock-sleep', 'data-testid': 'sleep-banner', 'data-id': sleep.id, 'aria-label': 'Sommeil en cours' }, line, ask);
-    return { id: sleep.id, section, label, chrono, detail, by, ico, waking, line, ask, askSub };
+    const section = h('section', { class: 'dock-row dock-sleep', 'data-testid': 'sleep-banner', 'data-id': sleep.id, 'aria-label': 'Dodo en cours' }, line, ask);
+    return { id: sleep.id, section, chrono, detail, by, line, ask, askSub };
   }
 
   function tick() {
-    if (!now0 || !parts) return;
-    const ctx = getCtx();
-    const { sleep, events } = now0;
+    if (!shown || !parts) return;
     const now = Date.now();
-    const st = sleepState(sleep, events, now);
-    const awake = Boolean(st.open);
-    const kind = sleep.data?.kind === 'nuit' ? 'nuit' : 'sieste';
-    const state = awake ? 'reveillee' : 'dort';
-    if (parts.section.dataset.state !== state) {
-      parts.section.dataset.state = state;
-      parts.ico.replaceChildren(icon(awake ? 'soleil' : 'lune', 22));
-      parts.waking.textContent = awake ? 'Rendormie' : 'Réveillée';
-      parts.waking.setAttribute('aria-label', awake
-        ? `Rendormie : ${babyName(ctx)} s'est rendormie`
-        : `Réveillée : ${babyName(ctx)} se réveille un moment, le sommeil continue`);
-    }
-    parts.section.dataset.kind = kind;
-    setText(parts.label, awake ? 'Réveillée' : 'Dort');
-    setText(parts.chrono, formatChrono(awake ? now - st.openSinceMs : st.totalMs));
-    setText(parts.detail, `${KIND_LABEL[kind]} en cours${st.wakings ? ` · ${plural(st.wakings, 'réveil')}` : ''}`);
-    const doer = doerName(ctx, sleep);
-    setText(parts.by, doer ? `, couchée par ${doer}` : '');
-
-    const ask = wakePrompt.pending(ctx, events, now);
+    setText(parts.chrono, formatChrono(now - shown.dodo.startMs));
+    const ask = wakePrompt.pending(getCtx(), shown.events, now);
     parts.ask.hidden = !ask;
     parts.line.hidden = Boolean(ask);
     if (ask) setText(parts.askSub, `saisie à ${formatClock(ask.atMs)}`);
@@ -170,13 +144,20 @@ function sleepSlot(getCtx) {
   return {
     el,
     tick,
-    update(sleep, events, now) {
-      now0 = sleep ? { sleep, events } : null;
-      if (!sleep) wakePrompt.pending(getCtx(), events, now); // sommeil terminé : la question en attente s'efface
-      if (parts?.id !== sleep?.id) {
-        parts = sleep ? row(sleep) : null;
+    update(sleeping, events, now) {
+      shown = sleeping ? { ...sleeping, events } : null;
+      if (!shown) wakePrompt.pending(getCtx(), events, now); // elle ne dort plus : la question en attente s'efface
+      if (parts?.id !== shown?.sleep.id) {
+        parts = shown ? row(shown.sleep) : null;
         el.replaceChildren(...(parts ? [parts.section] : []));
       }
+      if (!shown) return;
+      const ctx = getCtx();
+      const kind = dodoKind(shown.dodo, nightOf(ctx.household));
+      parts.section.dataset.kind = kind;
+      setText(parts.detail, `${KIND_LABEL[kind]} en cours`);
+      const doer = doerName(ctx, shown.sleep);
+      setText(parts.by, doer ? `, couchée par ${doer}` : '');
       tick();
     },
   };
@@ -206,16 +187,16 @@ function actionBar(getCtx) {
 
   return {
     el,
-    /** Dodo devient « Fin dodo » quand elle dort ; Repas devient « En cours » pendant une tétée. */
+    /** Dodo devient « Réveillée » quand elle dort ; Repas devient « En cours » pendant une tétée. */
     update(teteeRunning, sleeping) {
       const state = sleeping ? 'dort' : 'eveillee';
       const name = babyName(getCtx());
       if (dodo.dataset.state !== state) {
         dodo.dataset.state = state;
         dodo.querySelector('.action-icon').replaceChildren(icon(sleeping ? 'soleil' : 'lune', 24));
-        dodo.querySelector('.action-label').textContent = sleeping ? 'Fin dodo' : 'Dodo';
+        dodo.querySelector('.action-label').textContent = sleeping ? 'Réveillée' : 'Dodo';
       }
-      dodo.setAttribute('aria-label', sleeping ? `Fin dodo : ${name} se réveille` : `Dodo : ${name} s'endort`);
+      dodo.setAttribute('aria-label', sleeping ? `Réveillée : ${name} se réveille, fin du dodo` : `Dodo : ${name} s'endort`);
       if (parent) {
         repas.dataset.state = teteeRunning ? 'en-cours' : '';
         setText(repas.querySelector('.action-label'), teteeRunning ? 'En cours' : 'Repas');

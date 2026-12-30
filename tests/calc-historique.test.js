@@ -2,7 +2,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  HOUR, MINUTE, parisWallToMs, parisDay, shiftDay, dayBounds, dayLabel, eventsOnDay, daySummary,
+  HOUR, MINUTE, parisWallToMs, parisDay, shiftDay, dayBounds, dayLabel, dayLines, daySummary,
   describeEvent, wallTimeOnDay, manualTetee,
 } from '../js/calc.js';
 
@@ -47,8 +47,8 @@ describe('historique', () => {
   ];
 
   test('saisies du jour, plus récente d\'abord, supprimées exclues', () => {
-    const day = eventsOnDay(events, { y: 2026, mo: 12, d: 9 });
-    assert.deepEqual(day.map((e) => e.type), ['couche', 'biberon', 'tetee', 'couche']);
+    const day = dayLines(events, dayBounds({ y: 2026, mo: 12, d: 9 }), at(10, 0, 0));
+    assert.deepEqual(day.map((l) => l.event.type), ['couche', 'biberon', 'tetee', 'couche']);
   });
 
   test('résumé du jour : le sommeil de la nuit compte au prorata', () => {
@@ -61,11 +61,11 @@ describe('historique', () => {
   });
 
   test('descriptions', () => {
-    const [c, b, t] = eventsOnDay(events, { y: 2026, mo: 12, d: 9 });
+    const [c, b, t] = dayLines(events, dayBounds({ y: 2026, mo: 12, d: 9 }), at(10, 0, 0)).map((l) => l.event);
     assert.deepEqual(describeEvent(c, NOW), { title: 'Couche', detail: 'pipi + caca, jaune' });
     assert.deepEqual(describeEvent(b, NOW), { title: 'Biberon', detail: '90 ml, lait maternel' });
     assert.equal(sp(describeEvent(t, NOW).detail), '18 min, gauche 12 min, droit 6 min');
-    assert.equal(describeEvent(events[5], NOW).title, 'Nuit');
+    assert.equal(describeEvent(events[5], NOW).title, 'Dodo');
     assert.equal(sp(describeEvent(events[5], NOW).detail), '8 h, réveil à 06:00');
     assert.equal(describeEvent(ev('sommeil', NOW, { data: { kind: 'sieste' } }), NOW).detail, 'dort encore');
     assert.deepEqual(

@@ -79,6 +79,10 @@ export function listEvents(householdId) {
 
 /**
  * Saisie locale : écrit l'event (marqué _pending) et l'ajoute à l'outbox, atomiquement.
+ * queued_at donne l'ordre d'envoi : toujours plus grand que ceux déjà en file, même si l'horloge du
+ * téléphone recule ou si deux saisies tombent à la même milliseconde. La fin d'un dodo part ainsi
+ * toujours avant le suivant (un seul sommeil ouvert par bébé). Modifier une saisie encore en file ne
+ * change pas sa place.
  * @param {object} row ligne complète au format serveur (sans updated_at / created_*)
  * @param {string[]} [touched] colonnes / clés de data modifiées par cette saisie
  */
@@ -86,11 +90,12 @@ export function enqueue(row, touched = []) {
   return withTx(['events', 'outbox'], 'readwrite', async ({ events, outbox }) => {
     const prev = await reqP(outbox.get(row.id));
     const local = await reqP(events.get(row.id));
+    const last = Math.max(0, ...(await reqP(outbox.getAll())).map((x) => x.queued_at));
     outbox.put({
       id: row.id,
       row,
       rev: (prev?.rev || 0) + 1,
-      queued_at: prev?.queued_at ?? Date.now(),
+      queued_at: prev?.queued_at ?? Math.max(Date.now(), last + 1),
       isNew: prev ? Boolean(prev.isNew) : !local,
       touched: [...new Set([...(prev?.touched || []), ...touched])],
     });
@@ -136,11 +141,19 @@ export function applyRemote(rows) {
   });
 }
 
-/** Retire un event de la copie locale ET de l'outbox (rejet définitif par le serveur). */
-export function dropLocal(id) {
-  return withTx(['events', 'outbox'], 'readwrite', ({ events, outbox }) => {
+/**
+ * Retire un event de la copie locale ET de l'outbox (rejet définitif par le serveur), sauf s'il a
+ * été modifié pendant l'envoi (un dodo refusé parce qu'ouvert, terminé entre-temps) : la nouvelle
+ * version n'a pas été refusée, elle reste en file.
+ * @returns {Promise<boolean>} true si l'event a été retiré
+ */
+export function dropLocal(id, rev) {
+  return withTx(['events', 'outbox'], 'readwrite', async ({ events, outbox }) => {
+    const entry = await reqP(outbox.get(id));
+    if (entry && entry.rev !== rev) return false;
     events.delete(id);
     outbox.delete(id);
+    return true;
   });
 }
 

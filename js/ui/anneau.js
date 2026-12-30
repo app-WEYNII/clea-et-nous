@@ -141,8 +141,8 @@ function draw(ring, size) {
   if (ring.last) {
     centre.append(
       text('ring-k', 0, big ? -20 : -12, 'Dernier'),
-      text('ring-v', 0, big ? 7 : 5, formatClock(toMs(ring.last.started_at))),
-      text('ring-n', 0, big ? 25 : 17, ringName(ring.last)));
+      text('ring-v', 0, big ? 7 : 5, formatClock(ring.last.startMs)),
+      text('ring-n', 0, big ? 25 : 17, ringName(ring.last.event)));
   } else {
     centre.append(text('ring-n', 0, -2, 'Rien'), text('ring-n', 0, big ? 13 : 10, 'de noté'));
   }
@@ -244,7 +244,7 @@ export function ringKey(kind) {
 
 /** Résumé en une phrase, pour l'étiquette de l'anneau. */
 function summaryLabel(title, ring, sommeilMs) {
-  const last = ring.last ? ` Dernière saisie à ${formatClock(toMs(ring.last.started_at))}, ${ringName(ring.last).toLowerCase()}.` : '';
+  const last = ring.last ? ` Dernière saisie à ${formatClock(ring.last.startMs)}, ${ringName(ring.last.event).toLowerCase()}.` : '';
   return `${title} : ${formatDuration(sommeilMs)} de sommeil, ${ring.meals.length} repas, ${plural(ring.pipis.length, 'pipi')}, ${plural(ring.cacas.length, 'caca')}.${last}`;
 }
 

@@ -39,13 +39,12 @@ const clean = async () => {
   await cleanTestHousehold(env.parent, env.garde);
   await restWrite(env.parent, 'DELETE', `reminders?household_id=eq.${TEST_HOUSEHOLD}`);
 };
-/** Un écran complet : rappel dû, sieste avec un réveil en cours, des saisies pour que les cartes dépassent. */
+/** Un écran complet : rappel dû, dodo en cours, des saisies pour que les cartes dépassent. */
 async function seed() {
   await clean();
   const now = jour.now();
   await ev('sommeil', now - 400 * MIN, now - 100 * MIN, { kind: 'nuit', kind_manuel: true });
-  const dodo = await ev('sommeil', now - 100 * MIN, null, { kind: 'sieste', kind_manuel: true });
-  await ev('reveil', now - 72 * MIN, null, { cible: dodo }); // « Réveillée 1:12:05 » : le plus large
+  await ev('sommeil', now - 72 * MIN, null, { kind: 'sieste', kind_manuel: false }); // « Dort 1:12:05 », « Réveillée » dans la barre
   await ev('couche', now - 54 * MIN, null, { pipi: false, caca: true });
   await ev('biberon', now - 200 * MIN, null, { ml: 60, lait: 'maternel' });
   await ev('croissance', now - 600 * MIN, null, { poids_g: 3420 });
@@ -59,7 +58,7 @@ const lineOf = (id) => `${LINE}[data-id="${id}"]`;
 const pillText = (page) => page.$$eval(`${PILL} .late-pill > span:not(.icon)`, (s) => s.map((x) => x.textContent).join(' '));
 const ready = async (page) => {
   await page.waitForSelector(lineOf(VITD), { timeout: TIMEOUT });
-  await page.waitForSelector('[data-testid=sleep-banner][data-state=reveillee]', { timeout: TIMEOUT });
+  await page.waitForSelector('[data-testid=sleep-banner]', { timeout: TIMEOUT });
 };
 
 before(async () => {

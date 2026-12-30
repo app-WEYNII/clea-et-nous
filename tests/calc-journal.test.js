@@ -6,7 +6,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parisWallToMs, summary24h, daySummary, parisDay, mealStats, whoDidWhat, firstEventMs, describeEvent,
-  canReply, isMemory, isEntry, eventsOnDay, weekReport, buildExport, calendarMarks, calendarDay,
+  canReply, isMemory, isEntry, dayBounds, dayLines, weekReport, buildExport, calendarMarks, calendarDay,
   ageLong, memoryAge, memoryFeed, memoryDateLabel, memoryDayLabel, souvenirError, souvenirPhotoPath, souvenirMiniPath, fitWithin, formatBytes,
   souvenirPhotos, souvenirCover, withPhotos, mergePhotos, mergeCover, COUVERTURE_ANCIENNE, SOUVENIR_SUGGESTIONS,
   souvenirVideoPath, isVideo, videoLength, mediaCount, videosToForget,
@@ -406,7 +406,7 @@ describe('un souvenir n\'entre dans aucun total', () => {
   });
 
   test('apparaît dans la journée de son jour', () => {
-    assert.ok(eventsOnDay(events, parisDay(NOW), NOW).some((e) => e.id === s.id));
+    assert.ok(dayLines(events, dayBounds(parisDay(NOW)), NOW).some((l) => l.event.id === s.id));
   });
 
   test('pas sur la page du pédiatre, même commenté', () => {

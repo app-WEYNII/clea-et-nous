@@ -531,13 +531,13 @@ test("toujours 0 h - 24 h : 19 h 59, 20 h 01, 23 h 59 et 0 h 01, app restée ouv
   await ev('sommeil', t(22, 30), t(23, 30), { kind: 'nuit', kind_manuel: false });
   await at(t(23, 59), '6 h dodo');
   assert.deepEqual(await counters(), ["Aujourd'hui", '6 h dodo', '2 repas', '1 pipi', '1 caca']);
-  assert.match(await p.textContent('[data-testid=sleep]'), /2\sréveils cette nuit/, 'la carte Sommeil garde les réveils de la nuit');
+  assert.match(await p.textContent('[data-testid=sleep]'), /Éveillée29\smindernier dodo 1\sh$/, 'la carte Sommeil : depuis son réveil, et le dernier dodo');
 
-  // 0 h 01 : un nouveau jour, l'anneau est vide ; la carte Sommeil parle toujours de la même nuit.
+  // 0 h 01 : un nouveau jour, l'anneau est vide ; la carte Sommeil parle toujours du même dodo.
   await at(t(24, 1), '0 min dodo');
   assert.deepEqual(await counters(), ["Aujourd'hui", '0 min dodo', '0 repas', '0 pipi', '0 caca']);
   assert.deepEqual(await marks(p, '[data-testid=anneau]'), { sommeil: 0, repas: 0, pipi: 0, caca: 0, maintenant: 1 });
-  assert.match(await p.textContent('[data-testid=sleep]'), /2\sréveils cette nuit/);
+  assert.match(await p.textContent('[data-testid=sleep]'), /Éveillée31\smindernier dodo 1\sh$/);
   await checkNoWhite(p, 'accueil à 0 h 01');
   await X.ctx.close();
 });

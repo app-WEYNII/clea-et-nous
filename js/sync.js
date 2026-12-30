@@ -233,6 +233,12 @@ function isTransient(error, status) {
   return status >= 500 || status === 401 || status === 408 || status === 429;
 }
 
+/** Saisie modifiée pendant que le serveur refusait l'ancienne version : la nouvelle part au tour suivant. */
+function sendAgain() {
+  flushAgain = true;
+  return 'ok';
+}
+
 async function sendOne(entry) {
   const { row } = entry;
   let res;
@@ -270,7 +276,7 @@ async function sendOne(entry) {
     q = row.type === 'reveil' ? q.eq('data->>cible', row.data?.cible) : q.eq('baby_id', row.baby_id);
     const cur = await q.maybeSingle();
     if (cur.error && isTransient(cur.error, cur.status)) return 'retry';
-    await store.dropLocal(row.id);
+    if (!await store.dropLocal(row.id, entry.rev)) return sendAgain();
     if (cur.data) await store.applyRemote([cur.data]);
     emitChange();
     if (cur.data) emitNotice({ kind: 'adopted', row: cur.data });
@@ -285,7 +291,7 @@ async function sendOne(entry) {
       .lte('started_at', new Date(day.getTime() + 86_400_000).toISOString());
     if (cur.error && isTransient(cur.error, cur.status)) return 'retry';
     const same = (cur.data || []).find((r) => parisDayKey(r.started_at) === parisDayKey(row.started_at));
-    await store.dropLocal(row.id);
+    if (!await store.dropLocal(row.id, entry.rev)) return sendAgain();
     if (same) await store.applyRemote([same]);
     emitChange();
     if (same) emitNotice({ kind: 'adopted', row: same });
@@ -296,7 +302,7 @@ async function sendOne(entry) {
   console.warn('Saisie refusée par le serveur', error.code, error.message, row);
   const srv = await sb.from('events').select('*').eq('id', row.id).maybeSingle();
   if (srv.error && isTransient(srv.error, srv.status)) return 'retry';
-  await store.dropLocal(row.id);
+  if (!await store.dropLocal(row.id, entry.rev)) return sendAgain();
   if (srv.data) await store.applyRemote([srv.data]);
   emitChange();
   emitNotice({ kind: 'refused', row, code: error.code });

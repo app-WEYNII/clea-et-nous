@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   HOUR, MINUTE, parisWallToMs, ongoing, lastSein, nextBreast, teteeState, teteeStart,
   teteeSwitch, teteePause, teteeResume, teteeStop, manualTetee, formatChrono, sleepKind,
-  awakeMs, nightBounds, nightWakings, sleepOnDay,
+  sleepNow, sleepPeriods, nightEndingOn, nightWakings, sleepOnDay,
 } from '../js/calc.js';
 
 const iso = (ms) => new Date(ms).toISOString();
@@ -130,39 +130,25 @@ describe('sommeil', () => {
     assert.equal(sleepKind(parisWallToMs(2026, 12, 9, 7, 0), '20:00', '07:00'), 'sieste', 'la fin de plage est exclue');
   });
 
-  test('temps d\'éveil = maintenant − fin du dernier sommeil', () => {
+  test('éveillée : depuis la fin du dernier dodo', () => {
     const a = sleep(T0 - 5 * HOUR, T0 - 4 * HOUR);
     const b = sleep(T0 - 2 * HOUR, T0 - 45 * MINUTE);
-    assert.equal(awakeMs([a, b], T0), 45 * MINUTE);
-    assert.equal(awakeMs([a, b, sleep(T0 - 10 * MINUTE, null)], T0), null, 'elle dort');
-    assert.equal(awakeMs([], T0), null);
+    assert.equal(sleepNow([a, b], T0).last.endMs, T0 - 45 * MINUTE);
+    assert.equal(sleepNow([a, b], T0).current, null);
+    assert.equal(sleepNow([a, b, sleep(T0 - 10 * MINUTE, null)], T0).current.startMs, T0 - 10 * MINUTE, 'elle dort');
+    assert.deepEqual(sleepNow([], T0), { current: null, last: null, sleep: null });
   });
 
-  test('bornes de la nuit : en cours la nuit, dernière nuit le jour', () => {
-    const at3 = nightBounds(parisWallToMs(2026, 12, 10, 3, 0), '20:00', '07:00');
-    assert.equal(at3.start, parisWallToMs(2026, 12, 9, 20, 0));
-    assert.equal(at3.end, parisWallToMs(2026, 12, 10, 7, 0));
-    assert.equal(at3.current, true);
-
-    const at22 = nightBounds(parisWallToMs(2026, 12, 9, 22, 0), '20:00', '07:00');
-    assert.equal(at22.start, parisWallToMs(2026, 12, 9, 20, 0));
-    assert.equal(at22.current, true);
-
-    const at15 = nightBounds(parisWallToMs(2026, 12, 10, 15, 0), '20:00', '07:00');
-    assert.equal(at15.start, parisWallToMs(2026, 12, 9, 20, 0));
-    assert.equal(at15.current, false);
-  });
-
-  test('nuit du changement d\'heure : 10 h ou 12 h réelles', () => {
+  test('nuit du changement d\'heure : 9 h ou 11 h réelles', () => {
     // 28→29/03/2026 : on avance d'une heure ; 24→25/10/2026 : on recule.
-    const spring = nightBounds(parisWallToMs(2026, 3, 29, 9, 0), '21:00', '07:00');
+    const spring = nightEndingOn({ y: 2026, mo: 3, d: 29 }, '21:00', '07:00');
     assert.equal(spring.end - spring.start, 9 * HOUR);
-    const autumn = nightBounds(parisWallToMs(2026, 10, 25, 9, 0), '21:00', '07:00');
+    const autumn = nightEndingOn({ y: 2026, mo: 10, d: 25 }, '21:00', '07:00');
     assert.equal(autumn.end - autumn.start, 11 * HOUR);
   });
 
   test('réveils nocturnes : fins de sommeil strictement dans la plage', () => {
-    const n = nightBounds(parisWallToMs(2026, 12, 10, 9, 0), '20:00', '07:00');
+    const n = nightEndingOn({ y: 2026, mo: 12, d: 10 }, '20:00', '07:00');
     const events = [
       sleep(parisWallToMs(2026, 12, 9, 17, 0), parisWallToMs(2026, 12, 9, 19, 30)),  // sieste finie avant la nuit
       sleep(parisWallToMs(2026, 12, 9, 20, 30), parisWallToMs(2026, 12, 10, 0, 40)), // réveil 1
@@ -170,7 +156,7 @@ describe('sommeil', () => {
       sleep(parisWallToMs(2026, 12, 10, 4, 50), parisWallToMs(2026, 12, 10, 7, 0)),   // réveil du matin : pas « strictement dans »
       sleep(parisWallToMs(2026, 12, 10, 1, 0), parisWallToMs(2026, 12, 10, 2, 0), { deleted_at: iso(T0) }),
     ];
-    assert.equal(nightWakings(events, n.start, n.end), 2);
+    assert.equal(nightWakings(sleepPeriods(events, T0 + DAYS(1)), n.start, n.end), 2);
   });
 
   test('sommeil par jour calendaire : chevauchement de minuit réparti au prorata', () => {

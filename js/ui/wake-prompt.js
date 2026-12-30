@@ -1,13 +1,13 @@
 // Clea & Nous — « Sommeil en cours : elle est réveillée ? » après une tétée, un biberon, une
-// couche ou un bain noté pendant un sommeil (sans réveil ouvert).
+// couche ou un bain noté pendant un dodo. Oui : le dodo se termine à l'heure de la saisie.
 // La question est posée dans le toast de la saisie (10 s). Sans réponse, elle prend la place de la
 // ligne de sommeil sur CE téléphone (« Elle est réveillée ? · saisie à 03:12 · Oui / Non ») jusqu'à
-// une réponse, la fin du sommeil, l'annulation de la saisie ou un réveil noté ailleurs.
+// une réponse, la fin du sommeil ou l'annulation de la saisie.
 // État propre à l'appareil (comme le thème) : localStorage, jamais synchronisé.
 
 import * as store from '../store.js';
 import { wakingPrompt, pendingWakingPrompt, suggestsAwake, toMs } from '../calc.js';
-import { startWaking } from './sommeil.js';
+import { endSleep } from './sommeil.js';
 
 const KEY = 'clea-et-nous-wake-prompt';
 let asking = null; // id de la saisie dont le toast pose la question en ce moment
@@ -32,7 +32,7 @@ export async function questionFor(ctx, row) {
   asking = row.id;
   return {
     text: 'Sommeil en cours : elle est réveillée ?',
-    yes: { label: 'Noter un réveil', testid: 'toast-wake-yes', run: () => answer(ctx, true) },
+    yes: { label: 'Oui, réveillée', testid: 'toast-wake-yes', run: () => answer(ctx, true) },
     no: { label: 'Non, elle dort', testid: 'toast-wake-no', run: () => answer(ctx, false) },
     // Toast fermé sans réponse : la question passe dans le bloc du bas.
     onClose: () => { if (asking === row.id) asking = null; },
@@ -55,14 +55,14 @@ export function pending(ctx, events, nowMs) {
   return asking === p.eventId ? null : live;
 }
 
-/** Oui : un réveil ouvert démarre à l'heure de la saisie. Non : on oublie la question. */
+/** Oui : le dodo se termine à l'heure de la saisie. Non : on oublie la question. */
 export async function answer(ctx, yes) {
   const p = read();
   write(null);
   asking = null;
   if (!yes || !p) return;
   const live = pendingWakingPrompt(await store.listEvents(ctx.householdId), p, Date.now());
-  if (live) await startWaking(ctx, live.sleep, live.atMs);
+  if (live) await endSleep(ctx, live.sleep, { atMs: live.atMs });
 }
 
 /** La saisie vient d'être annulée depuis son toast : plus de question. */

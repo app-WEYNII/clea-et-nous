@@ -189,8 +189,9 @@ function whoList(ctx, reactions) {
 
 /** Appui long ou bouton « Réagir » : les 6 émojis ; la feuille se ferme après le choix. */
 export async function openReactionPicker(ctx, target) {
-  const reactions = reactionsOf(await store.listEvents(ctx.householdId), target.id, ctx.userId);
-  const { title } = describeEvent(target, Date.now());
+  const events = await store.listEvents(ctx.householdId);
+  const reactions = reactionsOf(events, target.id, ctx.userId);
+  const { title } = describeEvent(target, Date.now(), events);
   const sheet = openSheet({ title: 'Réagir', subtitle: `${title} de ${formatClock(toMs(target.started_at))}`, testid: 'sheet-reagir' });
   sheet.body.append(reactionBar(ctx, target, reactions, () => sheet.close()));
 }
@@ -214,7 +215,7 @@ export async function openThread(ctx, target, {
   focusReply = false, replyTo = null, extra = [], actions = null, title: ownTitle = null, subtitle = null, lead = null,
 } = {}) {
   const now = Date.now();
-  const { title, detail } = describeEvent(target, now);
+  const { title, detail } = describeEvent(target, now, await store.listEvents(ctx.householdId));
   const by = doerName(ctx, target) || 'Ancien membre';
   const sheet = openSheet({
     title: ownTitle || `${title} de ${formatClock(toMs(target.started_at))}`,

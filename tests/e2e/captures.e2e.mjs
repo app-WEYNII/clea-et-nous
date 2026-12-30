@@ -215,12 +215,15 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
 
       await p.click('[data-testid=action-dodo]');
       await p.waitForSelector('[data-testid=sleep][data-state=dort]');
-      await p.waitForSelector('[data-testid=toast-kind]');
+      await p.waitForSelector('[data-testid=toast]');
       await shot(p, `${prefix}-13b-toast-dodo`, `${name} ${theme} toast dodo`, theme);
+      await p.click('[data-testid=toast-time]');           // endormie depuis 30 min : une vraie durée sur la capture
+      await p.click('[data-testid=toast-shift-30]');
+      await p.waitForFunction(() => /30\smin/.test(document.querySelector('[data-testid=sleep]').textContent), null, { timeout: TIMEOUT });
       await p.evaluate(() => document.querySelector('[data-testid=toast]')?.remove());
       await shot(p, `${prefix}-13-accueil-dort`, `${name} ${theme} accueil dort`, theme);
       await p.click('[data-testid=sleep]');
-      await p.waitForSelector('[data-testid=sleep-now]');
+      await p.waitForSelector('[data-testid=dodo-24h]');
       await shot(p, `${prefix}-14-sommeil`, `${name} ${theme} sommeil`, theme);
       await back(p);
 

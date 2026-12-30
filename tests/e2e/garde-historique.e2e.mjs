@@ -293,7 +293,7 @@ test('raccourcis Android : ?action= ouvre la saisie, une seule fois', async () =
 
   await P.page.goto(`${url}?action=dodo`);
   await P.page.waitForSelector('[data-testid=toast-text]', { timeout: TIMEOUT });
-  assert.match(await P.page.textContent('[data-testid=toast-text]'), /(Sieste|Nuit) commencée/);
+  assert.match(await P.page.textContent('[data-testid=toast-text]'), /s'endort/);
   await P.page.click('[data-testid=toast-undo]');
 
   await P.page.goto(`${url}?action=tetee`);

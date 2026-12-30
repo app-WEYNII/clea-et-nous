@@ -266,9 +266,9 @@ describe('lecture (ringRead)', () => {
     assert.equal(centre(read(all, 14, 40)), '14:40 · Rien · de noté');
   });
 
-  test('une nuit commencée la veille, coupée par un réveil : ses vraies heures', () => {
-    const line = '21:00 → 06:00 · Nuit · 9 h, dormi 8 h 30, 1 réveil';
-    assert.deepEqual(read(all, 0).lines, [line]);
+  test('une nuit commencée la veille, coupée par un réveil : deux dodos, leurs vraies heures', () => {
+    assert.deepEqual(read(all, 0).lines, ['21:00 → 03:00 · Nuit · 6 h']);
+    assert.deepEqual(read(all, 5).lines, ['03:30 → 06:00 · Nuit · 2 h 30']);
     assert.equal(centre(read(all, 0)), '00:00 · Dodo');
     const r = read(all, 3, 10);
     assert.equal(centre(r), '03:10 · Réveillée');
@@ -411,8 +411,14 @@ describe("contenu de l'anneau", () => {
       ev('reponse', at(26, 13), { cible: c.id, texte: 'ok' }), ev('reaction', at(26, 13), { cible: c.id, emoji: '👍' }),
       ev('reveil', at(26, 13), { cible: 'x' }), ev('rdv', at(26, 18), { categorie: 'pmi' }),
     ], day, NOW);
-    assert.equal(r.last.id, c.id);
+    assert.equal(r.last.event.id, c.id);
     assert.equal(r.pipis.length, 1);
+  });
+
+  test("dernière ligne : le dernier dodo d'un ancien sommeil avec réveil, à son heure", () => {
+    const s = ev('sommeil', at(26, 9), {}, at(26, 12));
+    const r = ringData([s, ev('couche', at(26, 10), { pipi: true }), ev('reveil', at(26, 10, 30), { cible: s.id }, at(26, 11))], day, NOW);
+    assert.deepEqual([r.last.event.id, r.last.startMs], [s.id, at(26, 11)]);
   });
 
   test('nom court au centre', () => {
@@ -463,7 +469,7 @@ describe('anneau et compteurs : la même période', () => {
       assert.deepEqual(ringTicks(period).map((t) => t.label), ['0h', '6h', '12h', '18h', '24h']);
       const s = same(period, now);
       near(ringData(soir, period, now).now, (h * 60 + mi) / 1440);
-      assert.equal(ringData(soir, period, now).last.type, h === 19 ? 'sommeil' : 'couche');
+      assert.equal(ringData(soir, period, now).last.event.type, h === 19 ? 'sommeil' : 'couche');
       return [s.repas, s.pipis, s.cacas, periodSummary(soir, period, now).sommeilMs];
     });
     const dodo = (min) => 6 * HOUR + min * MINUTE; // la fin de la nuit d'avant, plus le coucher de 19:30

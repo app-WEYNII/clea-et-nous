@@ -8,6 +8,7 @@ import {
   setup, openApp, cleanTestHousehold, rest, devices, waitStatus, waitRealtime, localEvents,
   checkLayout, checkNoWhite, openChrono, stopTetee, waitChronoAtLeast, waitChronoSince, waitSettled, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
+import { sleepKind } from '../../js/calc.js';
 
 let env, A, B, G;
 
@@ -189,33 +190,25 @@ test('tétée notée après coup', async () => {
   await waitStatus(A.page, 'Synchronisé');
 });
 
-test('sommeil : s\'endort dans A, se réveille dans B, sieste / nuit', async () => {
+test('sommeil : s\'endort dans A, se réveille dans B ; sieste ou nuit selon la plage du foyer', async () => {
   await A.page.click('[data-testid=action-dodo]');
-  await waitText(A.page, '[data-testid=toast-text]', /(Sieste|Nuit) commencée/);
+  await waitText(A.page, '[data-testid=toast-text]', /s'endort/);
   for (const x of [A, B, G]) {
     await x.page.waitForSelector('[data-testid=sleep][data-state=dort]', { timeout: TIMEOUT });
   }
-  assert.equal(await B.page.textContent('[data-testid=action-dodo] .action-label'), 'Fin dodo');
+  assert.equal(await B.page.textContent('[data-testid=action-dodo] .action-label'), 'Réveillée');
 
-  // Le type choisi automatiquement est le titre de la carte ; le toast propose de l'inverser
-  const auto = await A.page.getAttribute('[data-testid=sleep]', 'data-kind');
-  const label = { sieste: 'Sieste', nuit: 'Nuit' };
-  const inverse = auto === 'nuit' ? 'sieste' : 'nuit';
-  const title = () => B.page.textContent('[data-testid=sleep] .card-label');
-  assert.equal((await title()).trim(), label[auto]);
-  assert.equal((await A.page.textContent('[data-testid=toast-kind]')).trim(), `Changer en ${inverse}`);
-  await A.page.click('[data-testid=toast-kind]');
-  await waitText(A.page, '[data-testid=toast-text]', new RegExp(`${label[inverse]} commencée`));
-  await B.page.waitForSelector(`[data-testid=sleep][data-kind=${inverse}]`, { timeout: TIMEOUT });
-  assert.equal((await title()).trim(), label[inverse]);
-
-  // Bascule manuelle du type depuis la carte, figée ensuite
-  const kind = await A.page.getAttribute('[data-testid=sleep]', 'data-kind');
-  const other = kind === 'nuit' ? 'sieste' : 'nuit';
-  await A.page.click('[data-testid=sleep]');            // la carte ouvre la page Sommeil (sieste ou nuit, réveil)
-  await A.page.waitForSelector('[data-testid=screen-stats-sommeil] [data-testid=sleep-now]');
-  await A.page.click(`[data-testid=sleep-kind-${other}]`);
-  await B.page.waitForSelector(`[data-testid=sleep][data-kind=${other}]`, { timeout: TIMEOUT });
+  // Sieste ou nuit : le titre de la carte, selon la plage nuit du foyer ; plus de choix à la main.
+  const [hh] = await rest(env.parent, `households?select=night_start,night_end&id=eq.${TEST_HOUSEHOLD}`);
+  const [open] = await ongoingOnServer('sommeil');
+  const kind = sleepKind(Date.parse(open.started_at), hh.night_start, hh.night_end);
+  assert.equal(await A.page.getAttribute('[data-testid=sleep]', 'data-kind'), kind);
+  assert.equal((await B.page.textContent('[data-testid=sleep] .card-label')).trim(), kind === 'nuit' ? 'Nuit' : 'Sieste');
+  assert.equal(await A.page.locator('[data-testid=toast-kind]').count(), 0);
+  await A.page.click('[data-testid=sleep]');            // la carte ouvre la page Sommeil
+  await A.page.waitForSelector('[data-testid=screen-stats-sommeil] [data-testid=dodo-24h]');
+  assert.match(await A.page.textContent('[data-testid=dodo-24h]'), /en cours/);
+  assert.equal(await A.page.locator('[data-testid^=sleep-kind], [data-testid=sleep-now]').count(), 0);
   await A.page.click('[data-testid=screen-back]');
   await A.page.waitForSelector('.screen', { state: 'detached' });
   await A.page.screenshot({ path: `${SHOTS}iphone-13-jour-dort.png`, animations: 'disabled' });
@@ -232,7 +225,7 @@ test('sommeil : s\'endort dans A, se réveille dans B, sieste / nuit', async () 
   const [row] = await rest(env.parent,
     `events?select=ended_at,data&household_id=eq.${TEST_HOUSEHOLD}&type=eq.sommeil&deleted_at=is.null`);
   assert.ok(row.ended_at);
-  assert.deepEqual(row.data, { kind: other, kind_manuel: true });
+  assert.deepEqual(row.data, { kind, kind_manuel: false }); // toujours écrit, pour les téléphones restés en v38
 
   // Nouveau sommeil, puis « Annuler » le réveil : elle dort toujours (rien n'est supprimé)
   await B.page.click('[data-testid=action-dodo]');

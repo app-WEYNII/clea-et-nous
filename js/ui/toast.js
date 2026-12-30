@@ -15,23 +15,19 @@ let current = null;
  * @param {object} opts.event   event enregistré (id, started_at)
  * @param {number} [opts.baseMs] heure modifiable (par défaut started_at ; ended_at pour un réveil, une fin de tétée)
  * @param {() => Promise} opts.onUndo
- * @param {(ms: number) => Promise} [opts.onChangeTime] absent : pas de bouton « Modifier l'heure »
- * @param {{ label: string, testid?: string, run: () => Promise<string> }} [opts.extra] action en plus
- *   (« Changer en sieste ») ; run renvoie le message de confirmation.
+ * @param {(ms: number) => Promise} [opts.onChangeTime] absent : pas de bouton « Modifier l'heure » ;
+ *   peut renvoyer l'heure vraiment retenue (un réveil ne passe pas avant son endormissement)
  * @param {{ text: string, yes: object, no: object, onClose?: () => void }} [opts.question]
  *   question à deux réponses (« elle est réveillée ? ») : le toast reste alors 10 s ;
  *   fermé sans réponse, onClose prévient l'appelant (la question passe dans le bloc du bas).
  */
-export function showToast({ message, event, baseMs: base, onUndo, onChangeTime, extra, question }) {
+export function showToast({ message, event, baseMs: base, onUndo, onChangeTime, question }) {
   current?.dismiss();
 
   const text = h('p', { class: 'toast-text', 'data-testid': 'toast-text' }, message);
   const undo = h('button', { class: 'toast-btn', type: 'button', 'data-testid': 'toast-undo' }, 'Annuler');
   const when = h('button', { class: 'toast-btn', type: 'button', 'data-testid': 'toast-time' }, "Modifier l'heure");
-  const extraBtn = extra
-    ? h('button', { class: 'toast-btn toast-btn-extra', type: 'button', 'data-testid': extra.testid || 'toast-extra' }, extra.label)
-    : null;
-  const actions = h('div', { class: 'toast-actions' }, extraBtn, undo, onChangeTime ? when : null);
+  const actions = h('div', { class: 'toast-actions' }, undo, onChangeTime ? when : null);
   const timerBar = h('div', { class: 'toast-timer' });
   let questionRow = null;
   if (question) {
@@ -84,11 +80,6 @@ export function showToast({ message, event, baseMs: base, onUndo, onChangeTime, 
     arm(2500);
   }
 
-  extraBtn?.addEventListener('click', async () => {
-    freeze();
-    finish(await extra.run());
-  });
-
   undo.addEventListener('click', async () => {
     freeze();
     await onUndo();
@@ -98,8 +89,8 @@ export function showToast({ message, event, baseMs: base, onUndo, onChangeTime, 
   when.addEventListener('click', () => {
     freeze(); // le temps de choisir, le toast ne disparaît pas
     const apply = async (ms) => {
-      await onChangeTime(ms);
-      finish(`Heure modifiée : ${formatClock(ms)}`);
+      const kept = await onChangeTime(ms);
+      finish(`Heure modifiée : ${formatClock(typeof kept === 'number' ? kept : ms)}`);
     };
     const shifts = [5, 10, 15, 30].map((m) => h('button', {
       class: 'toast-btn', type: 'button', 'data-testid': `toast-shift-${m}`,

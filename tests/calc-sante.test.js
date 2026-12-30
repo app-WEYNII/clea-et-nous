@@ -3,7 +3,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  HOUR, MINUTE, DAY, parisWallToMs, parisDay, summary24h, daySummary, eventsOnDay, mealStats, sleepStats,
+  HOUR, MINUTE, DAY, parisWallToMs, parisDay, summary24h, daySummary, dayBounds, dayLines, mealStats, sleepStats,
   diaperStats, whoDidWhat, firstEventMs, lastEvent, describeEvent,
   parseCelsius, temperatureError, isFever, formatCelsius, normName, isTakeOf, takesOnDay, activeReminders,
   reminderStatus, dueReminders, medicationSummary, recentMedications, nextRdv, upcomingRdvs, formatRdvWhen,
@@ -200,9 +200,9 @@ describe('les RDV futurs et les « Pas aujourd\'hui » n\'entrent dans aucun cal
   test('récapitulatif de la journée, et la journée elle-même (un RDV apparaît une fois passé)', () => {
     const day = parisDay(NOW);
     assert.deepEqual(daySummary(all, day, NOW), daySummary(base, day, NOW));
-    const shown = eventsOnDay(all, day, NOW).map((e) => e.type);
+    const shown = dayLines(all, dayBounds(day), NOW).map((l) => l.event.type);
     assert.ok(!shown.includes('rdv'), 'RDV de 17:00 pas encore passé');
-    assert.ok(eventsOnDay(all, day, at(10, 17, 30)).some((e) => e.type === 'rdv'), 'visible une fois passé');
+    assert.ok(dayLines(all, dayBounds(day), at(10, 17, 30)).some((l) => l.event.type === 'rdv'), 'visible une fois passé');
     assert.ok(shown.includes('rappel_saute'), "« Pas aujourd'hui » affiché dans la journée");
   });
   test('stats sur 7 jours (repas, sommeil, couches)', () => {

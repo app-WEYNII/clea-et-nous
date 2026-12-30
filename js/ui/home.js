@@ -9,9 +9,8 @@ import * as store from '../store.js';
 import * as sync from '../sync.js';
 import {
   lastEvent, lastMeal, daySummary, elapsedParts, formatElapsed, feedingLevel, describeCouche, describeEvent,
-  toMs, ongoing, nextBreast, lastSein, teteeState, formatChrono, formatDuration, formatClock, formatWhen,
-  awakeMs, nightBounds, nightWakings, parisDay, dayBounds, plural, isEntry, sleepState, HOUR,
-  isFever, healthCard, rdvHeading, healthCardText, babyAge, ringData,
+  toMs, ongoing, nextBreast, lastSein, teteeState, formatChrono, formatDuration, formatClock,
+  sleepNow, dodoKind, nightOf, KIND_LABEL, dayLines, parisDay, dayBounds, HOUR, isFever, healthCard, rdvHeading, healthCardText, babyAge, ringData,
 } from '../calc.js';
 import { ringButton, ringKey, ringIsRead } from './anneau.js';
 import { bottomBlock } from './bloc-bas.js';
@@ -19,7 +18,7 @@ import { openSante } from './sante.js';
 import { openCroissance } from './croissance.js';
 import { openCouche, openBiberon } from './entries.js';
 import { openRepas, openTeteeScreen, SEIN, SEIN_NOM } from './tetee.js';
-import { toggleSommeil, babyName, KIND_LABEL } from './sommeil.js';
+import { toggleSommeil, babyName } from './sommeil.js';
 import { openStatDetail, openStats } from './stats.js';
 import { keepAwake } from './wakelock.js';
 import { openHistorique } from './historique.js';
@@ -101,12 +100,11 @@ async function refresh() {
 
   running = ongoing(events, 'tetee');
   keepAwake(Boolean(running) && canEdit(ctx, running)); // l'écran de celle qui allaite
-  const sleeping = ongoing(events, 'sommeil');
 
   updateHeader(now);
   const fresh = [
     running ? runningCard(running) : mealCard(events, now),
-    h('div', { class: 'card-pair' }, sleepCard(events, now, sleeping), coucheCard(events, now)),
+    h('div', { class: 'card-pair' }, sleepCard(events, now), coucheCard(events, now)),
     santeCard(events, now),
     todayCard(events, now),
   ];
@@ -187,7 +185,12 @@ const detailLink = (kind) => ({ type: 'button', onclick: () => openStatDetail(ct
 
 // ---------- carte Repas ----------
 
-/** Le temps écoulé, la barre et l'alerte partent de la FIN du dernier repas (calc.js › lastMeal). */
+/**
+ * Le temps écoulé, la barre et l'alerte partent de la FIN du dernier repas (calc.js › lastMeal).
+ * Avec le carré « prochain sein » (parents), la carte a deux boutons côte à côte dans le code, jamais
+ * l'un dans l'autre : une couche transparente sous le texte (stats Repas) et le carré, par-dessus
+ * (feuille Repas). Sans carré (garde, aucune tétée notée), la carte entière reste un seul bouton.
+ */
 function mealCard(events, now) {
   const last = lastMeal(events);
   if (!last) {
@@ -211,27 +214,36 @@ function mealCard(events, now) {
   const next = isParent() ? nextBreast(events) : null;
   const pct = alertH > 0 ? Math.min(100, (elapsed / (alertH * HOUR)) * 100) : 0;
 
-  return h('button', {
-    ...detailLink('repas'), class: 'card card-meal card-tap', 'data-testid': 'hero', 'data-level': level,
-  },
-  h('div', { class: 'meal-top' },
-    h('div', { class: 'meal-main' },
+  const hide = next ? 'true' : null; // le bouton des stats le dit déjà aux lecteurs d'écran
+  const content = [h('div', { class: 'meal-top' },
+    h('div', { class: 'meal-main', 'aria-hidden': hide },
       cardLabel('repas', 'goutte', 'Dernier repas'),
       h('span', { class: 'meal-ago' }, 'il y a'),
       h('span', { class: 'meal-time' }, shortElapsed(elapsed))),
     next
-      ? h('div', { class: 'next-badge', 'data-testid': 'next-breast', 'aria-label': `Prochain sein : ${SEIN[next]}` },
-        h('span', { class: 'next-badge-k' }, 'PROCHAIN'),
-        h('span', { class: 'next-badge-v' }, next),
-        h('span', { class: 'next-badge-n' }, SEIN_NOM[next]))
+      ? h('button', {
+        type: 'button', class: 'next-badge next-badge-btn', 'data-testid': 'next-breast',
+        'aria-label': `Prochain sein : ${SEIN[next]}. Noter un repas`, onclick: () => openRepas(ctx),
+      },
+      h('span', { class: 'next-badge-k' }, 'PROCHAIN'),
+      h('span', { class: 'next-badge-v' }, next),
+      h('span', { class: 'next-badge-n' }, SEIN_NOM[next]))
       : null),
-  h('div', { class: 'meal-foot' },
+  h('div', { class: 'meal-foot', 'aria-hidden': hide },
     alertH > 0
       ? h('div', { class: 'progress', role: 'presentation' }, h('div', { class: 'progress-fill', style: `width:${pct.toFixed(1)}%` }))
       : null,
     h('div', { class: 'meta-row' },
       h('span', { class: 'meta-main' }, `${what}${by ? ` · par ${by}` : ''}`),
-      alertH > 0 ? h('span', { class: 'meta-end' }, `rappel à ${formatDuration(alertH * HOUR)}`) : null)));
+      alertH > 0 ? h('span', { class: 'meta-end' }, `rappel à ${formatDuration(alertH * HOUR)}`) : null))];
+  const attrs = { 'data-testid': 'hero', 'data-level': level };
+  if (!next) return h('button', { ...detailLink('repas'), ...attrs, class: 'card card-meal card-tap' }, ...content);
+  return h('section', { ...attrs, class: 'card card-meal card-split', 'aria-label': 'Dernier repas' },
+    h('button', {
+      ...detailLink('repas'), class: 'card-cover', 'data-testid': 'hero-stats',
+      'aria-label': `Dernier repas il y a ${shortElapsed(elapsed)}, ${what}${by ? ` par ${by}` : ''}. Voir les stats des repas`,
+    }),
+    ...content);
 }
 
 /** Tétée en cours (lancée ici ou ailleurs) : la carte Repas devient un chrono qui ouvre l'écran. */
@@ -275,47 +287,22 @@ function updateChrono() {
 
 // ---------- cartes Sommeil et Couche ----------
 
-/** « dont 28 min dormies », « dont 1 h dormie ». */
-const sleptLabel = (ms) => {
-  const min = Math.floor(ms / 60_000);
-  return `dont ${formatDuration(ms)} ${min <= 1 || min === 60 ? 'dormie' : 'dormies'}`;
-};
-
-function sleepCard(events, now, sleeping) {
-  const last = sleeping || lastEvent(events, 'sommeil');
-  if (!last) {
-    return h('button', { ...detailLink('sommeil'), class: 'card card-small card-tap', 'data-testid': 'sleep', 'data-state': 'none' },
-      cardLabel('sommeil', 'lune', 'Sommeil'),
-      h('span', { class: 'card-num' }, '—'),
-      h('span', { class: 'card-detail' }, 'pas encore noté'));
-  }
-
-  const { night_start: ns, night_end: ne } = ctx.household;
-  const night = nightBounds(now, ns, ne);
-  const wakings = night ? nightWakings(events, night.start, night.end) : 0;
-  const kind = last.data?.kind === 'nuit' ? 'nuit' : 'sieste';
-  // Sommeil en cours : « Sieste » ou « Nuit » en titre (elle peut être réveillée un moment : on
-  // n'écrit pas « dort »), sa durée depuis l'endormissement, puis le temps dormi s'il y a un réveil.
-  let detail;
-  if (sleeping) {
-    const st = sleepState(sleeping, events, now);
-    detail = st.wakings || st.open ? sleptLabel(st.sleptMs) : `depuis ${formatClock(toMs(sleeping.started_at))}`;
-  } else {
-    detail = wakings
-      ? `${plural(wakings, 'réveil')} ${night.current ? 'cette nuit' : 'la nuit dernière'}`
-      : `réveillée ${formatWhen(toMs(last.ended_at), now)}`;
-  }
-
-  const content = [
-    cardLabel('sommeil', 'lune', sleeping ? KIND_LABEL[kind] : 'Éveillée'),
-    h('span', { class: 'card-num' }, shortElapsed(sleeping ? now - toMs(sleeping.started_at) : awakeMs(events, now))),
-    h('span', { class: 'card-detail' }, detail),
-  ];
-  // Un tap ouvre la page Sommeil (qui propose aussi sieste / nuit et le réveil quand elle dort).
+/** Elle dort : le dodo en cours seulement. Éveillée : depuis son dernier réveil, et son dernier dodo. */
+function sleepCard(events, now) {
+  const { current, last } = sleepNow(events, now);
+  const dodo = current || last;
+  const kind = dodo ? dodoKind(dodo, nightOf(ctx.household)) : null;
+  const [state, label, num, detail] = current
+    ? ['dort', KIND_LABEL[kind], shortElapsed(now - current.startMs), `depuis ${formatClock(current.startMs)}`]
+    : last
+      ? ['eveillee', 'Éveillée', shortElapsed(now - last.endMs), `dernier dodo ${formatDuration(last.endMs - last.startMs)}`]
+      : ['none', 'Sommeil', '—', 'pas encore noté'];
   return h('button', {
-    ...detailLink('sommeil'), class: 'card card-small card-tap',
-    'data-testid': 'sleep', 'data-state': sleeping ? 'dort' : 'eveillee', 'data-kind': kind,
-  }, ...content);
+    ...detailLink('sommeil'), class: 'card card-small card-tap', 'data-testid': 'sleep', 'data-state': state, 'data-kind': kind,
+  },
+  cardLabel('sommeil', 'lune', label),
+  h('span', { class: 'card-num' }, num),
+  h('span', { class: 'card-detail' }, detail));
 }
 
 function coucheCard(events, now) {
@@ -330,8 +317,8 @@ function coucheCard(events, now) {
 
 const THEME_OF = { tetee: 'repas', biberon: 'repas', tirage: 'repas', sommeil: 'sommeil', couche: 'couche' };
 
-/** Libellé court d'une saisie récente : « Couche · pipi + caca », « Tétée · 18 min », « Endormie ». */
-function recentText(e, now, events) {
+/** Libellé court d'une ligne récente (dayLines) : « Couche · pipi + caca », « Sieste · 1 h 20 », « Endormie ». */
+function recentText({ event: e, dodo }, now, events) {
   const d = e.data || {};
   switch (e.type) {
     case 'couche': return `Couche · ${describeCouche(d)}`;
@@ -339,8 +326,8 @@ function recentText(e, now, events) {
     case 'tirage': return `Tire-lait · ${d.ml} ml`;
     case 'tetee': return e.ended_at ? `Tétée · ${formatDuration(teteeState(e, now).totalMs)}` : 'Tétée · en cours';
     case 'sommeil':
-      if (!e.ended_at) return 'Endormie';
-      return `${d.kind === 'nuit' ? 'Nuit' : 'Sieste'} · ${formatDuration(sleepState(e, events, now).sleptMs)}`;
+      if (dodo.ongoing) return 'Endormie';
+      return `${KIND_LABEL[dodoKind(dodo, nightOf(ctx.household))]} · ${formatDuration(dodo.endMs - dodo.startMs)}`;
     case 'note': return `Note · ${d.texte || ''}`;
     default: {
       const x = describeEvent(e, now, events, ctx.reminders || []);
@@ -350,8 +337,7 @@ function recentText(e, now, events) {
 }
 
 /**
- * L'anneau et ses compteurs : le jour de Paris, de 0 h à 24 h, à toute heure (les réveils de la
- * nuit sont dans la carte Sommeil). Un tap n'importe où dans la carte ouvre la Journée ; un
+ * L'anneau et ses compteurs : le jour de Paris, de 0 h à 24 h, à toute heure. Un tap n'importe où dans la carte ouvre la Journée ; un
  * glissement sur l'anneau lit les heures.
  */
 function todayCard(events, now) {
@@ -363,14 +349,11 @@ function todayCard(events, now) {
   const count = (kind, testid, n, label) => h('li', { class: 'ring-count', 'data-testid': testid },
     ringKey(kind), h('span', {}, h('span', { class: 'stat-n' }, n), `\u00a0${label}`));
 
-  const recent = [...events]
-    .filter((e) => isEntry(e) && toMs(e.started_at) <= now)
-    .sort((a, b) => toMs(b.started_at) - toMs(a.started_at))
-    .slice(0, 2);
+  const recent = dayLines(events, { start: -Infinity, end: Infinity }, now).slice(0, 2);
 
   return h('section', { class: 'card card-today', 'aria-labelledby': 'today-title', onclick: () => openHistorique(ctx) },
     h('div', { class: 'today-main' },
-      ...ringButton(ringData(events, dayBounds(day), now), { title, sommeilMs: s.sommeilMs, nowMs: now, events, onEnd: refresh }),
+      ...ringButton(ringData(events, dayBounds(day), now, nightOf(ctx.household)), { title, sommeilMs: s.sommeilMs, nowMs: now, events, onEnd: refresh }),
       h('div', { class: 'today-side' },
         h('div', { class: 'today-head' },
           h('h2', { class: 'today-title', id: 'today-title' }, title),
@@ -381,13 +364,14 @@ function todayCard(events, now) {
           count('pipi', 'stat-pipis', String(s.pipis), s.pipis >= 2 ? 'pipis' : 'pipi'),
           count('caca', 'stat-cacas', String(s.cacas), s.cacas >= 2 ? 'cacas' : 'caca')))),
     h('ul', { class: 'recent' }, ...(recent.length
-      ? recent.map((e) => {
+      ? recent.map((line) => {
+        const e = line.event;
         const by = doerName(ctx, e);
         const fever = e.type === 'temperature' && isFever(e.data?.celsius);
         return h('li', { class: 'recent-row', 'data-testid': 'recent', 'data-type': e.type, 'data-fever': fever ? 'true' : null },
           h('span', { class: `dot dot-${fever ? 'alerte' : THEME_OF[e.type] || 'neutre'}`, 'aria-hidden': 'true' }),
-          h('span', { class: 'recent-text' }, recentText(e, now, events)),
-          h('span', { class: 'recent-meta' }, `${formatClock(toMs(e.started_at))}${by ? ` · ${by}` : ''}`));
+          h('span', { class: 'recent-text' }, recentText(line, now, events)),
+          h('span', { class: 'recent-meta' }, `${formatClock(line.startMs)}${by ? ` · ${by}` : ''}`));
       })
       : [h('li', { class: 'recent-row recent-empty' }, 'Rien de noté pour l\'instant.')])));
 }

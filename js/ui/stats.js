@@ -5,19 +5,17 @@
 //   ou la croissance (croissance.js › growthView).
 // Les calculs sont dans calc.js (fonctions pures, testées) ; ici, seulement l'affichage.
 
-import { h, memberName, doerName } from './dom.js';
-import { icon } from './icons.js';
+import { h, memberName } from './dom.js';
 import { openScreen } from './screen.js';
 import { barChart, dayCurve, balanceBar, shareBars, statTile, shortDay } from './charts.js';
 import { ringKey } from './anneau.js';
 import { segmented, COULEURS, CONSISTANCES } from './entries.js';
 import { growthView } from './croissance.js';
-import { endSleep, startWaking, resumeSleep, setSleepKind, babyName } from './sommeil.js';
 import * as store from '../store.js';
 import * as sync from '../sync.js';
 import {
-  mealStats, sleepStats, diaperStats, whoDidWhat, dailyAverage, ongoing, formatDuration, formatElapsed, formatClock, formatWhen,
-  toMs, plural, parisDay, sleepState, sleepWakings, breastBalance, mealCurve, diaperCurve, DAY,
+  mealStats, sleepStats, diaperStats, whoDidWhat, dailyAverage, formatDuration, formatElapsed, formatClock, formatWhen,
+  plural, parisDay, sleepLast24h, breastBalance, mealCurve, diaperCurve, DAY,
 } from '../calc.js';
 
 const TITLES = { repas: 'Repas', sommeil: 'Sommeil', couches: 'Couches' };
@@ -120,27 +118,35 @@ function mealPage(events, now) {
   ];
 }
 
+/** Les 24 dernières heures d'abord (dormi, plus long dodo, chaque dodo), puis les 7 jours. */
 function sleepPage(ctx, events, now) {
   const { night_start: ns, night_end: ne } = ctx.household;
   const st = sleepStats(events, now, ns, ne);
+  const day = sleepLast24h(events, now);
   const avg = dailyAverage(st.rows, 'totalMs', st.firstMs);
-  const avgDuree = dailyAverage(st.rows, 'dureeMs', st.firstMs);
-  const reveilsJour = dailyAverage(st.rows, 'reveils', st.firstMs);
-  const sleeping = ongoing(events, 'sommeil');
   const nightRows = st.nights.map((n) => ({ day: n.day, reveils: n.reveils ?? 0 }));
   return [
-    sleeping ? sleepingCard(ctx, sleeping, events, now) : null,
-    sevenDays(),
     h('div', { class: 'stat-grid' },
-      statTile({ label: 'Dormi', value: dur(avg), detail: 'par jour en moyenne, réveils déduits', theme: 'sommeil', testid: 'stat-sommeil-jour' }),
+      statTile({ label: 'Dormi sur 24 h', value: dur(day.dormiMs), detail: plural(day.dodos.length, 'dodo'), theme: 'sommeil', testid: 'stat-dormi-24h' }),
       statTile({
-        label: 'Durée totale', value: dur(avgDuree),
-        detail: reveilsJour ? `par jour, dont ${countOf('réveil')(reveilsJour)} noté${reveilsJour >= 2 ? 's' : ''}` : 'par jour, réveils compris',
-        theme: 'sommeil', testid: 'stat-sommeil-duree',
-      }),
+        label: 'Plus long dodo', value: dur(day.plusLong?.inMs), theme: 'sommeil', testid: 'stat-plus-long-24h',
+        detail: !day.plusLong ? 'sur 24 h' : day.plusLong.ongoing ? 'en cours' : formatWhen(day.plusLong.startMs, now),
+      })),
+    h('section', { class: 'card card-list', 'data-testid': 'dodos-24h' },
+      h('h3', { class: 'card-title' }, 'Dodos des dernières 24 h'),
+      day.dodos.length
+        ? h('ul', { class: 'dodos' }, ...day.dodos.map((p) => h('li', { class: 'dodo-row', 'data-testid': 'dodo-24h' },
+          h('span', { class: 'dodo-when' },
+            `${formatWhen(p.startMs, now).replace(/^à /, '')} → ${p.ongoing ? 'en cours' : formatClock(p.endMs)}`,
+            p.inMs < p.ms ? h('span', { class: 'dodo-part' }, `dont ${dur(p.inMs)} sur ces 24 h`) : null),
+          h('span', { class: 'dodo-ms' }, dur(p.ms)))))
+        : h('p', { class: 'timeline-empty' }, 'Aucun dodo noté.')),
+    h('h3', { class: 'stats-h' }, '7 derniers jours'),
+    h('div', { class: 'stat-grid' },
+      statTile({ label: 'Dormi', value: dur(avg), detail: 'par jour en moyenne', theme: 'sommeil', testid: 'stat-sommeil-jour' }),
       statTile({
-        label: 'Plus longue', value: dur(st.plusLongue?.ms),
-        detail: !st.plusLongue ? 'aucun sommeil'
+        label: 'Plus long dodo', value: dur(st.plusLongue?.ms),
+        detail: !st.plusLongue ? 'aucun dodo'
           : st.plusLongue.ongoing ? `en cours depuis ${formatClock(st.plusLongue.startMs)}`
             : `${shortDay(parisDay(st.plusLongue.startMs))} à ${formatClock(st.plusLongue.startMs)}`,
         theme: 'sommeil', testid: 'stat-plus-longue',
@@ -160,50 +166,10 @@ function sleepPage(ctx, events, now) {
       format: dur, average: avg, title: 'Temps dormi par jour', testid: 'chart-sommeil',
     })),
     h('section', { class: 'card card-chart' }, barChart({
-      rows: st.rows, series: [{ key: 'dureeMs', label: 'Durée totale', color: 'nuit' }],
-      format: dur, average: avgDuree, title: 'Durée totale par jour (réveils compris)', testid: 'chart-sommeil-duree',
-    })),
-    h('section', { class: 'card card-chart' }, barChart({
       rows: nightRows, series: [{ key: 'reveils', label: 'Réveils', color: 'nuit' }],
       format: countOf('réveil'), average: st.reveilsMoyen, title: 'Réveils nocturnes, par nuit (jour du réveil)', testid: 'chart-reveils',
     })),
   ];
-}
-
-/**
- * Elle dort : sieste ou nuit, réveils de ce sommeil, « Réveillée » / « Rendormie » (le sommeil
- * continue) et « … se réveille » (Terminer). Tous les membres, garde comprise.
- */
-function sleepingCard(ctx, sleeping, events, now) {
-  const name = babyName(ctx);
-  const since = toMs(sleeping.started_at);
-  const st = sleepState(sleeping, events, now);
-  const by = doerName(ctx, sleeping);
-  const wakings = sleepWakings(events, sleeping, now);
-  return h('section', { class: 'card card-form', 'data-testid': 'sleep-now', 'data-state': st.open ? 'reveillee' : 'dort' },
-    h('span', { class: 'card-label card-label-sommeil' }, icon(st.open ? 'soleil' : 'lune', 18), st.open ? 'Réveillée depuis' : 'Dort depuis'),
-    h('span', { class: 'card-num' }, formatDuration(st.open ? now - st.openSinceMs : st.totalMs)),
-    h('span', { class: 'card-detail' }, [
-      `endormie à ${formatClock(since)}`,
-      by ? `par ${by}` : null,
-      st.wakings ? `dormi ${formatDuration(st.sleptMs)} sur ${formatDuration(st.totalMs)}` : null,
-    ].filter(Boolean).join(' · ')),
-    wakings.length
-      ? h('ul', { class: 'wake-list', 'data-testid': 'sleep-now-reveils' }, ...wakings.map((w) => h('li', {},
-        `Réveil à ${formatClock(w.start)}${w.end ? ` · rendormie à ${formatClock(w.end)}` : ' · pas encore rendormie'}`,
-        w.event.data?.commentaire ? h('span', { class: 'wake-note' }, w.event.data.commentaire) : null)))
-      : null,
-    segmented('Type de sommeil', [['sieste', 'Sieste'], ['nuit', 'Nuit']], sleeping.data?.kind === 'nuit' ? 'nuit' : 'sieste',
-      (kind) => setSleepKind(sleeping.id, kind), 'sleep-kind'),
-    h('div', { class: 'btn-pair' },
-      h('button', {
-        type: 'button', class: 'btn btn-neutral', 'data-testid': 'sleep-now-waking',
-        onclick: () => (st.open ? resumeSleep(ctx, st.open) : startWaking(ctx, sleeping)),
-      }, st.open ? 'Rendormie' : 'Réveillée'),
-      h('button', {
-        type: 'button', class: 'btn btn-sommeil', 'data-testid': 'sleep-wake',
-        onclick: () => endSleep(ctx, sleeping),
-      }, icon('soleil', 22), `${name} se réveille`)));
 }
 
 function diaperPage(events, now) {
@@ -272,7 +238,7 @@ export function openStats(ctx) {
         }),
         statTile({
           label: 'Sommeil', value: dur(dailyAverage(sl.rows, 'totalMs', sl.firstMs)),
-          detail: `dormi par jour, sur ${dur(dailyAverage(sl.rows, 'dureeMs', sl.firstMs))}`, theme: 'sommeil',
+          detail: 'dormi par jour', theme: 'sommeil',
           testid: 'week-sommeil', onclick: () => openStatDetail(ctx, 'sommeil'),
         }),
         statTile({

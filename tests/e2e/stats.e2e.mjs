@@ -97,6 +97,7 @@ test('cartes Sommeil et Couche → détail', async () => {
   await P.page.waitForSelector('[data-testid=screen-stats-sommeil] [data-testid=chart-sommeil] svg', { timeout: TIMEOUT });
   assert.match(await text(P.page, '[data-testid=chart-sommeil] .chart-legend'), /Nuit.*Siestes/);
   assert.match(await text(P.page, '[data-testid=stat-plus-longue]'), /1 h 30/);
+  assert.match(await text(P.page, '[data-testid=stat-dormi-24h]'), /0 dodo/); // la sieste finit il y a plus de 24 h
   assert.equal(await text(P.page, '[data-testid=stat-siestes] .stat-value'), '1');
   await P.page.waitForSelector('[data-testid=chart-reveils]');
   await checkNoDisclaimer(P.page, 'stats');

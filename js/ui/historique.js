@@ -1,5 +1,7 @@
 // Clea & Nous — journée (historique) : un jour calendaire (heure de Paris), tous types confondus.
 // Un tap sur une saisie l'ouvre pour la modifier ou la supprimer (avec confirmation).
+// Un dodo par ligne : un ancien sommeil avec des réveils en a plusieurs, qui ouvrent toutes ce sommeil ;
+// son commentaire et ses échanges ne sont que sous la première (calc.js › dayLines).
 // Un membre « garde » ne peut modifier ou supprimer que ses propres saisies,
 // mais il peut commenter toutes les saisies (data.commentaire).
 // Un tap sur une note l'ouvre en lecture (texte complet, échanges, Modifier / Supprimer).
@@ -13,6 +15,7 @@ import { measureFields } from './croissance.js';
 import { rdvFields } from './sante.js';
 import { showToast } from './toast.js';
 import { segmented, doerField, COULEURS, CONSISTANCES } from './entries.js';
+import { legacyKind } from './sommeil.js';
 import { socialBlock, onLongPress, openReactionPicker, openThread } from './social.js';
 import { openSouvenirView, ageLine } from './journal.js';
 import { openStats } from './stats.js';
@@ -20,8 +23,8 @@ import { ringFigure, ringIsRead } from './anneau.js';
 import * as store from '../store.js';
 import * as sync from '../sync.js';
 import {
-  parisDay, shiftDay, dayLabel, eventsOnDay, daySummary, describeEvent, formatClock, formatDuration,
-  toMs, wallTimeOnDay, teteeSetStart, teteeSetEnd, describeCouche, sleepWakings, wakingError, MINUTE,
+  parisDay, shiftDay, dayLabel, dayLines, describeDodo, nightOf, daySummary, describeEvent, formatClock, formatDuration,
+  toMs, wallTimeOnDay, teteeSetStart, teteeSetEnd, describeCouche, sleepWakings, sleepPieces, wakingError, plural, MINUTE,
   isFever, parseCelsius, temperatureError, parisParts, parisWallToMs, dayBounds, ringData, doneBy, withDoer, DOER_LABEL,
 } from '../calc.js';
 
@@ -70,7 +73,7 @@ export function openHistorique(ctx) {
     const s = daySummary(events, day, now);
     // Une saisie arrivée d'un autre téléphone pendant une lecture : l'anneau se refait à la fin.
     if (!ringIsRead(ringCard)) {
-      ringCard.replaceChildren(ringFigure(ringData(events, dayBounds(day), now), {
+      ringCard.replaceChildren(ringFigure(ringData(events, dayBounds(day), now, nightOf(ctx.household)), {
         title: dayLabel(day, now), sommeilMs: s.sommeilMs, nowMs: now, events, onEnd: render,
       }));
     }
@@ -81,9 +84,9 @@ export function openHistorique(ctx) {
       pill('couche', s.cacas, s.cacas >= 2 ? 'cacas' : 'caca'),
       pill('sommeil', formatDuration(s.sommeilMs), 'dodo', true));
 
-    const items = eventsOnDay(events, day, now); // un RDV apparaît une fois passé
-    list.replaceChildren(...(items.length
-      ? items.map((e) => item(ctx, e, now, events))
+    const lines = dayLines(events, dayBounds(day), now); // un RDV apparaît une fois passé
+    list.replaceChildren(...(lines.length
+      ? lines.map((line) => item(ctx, line, now, events))
       : [h('li', { class: 'timeline-empty' }, 'Rien de noté ce jour-là.')]));
   }
   render();
@@ -91,16 +94,18 @@ export function openHistorique(ctx) {
 
 const COMMENT_MAX = 200;
 
-function item(ctx, e, now, events) {
-  const { title, detail } = describeEvent(e, now, events, ctx.reminders || []);
+/** Une ligne de la journée (dayLines) : une saisie, ou un dodo. */
+function item(ctx, { event: e, startMs, dodo }, now, events) {
+  const { title, detail } = dodo ? describeDodo(dodo, nightOf(ctx.household)) : describeEvent(e, now, events, ctx.reminders || []);
   const fever = e.type === 'temperature' && isFever(e.data?.celsius);
   const isNote = e.type === 'note';
   const isMemory = e.type === 'souvenir'; // un tap l'ouvre (photo, texte, échanges)
   const age = isMemory ? ageLine(ctx, e, now) : null;
-  const comment = e.data?.commentaire;
+  const main = !dodo || dodo.first; // les autres dodos du même sommeil ne répètent rien
+  const comment = main ? e.data?.commentaire : null;
   const by = doerName(ctx, e);
   const editable = canEdit(ctx, e);
-  const time = formatClock(toMs(e.started_at));
+  const time = formatClock(startMs);
   const btn = h('button', {
     type: 'button', class: 'tl-btn', onclick: () => (isNote ? openNote(ctx, e) : isMemory ? openSouvenirView(ctx, e) : openEdit(ctx, e)),
     'aria-label': `${title} à ${time}${age ? `, ${age}` : ''}${isNote || isMemory ? ', lire' : editable ? ', modifier' : ', lecture seule'}`,
@@ -121,21 +126,32 @@ function item(ctx, e, now, events) {
   onLongPress(btn, () => openReactionPicker(ctx, e));
   return h('li', {
     class: 'tl-item', 'data-testid': 'tl-item', 'data-id': e.id, 'data-type': e.type, 'data-editable': String(editable),
-    'data-fever': fever ? 'true' : null,
-  }, btn, e.type === 'sommeil' ? wakingLines(ctx, e, events, now) : null,
-  socialBlock(ctx, e, events, now)); // supprimés compris : citations
+    'data-fever': fever ? 'true' : null, 'data-suite': main ? null : 'true',
+  }, btn, dodo ? wakingNotes(ctx, dodo.notes) : null,
+  main ? socialBlock(ctx, e, events, now) : null, // supprimés compris : citations
+  ...(dodo?.also || []).map((s) => alsoNoted(ctx, s, events, now)));
 }
 
-/** Réveils d'un sommeil, sous sa ligne : « Réveil 3:10 → 3:25 · 15 min · par Mamie ». */
-function wakingLines(ctx, sleep, events, now) {
-  const ws = sleepWakings(events, sleep, now);
-  if (!ws.length) return null;
-  return h('ul', { class: 'tl-reveils', 'data-testid': 'tl-reveils' }, ...ws.map((w) => {
-    const by = authorName(ctx, w.event);
-    return h('li', { class: 'tl-reveil', 'data-testid': 'tl-reveil', 'data-id': w.id },
-      `Réveil ${formatClock(w.start)} → ${w.end ? `${formatClock(w.end)} · ${formatDuration(w.end - w.start)}` : 'pas encore rendormie'}${by ? ` · par ${by}` : ''}`,
-      w.event.data?.commentaire ? h('span', { class: 'wake-note' }, w.event.data.commentaire) : null);
+/** Commentaires des réveils qui suivent ce dodo : « Réveil à 3:10 · par Mamie », puis le texte. */
+function wakingNotes(ctx, notes) {
+  if (!notes.length) return null;
+  return h('ul', { class: 'tl-reveils', 'data-testid': 'tl-reveils' }, ...notes.map((w) => {
+    const by = authorName(ctx, w);
+    return h('li', { 'data-testid': 'tl-reveil', 'data-id': w.id },
+      `Réveil à ${formatClock(toMs(w.started_at))}${by ? ` · par ${by}` : ''}`,
+      h('span', { class: 'wake-note' }, w.data.commentaire));
   }));
+}
+
+/** Un autre sommeil noté pendant ce dodo : compté une seule fois, mais il reste modifiable. */
+function alsoNoted(ctx, sleep, events, now) {
+  const by = doerName(ctx, sleep);
+  const range = `${formatClock(toMs(sleep.started_at))} → ${sleep.ended_at ? formatClock(toMs(sleep.ended_at)) : 'en cours'}`;
+  return h('div', { class: 'tl-also', 'data-testid': 'tl-also', 'data-id': sleep.id },
+    h('button', { type: 'button', class: 'tl-also-btn', onclick: () => openEdit(ctx, sleep) },
+      `Noté aussi : ${range}${by ? ` · par ${by}` : ''}`),
+    sleep.data?.commentaire ? h('span', { class: 'tl-comment' }, sleep.data.commentaire) : null,
+    socialBlock(ctx, sleep, events, now));
 }
 
 /** Réveils d'un sommeil dans son éditeur : un tap en ouvre un ; « Ajouter un réveil ». */
@@ -166,7 +182,7 @@ export async function openWakingEdit(ctx, sleepEvent, waking) {
   const by = w ? authorName(ctx, w) : null;
   const sheet = openSheet({
     title: w ? `Réveil de ${formatClock(toMs(w.started_at))}` : 'Ajouter un réveil',
-    subtitle: by ? `Saisie de ${by}` : `Pendant ${sleep.data?.kind === 'nuit' ? 'la nuit' : 'la sieste'} de ${formatClock(toMs(sleep.started_at))}`,
+    subtitle: by ? `Saisie de ${by}` : `Pendant le dodo de ${formatClock(toMs(sleep.started_at))}`,
     testid: 'sheet-reveil',
   });
   const comment = commentField(w?.data?.commentaire);
@@ -240,11 +256,11 @@ export function openNote(ctx, note) {
   return openThread(ctx, note, { actions });
 }
 
-/** Suppression depuis la journée : confirmation, puis toast « Annuler ». */
-async function removeEvent(ctx, e, closeSheet) {
+/** Suppression depuis la journée : confirmation, puis toast « Annuler ». dodos : lignes d'un même sommeil. */
+async function removeEvent(ctx, e, closeSheet, dodos = 1) {
   const { title } = describeEvent(e, Date.now(), [], ctx.reminders || []);
-  const label = e.type === 'couche' ? `la couche (${describeCouche(e.data)})` : e.type === 'note' ? 'cette note' : `cette saisie (${title.toLowerCase()})`;
-  if (!confirm(`Supprimer ${label} de ${formatClock(toMs(e.started_at))} ?`)) return;
+  const label = dodos > 1 ? `ce sommeil et ses ${dodos} dodos, commencé à` : e.type === 'couche' ? `la couche (${describeCouche(e.data)})` : e.type === 'note' ? 'cette note' : `cette saisie (${title.toLowerCase()})`;
+  if (!confirm(`Supprimer ${label}${dodos > 1 ? '' : ' de'} ${formatClock(toMs(e.started_at))} ?`)) return;
   closeSheet?.();
   const row = await sync.softDelete(e.id);
   showToast({ message: e.type === 'note' ? 'Note supprimée' : 'Saisie supprimée', event: row, onUndo: () => sync.save({ id: e.id, deleted_at: null }) });
@@ -315,6 +331,7 @@ async function openEdit(ctx, event) {
   const now = Date.now();
   const events = e.type === 'sommeil' ? await store.listEvents(ctx.householdId) : [];
   const { title, detail } = describeEvent(e, now, events, ctx.reminders || []);
+  const dodos = e.type === 'sommeil' ? sleepPieces(events, e, now).length : 1;
   const by = authorName(ctx, e);
   const sheet = openSheet({
     title: e.type === 'rappel_saute' ? title : `${title} de ${formatClock(toMs(e.started_at))}`,
@@ -386,9 +403,11 @@ async function openEdit(ctx, event) {
       fields.push(ml.field, segmented('Sein', [['G', 'Gauche'], ['D', 'Droit'], ['2', 'Les deux']], d.sein, (v) => { d.sein = v; }, 'edit-sein'));
       break;
     case 'sommeil':
-      fields.push(
-        segmented('Type', [['sieste', 'Sieste'], ['nuit', 'Nuit']], d.kind, (v) => { d.kind = v; d.kind_manuel = true; }, 'edit-kind'),
-        wakingsField(ctx, e, events, () => sheet.close()));
+      if (dodos > 1) {
+        fields.unshift(h('p', { class: 'sheet-note', 'data-testid': 'edit-dodos' },
+          `Ce sommeil a été noté en une fois : ses réveils le coupent en ${plural(dodos, 'dodo')}. Le supprimer les supprime tous.`));
+      }
+      fields.push(wakingsField(ctx, e, events, () => sheet.close()));
       break;
     case 'note':
       noteText = h('textarea', {
@@ -483,6 +502,7 @@ async function openEdit(ctx, event) {
         for (const k of ['poids_g', 'taille_cm', 'perimetre_cm']) d[k] = r.data[k];
       }
       if (e.type === 'couche' && !d.caca) { delete d.couleur; delete d.consistance; }
+      if (e.type === 'sommeil') Object.assign(d, legacyKind(ctx, startMs));
       const data = doer ? withDoer(d, doer, authorOf(ctx, e)) : d;
       patch.data = withComment(Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined)), comment.input.value);
     }
@@ -490,7 +510,7 @@ async function openEdit(ctx, event) {
     await sync.save(patch);
   };
 
-  const remove = () => removeEvent(ctx, e, () => sheet.close());
+  const remove = () => removeEvent(ctx, e, () => sheet.close(), dodos);
 
   const saveClass = THEME_OF[e.type] ? `btn-${THEME_OF[e.type]}` : 'btn-primary';
   sheet.body.append(
