@@ -36,7 +36,11 @@ before(async () => {
   await ev(env.parent, 'couche', now - 1 * HOUR, null, { pipi: true, caca: false });
   await tetee(now - 31 * HOUR, 10, 5);
   await tetee(now - 3 * HOUR, 6, 9);
-  await ev(env.parent, 'sommeil', now - 28 * HOUR, now - 26.5 * HOUR, { kind: 'sieste', kind_manuel: false });
+  // De 13:00 à 14:30, en pleine journée : « il y a 28 h » tombait dans la nuit quand le test partait entre 23:15 et
+  // 10:15, et n'était plus une sieste. Celle d'hier, ou d'avant-hier si celle d'hier a moins de 24 h (« 0 dodo »).
+  const nap = [1, 2].map((n) => { const { y, mo, d } = shiftDay(parisDay(now), -n); return parisWallToMs(y, mo, d, 13, 0); })
+    .find((start) => start + 90 * MIN < now - 24 * HOUR);
+  await ev(env.parent, 'sommeil', nap, nap + 90 * MIN, { kind: 'sieste', kind_manuel: false });
   // Garde : 1 biberon, 1 couche.
   await ev(env.garde, 'biberon', now - 2 * HOUR, null, { ml: 90, lait: 'infantile' });
   await ev(env.garde, 'couche', now - 30 * MIN, null, { pipi: false, caca: true });

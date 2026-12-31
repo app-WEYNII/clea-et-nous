@@ -11,7 +11,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import {
-  setup, openApp, cleanTestHousehold, rest, restWrite, devices, checkLayout, checkNoWhite, waitRealtime,
+  setup, openApp, cleanTestHousehold, rest, restWrite, devices, checkLayout, checkNoWhite, waitRealtime, waitLocal,
   TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
 import { pushServer, patchConfig, deliver, shown, tap, SIMULE } from './push-simule.mjs';
@@ -281,6 +281,10 @@ test('RDV : un tap ouvre le calendrier à son jour ; supprimé entre-temps, l\'a
   const id = await insertEvent(env.parent, 'rdv', at, { categorie: 'pediatre', notes: 'NOTE' });
   const rdv = message({ titre: 'Demain 10:30 · RDV pédiatre', tag: `rdv-${id}`, ouvrir: `rdv:${id}` });
   const p = B.page;
+  // Attente nécessaire à cause d'un VRAI défaut de l'app, pas d'une lenteur du test : tidyNotifications (js/push.js)
+  // ferme la notification d'un RDV que ce téléphone n'a pas encore reçu, comme s'il était supprimé.
+  // Noté dans CLAUDE.md, « À corriger (v41) ». Une fois corrigé : retirer cette attente, et tester ce cas.
+  await waitLocal(p, id);
   await deliver(p, rdv);
   await until(() => shown(p), (n) => n.length === 1, 'notification du RDV');
   await tap(B.ctx);

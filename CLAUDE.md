@@ -451,6 +451,16 @@ Autres notifications que les deux de la v33 (tétée ou sommeil oublié, fièvre
 - **V2** (en 4 blocs, voir `PROMPTS.md`) : **0) sommeil** (fait ; depuis la v39, un réveil termine le dodo), santé (température, médicaments avec rappels en bandeau, RDV, soins), croissance avec courbe SVG (repères de l'OMS depuis la v35), vue 7 jours, export JSON, impression/PDF de la semaine (CSS print + `window.print()`).
 - **V3** : **E) journal et « premières fois »** avec photo (fait, migration appliquée le 12 déc. 2026) ; **F) notifications**, réduites à deux cas et aux parents (v33, 28 déc. 2026) ; les RDV dans le calendrier de l'iPhone par abonnement (v36, 29 déc. 2026) ; sélecteur multi-bébés.
 
+## À corriger (v41)
+Trois défauts trouvés le 30 déc. 2026, présents avant la v40, laissés tels quels (décision de Luc).
+1. **Trigger lent** : dans `private.events_before_write`, `c.id::text = new.data->>'cible'` empêche d'utiliser la clé primaire. Toute la table est relue pour **chaque** réponse, réaction ou réveil enregistré : environ 80 ms, contre moins de 1 ms en comparant des uuid (mesure de Luc). Même chose pour `reponse_a`. Le délai grandit avec la table : le 30 déc. 2026, 36 lignes envoyées ensemble par un test ont dépassé les 8 s permises (« statement timeout », erreur 57014, trois fois).
+   - Piste : convertir la **cible** en uuid au lieu de convertir l'id en texte. Une cible mal formée doit toujours donner l'erreur **23503** actuelle, pas une erreur de conversion.
+   - `private.events_cascade` cherche aussi par `data->>'cible'` : vérifier si un index partiel est utile.
+   - Le foyer de test contient environ 18 700 lignes marquées supprimées, sur 19 000, et chaque suite en ajoute. Proposer un nettoyage **limité à ce foyer**. **Rien ne s'efface sans le go explicite de Luc.**
+   - Ce sera une migration : essai à blanc, relecture, puis go. Ensuite, le test « journée remplie » (`accueil-anneau.e2e.mjs`) pourra de nouveau tout envoyer d'un coup : ses petits lots ne sont là que pour cela.
+2. **Notification d'un RDV fermée trop tôt** : `tidyNotifications` (`js/push.js`) ferme celle d'un RDV que ce téléphone n'a pas encore reçu, comme s'il était supprimé (reproduit : elle disparaît à la saisie suivante). Piste : ne la fermer que si le RDV est connu ici **et** passé, supprimé ou repoussé. `notifications.e2e.mjs` attend pour cela que le RDV soit reçu : retirer cette attente avec la correction, et tester le cas.
+3. **Ancienne photo de Cléa gardée** : la nouvelle photo a la même adresse, le cache de Supabase peut rendre l'ancienne, et le téléphone la garde comme la nouvelle (`photoUrl`, `js/photo.js`). Piste : `cacheNonce` (option de `download` dans supabase-js) avec `photo_updated_at` ; son effet sur le cache est à tester.
+
 ## Méthode de travail
 - Une phase à la fois (voir `PROMPTS.md`) ; ne pas anticiper la suivante.
 - Avant de coder une phase : courte liste de ce qui va être fait.

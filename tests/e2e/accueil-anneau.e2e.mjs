@@ -401,12 +401,16 @@ test('journée remplie de saisies longues : aucun écran ne déborde ni ne gliss
   const about = (type, target, start, end, data) => ({
     id: crypto.randomUUID(), household_id: TEST_HOUSEHOLD, baby_id: baby.id, type, started_at: iso(start), ended_at: end == null ? null : iso(end), data: { cible: target.id, ...data },
   });
-  await restWrite(env.parent, 'POST', 'events', rows.flatMap((r) => {
+  const linked = rows.flatMap((r) => {
     const t = Date.parse(r.started_at);
     if (r.type === 'sommeil') { const d = Date.parse(r.ended_at) - t; return [about('reveil', r, t + d * 0.4, t + d * 0.6, { commentaire: LONG })]; }
     if (r.type === 'couche') return [about('reponse', r, now, null, { texte: `${LONG} ${LIEN}` }), about('reaction', r, now, null, { emoji: '❤️' })];
     return [];
-  }));
+  });
+  // Par petits lots (l'app, elle, envoie une saisie à la fois) : le trigger relit toute la table pour chacune de ces
+  // lignes, et les 36 ensemble dépassaient les 8 s permises par le serveur (« statement timeout »).
+  // La lenteur est un VRAI défaut, pas corrigé ici : CLAUDE.md, « À corriger (v41) », n° 1.
+  for (let i = 0; i < linked.length; i += 6) await restWrite(env.parent, 'POST', 'events', linked.slice(i, i + 6));
   await restWrite(env.parent, 'POST', 'reminders', {
     id: crypto.randomUUID(), household_id: TEST_HOUSEHOLD, baby_id: baby.id, label: 'Vitamine D et fluor, au moment du premier biberon', dose: 'une goutte, sur la langue ou dans le lait', time_of_day: '00:00', active: true,
   });

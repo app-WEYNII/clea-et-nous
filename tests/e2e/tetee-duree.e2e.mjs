@@ -38,9 +38,30 @@ async function seed(endMs, ...segs) {
   return id;
 }
 
-/** Ouvre la tétée depuis la Journée, change ce qu'on lui donne, enregistre. */
-async function edit(id, { debut, fin, commentaire } = {}) {
+const versionOf = async (id) => (await rest(env.parent, `events?id=eq.${id}&select=updated_at,started_at,ended_at,data`))[0];
+/**
+ * L'enregistrement est arrivé : nouvelle version sur le serveur (updated_at change à chaque écriture, même sans rien
+ * de neuf), avec la bonne valeur, reprise par le téléphone, file d'envoi vide. « Saisie connue et file vide » ne
+ * suffit pas : c'est déjà vrai juste avant l'enregistrement, et le serveur était alors lu pendant l'envoi.
+ */
+async function arrived(page, id, since, ok) {
+  const deadline = Date.now() + TIMEOUT;
+  let row = await versionOf(id);
+  while (row.updated_at === since || !ok(row)) {
+    if (Date.now() > deadline) assert.fail(`${row.updated_at === since ? 'rien reçu' : 'mauvaise valeur'} sur le serveur : ${JSON.stringify(row)}`);
+    await new Promise((r) => { setTimeout(r, 100); });
+    row = await versionOf(id);
+  }
+  await waitSettled(page, (events, [i, at]) => events.some((e) => e.id === i && !e._pending && Date.parse(e.updated_at) === at), [id, Date.parse(row.updated_at)]);
+}
+
+/**
+ * Ouvre la tétée depuis la Journée, change ce qu'on lui donne, enregistre, attend que ce soit arrivé.
+ * garde : l'heure de fin gardée, si ce n'est pas celle qu'on tape (dans une pause).
+ */
+async function edit(id, { debut, fin, garde = fin, commentaire } = {}) {
   const p = A.page;
+  const { updated_at: since } = await versionOf(id);
   await p.click('[data-testid=open-historique]');
   await p.click(`[data-testid=tl-item][data-id="${id}"] .tl-btn`);
   await p.waitForSelector('[data-testid=sheet-edit]');
@@ -49,7 +70,8 @@ async function edit(id, { debut, fin, commentaire } = {}) {
   if (commentaire != null) await p.fill('[data-testid=edit-commentaire]', commentaire);
   await p.click('[data-testid=edit-save]');
   await p.waitForSelector('[data-testid=sheet-edit]', { state: 'detached' });
-  await synced(p, id);
+  await arrived(p, id, since, (r) => (debut == null || Date.parse(r.started_at) === debut)
+    && (garde == null || Date.parse(r.ended_at) === garde) && (commentaire == null || r.data.commentaire === commentaire));
   await back(p);
 }
 
@@ -113,7 +135,7 @@ test('deux seins et une pause au milieu : les minutes vont au dernier sein, la p
   await sameEverywhere(id, '16 min', { gauche: '5 min', droit: '11 min' }, 'au départ');
   await edit(id, { fin: at(25) });
   await sameEverywhere(id, '21 min', { gauche: '5 min', droit: '16 min' }, 'fin repoussée');
-  await edit(id, { fin: at(7) }); // dans la pause
+  await edit(id, { fin: at(7), garde: at(5) }); // dans la pause
   await sameEverywhere(id, '5 min', { gauche: '5 min' }, 'fin dans la pause');
   assert.equal(Date.parse((await onServer(id)).ended_at), at(5), 'elle finit au début de la pause');
   await edit(id, { commentaire: 'Elle a bien bu' });
@@ -221,11 +243,12 @@ test('message de fin de tétée, « Modifier l\'heure » : arrêtée pendant une
   await p.click('[data-testid=toast-time]');
   await p.click('[data-testid=toast-shift-5]');
   await p.waitForFunction(() => /^Heure modifiée/.test(document.querySelector('[data-testid=toast-text]')?.textContent || ''));
+  const said = await p.textContent('[data-testid=toast-text]'); // tout de suite : ce message ne reste que 2,5 s
   await synced(p, id);
   near(await duration(id), 6, 'fin dans la pause');
   const kept = Date.parse((await onServer(id)).ended_at);
   assert.ok(Math.abs(kept - paused) < 0.4 * MIN, 'elle finit au début de la pause');
-  assert.equal(await p.textContent('[data-testid=toast-text]'), `Heure modifiée : ${hhmm(kept)}`, 'le message dit l\'heure vraiment gardée');
+  assert.equal(said, `Heure modifiée : ${hhmm(kept)}`, 'le message dit l\'heure vraiment gardée');
 });
 
 test('tétée passée : la même durée partout', async () => {

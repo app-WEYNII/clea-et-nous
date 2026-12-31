@@ -6,7 +6,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   setup, openApp, cleanTestHousehold, rest, waitStatus, waitRealtime, waitLocal,
-  localEvents, recordPipi, notReloaded, restWrite, waitSettled, TEST_HOUSEHOLD, TIMEOUT,
+  localEvents, localEvent, recordPipi, notReloaded, restWrite, waitSettled, TEST_HOUSEHOLD, TIMEOUT,
 } from './helpers.mjs';
 
 let env, A, B;
@@ -24,6 +24,11 @@ after(async () => {
   await env?.server?.close();
 });
 
+/** Attend un état du test (jamais un délai fixe). */
+async function until(ok, what) {
+  const deadline = Date.now() + TIMEOUT;
+  while (!ok()) { assert.ok(Date.now() < deadline, `jamais arrivé : ${what}`); await new Promise((r) => { setTimeout(r, 50); }); }
+}
 const pipis = (page) => page.textContent('[data-testid=stat-pipis] .stat-n').then(Number);
 
 test('1. une saisie dans A apparaît dans B sans recharger (Realtime)', async () => {
@@ -181,4 +186,45 @@ test('6. une modification locale pas encore envoyée n\'est ni écrasée ni perd
   const [server] = await rest(env.parent, `events?select=data&id=eq.${id}`);
   assert.equal(server.data.caca, true, 'la modification de B est arrivée au serveur (dernière écriture gagne)');
   await waitSettled(A.page, (events, id) => events.some((e) => e.id === id && e.data.caca === true), id);
+});
+
+test('7. le serveur annule l\'écriture (500, « statement timeout ») : la saisie reste, même app rouverte, puis repart seule', async () => {
+  // Réponse simulée, la même que celle vue le 30 déc. 2026 à 23:29 : rien n'est écrit sur le serveur.
+  const bodies = [];
+  let down = true;
+  const handler = async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    bodies.push(route.request().postDataJSON());
+    if (!down) return route.continue();
+    return route.fulfill({
+      status: 500, contentType: 'application/json',
+      body: JSON.stringify({ code: '57014', details: null, hint: null, message: 'canceling statement due to statement timeout' }),
+    });
+  };
+  await A.page.route('**/rest/v1/events*', handler);
+  const onServer = (id) => rest(env.parent, `events?select=id,data&id=eq.${id}`);
+  const refused = () => A.page.locator('[data-testid=notice]').count();
+  try {
+    const id = await recordPipi(A.page);
+    await waitStatus(A.page, '1 en attente');
+    const n = bodies.length;
+    assert.ok(n >= 1, 'un premier envoi est parti');
+    await until(() => bodies.length > n, 'nouvel essai, sans rien toucher');
+    assert.equal((await localEvent(A.page, id)).data.pipi, true, 'toujours affichée ici');
+    assert.deepEqual(await onServer(id), [], 'rien sur le serveur');
+    assert.equal(await refused(), 0, 'pas de « Saisie non enregistrée »');
+
+    // L'app est fermée puis rouverte pendant la panne : la saisie attend toujours.
+    await A.page.reload();
+    await waitStatus(A.page, '1 en attente');
+    assert.equal((await localEvent(A.page, id)).data.pipi, true);
+
+    down = false;
+    await waitSettled(A.page, (events, i) => events.some((e) => e.id === i && !e._pending), id);
+    await waitStatus(A.page, 'Synchronisé');
+    assert.deepEqual(await onServer(id), [{ id, data: { pipi: true, caca: false } }], 'une seule ligne, intacte');
+    assert.deepEqual([...new Set(bodies.map((b) => [b].flat()[0].id))], [id], 'toujours la même saisie');
+    assert.equal(await refused(), 0);
+    await waitLocal(B.page, id);
+  } finally { await A.page.unroute('**/rest/v1/events*', handler); }
 });
