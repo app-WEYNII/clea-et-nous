@@ -23,6 +23,7 @@ const COLUMNS = ['id', 'household_id', 'baby_id', 'type', 'started_at', 'ended_a
 let sb = null;
 let householdId = null;
 let channel = null;
+let subscription = 0; // numéro de l'abonnement en cours : le signal d'un ancien canal est ignoré
 let flushing = false;
 let flushAgain = false;
 let retryTimer = null;
@@ -111,6 +112,7 @@ export async function stop() {
   window.removeEventListener('offline', refreshStatus);
   document.removeEventListener('visibilitychange', onVisible);
   clearTimeout(retryTimer);
+  subscription++;
   if (channel) await sb.removeChannel(channel);
   channel = null;
   realtime = 'off';
@@ -319,6 +321,7 @@ const parisDayKey = (ts) => dayKeyFmt.format(new Date(toMs(ts)));
 const toMs = (ts) => Date.parse(String(ts).replace(/(\.\d{3})\d+/, '$1'));
 
 let pulling = null;
+let pullAgain = false; // un rattrapage de plus attend la fin de celui en cours
 
 /**
  * Récupère les events modifiés depuis le dernier sync (supprimés inclus).
@@ -328,6 +331,18 @@ export function pullDelta() {
   if (!sb || !navigator.onLine) return Promise.resolve(false);
   if (!pulling) pulling = doPull().finally(() => { pulling = null; });
   return pulling;
+}
+
+/**
+ * Un rattrapage qui COMMENCE maintenant ou après : celui déjà en cours a pu lire la base trop tôt, et
+ * pullDelta() le rendrait tel quel. Un seul de plus, quel que soit le nombre de demandes.
+ */
+function pullFresh() {
+  if (!pulling) { pullDelta(); return; }
+  if (pullAgain) return;
+  pullAgain = true;
+  const next = () => { pullAgain = false; pullDelta(); };
+  pulling.then(next, next);
 }
 
 async function doPull() {
@@ -365,9 +380,23 @@ async function doPull() {
 
 // ---------- Realtime ----------
 
+/**
+ * Supabase annonce l'abonnement (SUBSCRIBED) AVANT d'écouter vraiment la base : 25 ms d'écart en général,
+ * 2,5 s après une longue pause (mesuré le 30 déc. 2026). Une saisie faite entre les deux n'est jamais
+ * annoncée, et le rattrapage de SUBSCRIBED est déjà passé : on rattrape encore une fois à ce signal.
+ * Erreur : Supabase réessaie le plus souvent de lui-même, puis envoie « ok ». Son texte contient
+ * l'identifiant du foyer : ne jamais l'écrire dans la console.
+ */
+function onListening({ extension, status }) {
+  if (extension !== 'postgres_changes') return;
+  if (status === 'ok') pullFresh();
+  else console.warn('Direct indisponible : Supabase n\'écoute pas la base, statut', status);
+}
+
 function subscribe() {
   if (channel) sb.removeChannel(channel);
   const hh = householdId;
+  const mine = ++subscription;
   channel = sb.channel(`foyer-${hh}`)
     .on('postgres_changes',
       { event: '*', schema: 'public', table: 'events', filter: `household_id=eq.${hh}` },
@@ -384,6 +413,7 @@ function subscribe() {
     .on('postgres_changes',
       { event: '*', schema: 'public', table: 'reminders', filter: `household_id=eq.${hh}` },
       () => contextListeners.forEach((cb) => cb()))
+    .on('system', {}, (msg) => { if (mine === subscription) onListening(msg); })
     .subscribe((status) => {
       realtime = status === 'SUBSCRIBED' ? 'on' : 'off';
       refreshStatus();
