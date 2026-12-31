@@ -11,14 +11,13 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import {
-  setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitRealtime, waitStatus, waitSettled, waitLocal, waitChronoSince, fakeDay,
+  setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitRealtime, waitStatus, waitSettled, waitLocal, waitDodoSince, DORT, fakeDay,
   checkLayout, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
 import { parisDay, parisWallToMs } from '../../js/calc.js';
 
 const MIN = 60_000;
 const jour = fakeDay(15);
-const BANNER = '[data-testid=sleep-banner]';
 const CARD = '[data-testid=sleep]';
 let env, baby, A, G;
 
@@ -92,8 +91,8 @@ test('sommeil de 23 h avec 13 réveils : 14 dodos, la bonne durée partout', asy
 
   // Accueil, chez le parent et chez la garde : le dodo en cours seulement.
   for (const x of [A, G]) {
-    await card(x.page, new RegExp(`^(Sieste|Nuit)1 h 2\\d?.*depuis ${hhmm(lastStart)}$`));
-    await waitChronoSince(x.page, `${BANNER} [data-sleep=chrono]`, lastStart);
+    await card(x.page, new RegExp(`^Bébé test dort1 h 2\\d?depuis ${hhmm(lastStart)}$`));
+    await waitDodoSince(x.page, lastStart);
   }
   await A.page.screenshot({ path: `${SHOTS}v39-13-reveils-accueil.png`, animations: 'disabled' });
   const midnight = (() => { const d = parisDay(now); return parisWallToMs(d.y, d.mo, d.d, 0, 0); })();
@@ -198,10 +197,10 @@ for (const who of ['parent', 'garde']) {
     });
     const X = who === 'parent' ? A : G;
     const session = who === 'parent' ? env.parent : env.garde;
-    // Éveillée depuis le début du réveil : ni ligne de sommeil ni « Réveillée ».
+    // Éveillée depuis le début du réveil : ni grande carte ni « Réveillée ».
     for (const x of [A, G]) {
       await card(x.page, /^Éveillée2[5-9] min.*dernier dodo 1 h 25$/);
-      assert.equal(await x.page.locator(BANNER).count(), 0);
+      assert.equal(await x.page.locator(`${DORT}, .cd`).count(), 0);
       assert.equal(await x.page.textContent('[data-testid=action-dodo] .action-label'), 'Dodo');
     }
 
@@ -209,8 +208,8 @@ for (const who of ['parent', 'garde']) {
     const log = (r) => { if (r.method() === 'POST' && r.url().includes('/rest/v1/events')) { const b = r.postDataJSON(); sent.push(Array.isArray(b) ? b[0] : b); } };
     X.page.on('request', log);
     await X.page.click('[data-testid=action-dodo]');
-    await X.page.waitForSelector(BANNER);
-    const next = await X.page.getAttribute(BANNER, 'data-id');
+    await X.page.waitForSelector(DORT);
+    const next = await X.page.getAttribute(DORT, 'data-id');
     assert.notEqual(next, old);
     await waitStatus(X.page, 'Synchronisé');
     X.page.off('request', log);
@@ -223,7 +222,7 @@ for (const who of ['parent', 'garde']) {
     assert.equal(server[1].ended_at, null);
     const wakes = await onServer(`type=eq.reveil&data->>cible=eq.${old}&deleted_at=is.null&select=id`);
     assert.deepEqual(wakes.map((w) => w.id), [closed], 'le réveil ouvert est retiré, l\'ancien réveil reste');
-    for (const x of [A, G]) await x.page.waitForSelector(`${BANNER}[data-id="${next}"]`, { timeout: TIMEOUT });
+    for (const x of [A, G]) await x.page.waitForSelector(`${DORT}[data-id="${next}"]`, { timeout: TIMEOUT });
 
     // « Annuler » : le nouveau dodo disparaît, l'ancien reste terminé à la bonne heure.
     await X.page.click('[data-testid=toast-undo]');
@@ -238,14 +237,14 @@ test('un téléphone resté en v38 note encore des réveils : la v39 les affiche
   const t = (min) => now - min * MIN;
   let id, w;
   await start(async () => { id = await sommeil(t(60), null); return [id]; });
-  for (const x of [A, G]) await waitChronoSince(x.page, `${BANNER} [data-sleep=chrono]`, t(60));
+  for (const x of [A, G]) await waitDodoSince(x.page, t(60));
   // Réveillée (v38) : elle est éveillée ; Rendormie : un nouveau dodo.
   w = await reveil(id, t(20), null, env.garde);
   for (const x of [A, G]) await card(x.page, /^Éveillée2\d min.*dernier dodo 40 min$/);
   await restWrite(env.garde, 'PATCH', `events?id=eq.${w}`, { ended_at: iso(t(5)) });
   for (const x of [A, G]) {
     await card(x.page, new RegExp(`depuis ${hhmm(t(5))}$`));
-    await waitChronoSince(x.page, `${BANNER} [data-sleep=chrono]`, t(5));
+    await waitDodoSince(x.page, t(5));
   }
 });
 
@@ -260,7 +259,7 @@ test('hors ligne : Réveillée, Dodo, Réveillée, Dodo, une heure modifiée, pu
     await p.clock.setFixedTime(ms);
     await p.click('[data-testid=action-dodo]');
     await p.waitForSelector(`[data-testid=action-dodo][data-state=${sleeping ? 'dort' : 'eveillee'}]`);
-    return sleeping ? p.getAttribute(BANNER, 'data-id') : null;
+    return sleeping ? p.getAttribute(DORT, 'data-id') : null;
   };
   const s1 = await tap(t(120), true);
   await waitStatus(p, 'Synchronisé');
@@ -298,7 +297,7 @@ test('hors ligne : Réveillée, Dodo, Réveillée, Dodo, une heure modifiée, pu
   ]);
   assert.equal((await onServer('type=eq.reveil&deleted_at=is.null&select=id')).length, 0);
   // Les autres téléphones ont les trois dodos, et elle dort.
-  for (const x of [A, G]) await x.page.waitForSelector(`${BANNER}[data-id="${s3}"]`, { timeout: TIMEOUT });
+  for (const x of [A, G]) await x.page.waitForSelector(`${DORT}[data-id="${s3}"]`, { timeout: TIMEOUT });
   await A.page.click(CARD);
   await A.page.waitForFunction(() => document.querySelectorAll('[data-testid=dodo-24h]').length === 3, null, { timeout: TIMEOUT });
   await back(A.page);
@@ -309,12 +308,12 @@ test('dodo refusé (un autre est en cours) mais terminé pendant l\'envoi : il e
   await start(async () => []);
   await G.ctx.setOffline(true);
   await G.page.click('[data-testid=action-dodo]');
-  await G.page.waitForSelector(BANNER);
-  const mine = await G.page.getAttribute(BANNER, 'data-id');
+  await G.page.waitForSelector(DORT);
+  const mine = await G.page.getAttribute(DORT, 'data-id');
   await waitStatus(G.page, '1 en attente');
   await A.page.click('[data-testid=action-dodo]');
-  await A.page.waitForSelector(BANNER);
-  const other = await A.page.getAttribute(BANNER, 'data-id');
+  await A.page.waitForSelector(DORT);
+  const other = await A.page.getAttribute(DORT, 'data-id');
   await waitStatus(A.page, 'Synchronisé');
 
   const statuses = [];
@@ -340,5 +339,5 @@ test('dodo refusé (un autre est en cours) mais terminé pendant l\'envoi : il e
   assert.deepEqual(statuses, [409, 201], 'refusé ouvert, accepté terminé');
   const server = await sleeps();
   assert.deepEqual(server.map((s) => [s.id, s.ended_at != null]).sort(), [[mine, true], [other, false]].sort());
-  await G.page.waitForSelector(`${BANNER}`, { timeout: TIMEOUT }); // l'autre dodo continue
+  await G.page.waitForSelector(DORT, { timeout: TIMEOUT }); // l'autre dodo continue
 });

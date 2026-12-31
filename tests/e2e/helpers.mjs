@@ -328,7 +328,7 @@ export async function checkNoDisclaimer(page, name) {
   assert.doesNotMatch(txt, /Indicateurs informatifs|professionnel de santé/, `${name} : mention médicale affichée`);
 }
 
-// ── Chronos (tétée, bandeau de sommeil) : attentes sur un état, jamais sur un délai fixe ──
+// ── Chronos (tétée) et grande carte du dodo : attentes sur un état, jamais sur un délai fixe ──
 // Sur une machine chargée, le minuteur de la page peut prendre du retard sans que le chrono
 // soit faux : on attend l'état voulu (jusqu'à TIMEOUT) au lieu de lire après un délai.
 const chronoFn = ([sel, min, start, tol]) => {
@@ -344,3 +344,14 @@ export const waitChronoAtLeast = (page, sel, min) =>
  *  sur le serveur), mesuré dans la page au même instant que la lecture. */
 export const waitChronoSince = (page, sel, startMs) =>
   page.waitForFunction(chronoFn, [sel, 0, startMs, 1.5], { timeout: TIMEOUT });
+
+/** La grande carte « … dort » de l'accueil (v40) ; data-id : le sommeil en cours. */
+export const DORT = '[data-testid=sleep][data-state=dort]';
+/** La grande carte montre le dodo commencé à `startMs` : son heure, et le temps écoulé à la minute, comparé dans la page au même instant. */
+export const waitDodoSince = (page, startMs) => page.waitForFunction(([sel, start]) => {
+  const text = (c) => (document.querySelector(`${sel} ${c}`)?.textContent || '').replace(/\s/g, ' ');
+  const clock = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' }).format(start);
+  const [, h, m] = /^(?:(\d+) h ?)?(\d+)?/.exec(text('.cd-duree'));
+  const late = Math.floor((Date.now() - start) / 60000) - (Number(h || 0) * 60 + Number(m || 0));
+  return text('.cd-depuis') === `depuis ${clock}` && late >= 0 && late <= 1; // l'accueil se redessine toutes les 30 s
+}, [DORT, startMs], { timeout: TIMEOUT });

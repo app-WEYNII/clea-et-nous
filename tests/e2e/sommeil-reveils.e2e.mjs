@@ -1,4 +1,4 @@
-// Clea & Nous — un réveil termine le dodo (v39) : la ligne de sommeil et son chrono, « Réveillée » dans
+// Clea & Nous — un réveil termine le dodo (v39) : la grande carte et sa durée (v40), « Réveillée » dans
 // la barre, la garde qui termine le dodo d'un parent, un réveil ajouté après coup dans la Journée, la
 // page Sommeil, les avis du serveur (refus / neutralisation / « déjà en cours »).
 // Anciens sommeils, passage de la v38 à la v39 et hors ligne : dodos.e2e.mjs.
@@ -9,7 +9,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitStatus, waitRealtime, localEvent, waitLocal, waitSettled,
-  checkLayout, checkNoWhite, recordPipi, waitChronoAtLeast, waitChronoSince, fakeDay, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
+  checkLayout, checkNoWhite, recordPipi, waitDodoSince, DORT, fakeDay, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
 
 const jour = fakeDay();
@@ -29,14 +29,9 @@ after(async () => {
   await env?.server?.close();
 });
 
-const BANNER = '[data-testid=sleep-banner]';
 const waitText = (page, sel, re) => page.waitForFunction(
   ([s, src]) => new RegExp(src).test(document.querySelector(s)?.textContent || ''),
   [sel, re.source], { timeout: TIMEOUT });
-const chronoSeconds = async (page) => {
-  const t = (await page.textContent(`${BANNER} [data-sleep=chrono]`)).split(':').map(Number);
-  return t.reduce((acc, n) => acc * 60 + n, 0);
-};
 const sp = (t) => (t || '').replace(/[\u00a0\u202f]/g, ' ').trim();
 const onServer = (q) => rest(env.parent, `events?household_id=eq.${TEST_HOUSEHOLD}&${q}`);
 async function untilServer(q, ok) {
@@ -63,14 +58,14 @@ test('un seul sommeil : la garde, hors ligne, lance « Dodo » pendant que le pa
   await G.page.click('[data-testid=action-dodo]');            // sommeil local, en attente
   await waitStatus(G.page, '1 en attente');
   await A.page.click('[data-testid=action-dodo]');
-  await A.page.waitForSelector(BANNER);
-  const id = await A.page.getAttribute(BANNER, 'data-id');
+  await A.page.waitForSelector(DORT);
+  const id = await A.page.getAttribute(DORT, 'data-id');
   await waitStatus(A.page, 'Synchronisé');
 
   await G.ctx.setOffline(false);
   await G.page.evaluate(() => window.dispatchEvent(new Event('online')));
   // Refus 23505 → la garde adopte le sommeil du parent et le dit, sans erreur.
-  await G.page.waitForSelector(`${BANNER}[data-id="${id}"]`, { timeout: TIMEOUT });
+  await G.page.waitForSelector(`${DORT}[data-id="${id}"]`, { timeout: TIMEOUT });
   await waitText(G.page, '[data-testid=notice-text]', /dort déjà depuis \d{1,2}:\d{2} · par Parent test/);
   assert.equal(await G.page.getAttribute('[data-testid=notice]', 'data-tone'), 'info');
   await waitStatus(G.page, 'Synchronisé');
@@ -78,40 +73,35 @@ test('un seul sommeil : la garde, hors ligne, lance « Dodo » pendant que le pa
   assert.deepEqual(open.map((r) => r.id), [id]);
 });
 
-test('bandeau : compteur calculé depuis l\'heure enregistrée, identique partout, juste après réouverture', async () => {
-  const id = await A.page.getAttribute(BANNER, 'data-id');
-  await G.page.waitForSelector(`${BANNER}[data-id="${id}"]`);
-  // Attentes sur un état, jamais sur un délai fixe (machine chargée : minuteur en retard).
-  const CHRONO = `${BANNER} [data-sleep=chrono]`;
-  await waitChronoAtLeast(G.page, CHRONO, (await chronoSeconds(G.page)) + 1);
+test('grande carte : durée calculée depuis l\'heure enregistrée, identique partout, juste après réouverture', async () => {
+  const id = await A.page.getAttribute(DORT, 'data-id');
+  await G.page.waitForSelector(`${DORT}[data-id="${id}"]`);
   // Identique partout : chaque téléphone affiche le temps écoulé depuis l'heure enregistrée.
   const [srv] = await onServer(`id=eq.${id}&select=started_at`);
   const startMs = Date.parse(srv.started_at);
-  for (const x of [A, G]) await waitChronoSince(x.page, CHRONO, startMs);
+  for (const x of [A, G]) await waitDodoSince(x.page, startMs);
 
-  // Fermeture / réouverture de l'app : le compteur reprend au bon temps (pas un minuteur local).
+  // Fermeture / réouverture de l'app : la durée reste juste (pas un minuteur local).
   await G.page.reload();
-  await G.page.waitForSelector(`${BANNER}[data-id="${id}"]`, { timeout: TIMEOUT });
-  await waitChronoSince(G.page, CHRONO, startMs);
-  assert.match(await G.page.textContent(`${BANNER} .dock-title`), /^Dort \d+:\d{2}/);
-  assert.match(await G.page.textContent(`${BANNER} [data-sleep=detail]`), /^(Sieste|Nuit) en cours$/);
-  // Aucun bouton sur la ligne : terminer, c'est « Réveillée », juste en dessous.
-  assert.equal(await G.page.locator(`${BANNER} .dock-btn:visible`).count(), 0);
+  await G.page.waitForSelector(`${DORT}[data-id="${id}"]`, { timeout: TIMEOUT });
+  await waitDodoSince(G.page, startMs);
+  // La durée n'est écrite qu'à un endroit : plus de ligne « Dort » dans le bloc du bas.
+  assert.doesNotMatch(await G.page.textContent('[data-testid=dock]'), /Dort|en cours/);
   assert.equal(await G.page.locator('[data-testid=sleep-waking]').count(), 0);
   assert.equal(await G.page.textContent('[data-testid=action-dodo] .action-label'), 'Réveillée');
 
   for (const [x, dev] of [[A, 'iphone-13'], [G, 'pixel-7']]) {
-    await checkLayout(x.page, `bandeau ${dev}`);
-    await x.page.screenshot({ path: `${SHOTS}${dev}-jour-bandeau-sommeil.png`, animations: 'disabled' });
+    await checkLayout(x.page, `grande carte ${dev}`);
+    await x.page.screenshot({ path: `${SHOTS}${dev}-jour-carte-dodo.png`, animations: 'disabled' });
   }
 });
 
 test('un réveil termine le dodo, « Dodo » en commence un autre : jamais de « reveil » noté', async () => {
-  const first = await A.page.getAttribute(BANNER, 'data-id');
+  const first = await A.page.getAttribute(DORT, 'data-id');
   await A.page.click('[data-testid=action-dodo]');
   await waitText(A.page, '[data-testid=toast-text]', /se réveille/);
   for (const x of [A, G]) {
-    await x.page.waitForSelector(BANNER, { state: 'detached', timeout: TIMEOUT });
+    await x.page.waitForSelector(DORT, { state: 'detached', timeout: TIMEOUT });
     await x.page.waitForSelector('[data-testid=sleep][data-state=eveillee]', { timeout: TIMEOUT });
     assert.equal(await x.page.textContent('[data-testid=action-dodo] .action-label'), 'Dodo');
   }
@@ -121,8 +111,8 @@ test('un réveil termine le dodo, « Dodo » en commence un autre : jamais de «
   // Elle se rendort : la garde commence un nouveau dodo, le premier reste terminé.
   await G.page.click('[data-testid=action-dodo]');
   await waitText(G.page, '[data-testid=toast-text]', /s'endort/);
-  await A.page.waitForSelector(BANNER, { timeout: TIMEOUT });
-  const second = await A.page.getAttribute(BANNER, 'data-id');
+  await A.page.waitForSelector(DORT, { timeout: TIMEOUT });
+  const second = await A.page.getAttribute(DORT, 'data-id');
   assert.notEqual(second, first);
   await waitStatus(G.page, 'Synchronisé');
   const rows = await onServer('type=in.(sommeil,reveil)&deleted_at=is.null&select=id,type,ended_at,created_by&order=started_at');
@@ -132,7 +122,7 @@ test('un réveil termine le dodo, « Dodo » en commence un autre : jamais de «
 
   // Le parent termine le dodo noté par la garde.
   await A.page.click('[data-testid=action-dodo]');
-  for (const x of [A, G]) await x.page.waitForSelector(BANNER, { state: 'detached', timeout: TIMEOUT });
+  for (const x of [A, G]) await x.page.waitForSelector(DORT, { state: 'detached', timeout: TIMEOUT });
   await waitStatus(A.page, 'Synchronisé');
 });
 
@@ -147,7 +137,7 @@ test('la garde termine le dodo du parent, corrige l\'heure ; « Annuler » : ell
   });
   for (const x of [A, G]) {
     await waitSettled(x.page, (events, id) => events.filter((e) => e.type === 'sommeil' && !e.deleted_at).map((e) => e.id).join() === id, sleepId);
-    await x.page.waitForSelector(`${BANNER}[data-id="${sleepId}"]`, { timeout: TIMEOUT });
+    await x.page.waitForSelector(`${DORT}[data-id="${sleepId}"]`, { timeout: TIMEOUT });
   }
 
   await G.page.click('[data-testid=action-dodo]');
@@ -162,20 +152,20 @@ test('la garde termine le dodo du parent, corrige l\'heure ; « Annuler » : ell
 
   // Nouveau dodo, terminé puis « Annuler » : il continue, le premier ne bouge pas.
   await G.page.click('[data-testid=action-dodo]');
-  await G.page.waitForSelector(BANNER);
-  const next = await G.page.getAttribute(BANNER, 'data-id');
+  await G.page.waitForSelector(DORT);
+  const next = await G.page.getAttribute(DORT, 'data-id');
   await G.page.click('[data-testid=action-dodo]');
   await waitText(G.page, '[data-testid=toast-text]', /se réveille/);
   await G.page.click('[data-testid=toast-undo]');
   await waitText(G.page, '[data-testid=toast-text]', /annulée/);
   // B attend l'état final de son téléphone avant de lire le serveur : les envois y arrivent dans l'ordre.
   await waitSettled(G.page, (events, id) => events.some((e) => e.id === id && !e.ended_at && !e.deleted_at), next);
-  for (const x of [A, G]) await x.page.waitForSelector(`${BANNER}[data-id="${next}"]`, { timeout: TIMEOUT });
+  for (const x of [A, G]) await x.page.waitForSelector(`${DORT}[data-id="${next}"]`, { timeout: TIMEOUT });
   const open = await onServer('type=eq.sommeil&ended_at=is.null&deleted_at=is.null&select=id');
   assert.deepEqual(open.map((r) => r.id), [next]);
   await noErrorNotice(G.page);
   await A.page.click('[data-testid=action-dodo]');
-  for (const x of [A, G]) await x.page.waitForSelector(BANNER, { state: 'detached', timeout: TIMEOUT });
+  for (const x of [A, G]) await x.page.waitForSelector(DORT, { state: 'detached', timeout: TIMEOUT });
   await waitStatus(A.page, 'Synchronisé');
 });
 
@@ -339,19 +329,19 @@ test('avis : une modification neutralisée ou refusée par le serveur s\'affiche
 test('ligne de sommeil en mode nuit : aucun blanc, zones de tap (iPhone 13 et Pixel 7)', async () => {
   for (const x of [A, G]) await x.page.evaluate(() => localStorage.setItem('clea-et-nous-theme', 'nuit'));
   await A.page.click('[data-testid=action-dodo]');
-  await A.page.waitForSelector(BANNER);
+  await A.page.waitForSelector(DORT);
   await waitStatus(A.page, 'Synchronisé');
-  await G.page.waitForSelector(BANNER, { timeout: TIMEOUT });
+  await G.page.waitForSelector(DORT, { timeout: TIMEOUT });
   for (const [x, dev] of [[A, 'iphone-13'], [G, 'pixel-7']]) {
     await x.page.reload();
-    await x.page.waitForSelector(BANNER, { timeout: TIMEOUT });
+    await x.page.waitForSelector(DORT, { timeout: TIMEOUT });
     await x.page.waitForSelector(':root[data-theme=nuit]');
     await checkNoWhite(x.page, `bandeau nuit ${dev}`);
     await checkLayout(x.page, `bandeau nuit ${dev}`);
     await x.page.screenshot({ path: `${SHOTS}${dev}-nuit-bandeau-sommeil.png`, animations: 'disabled' });
   }
   await G.page.click('[data-testid=action-dodo]');
-  for (const x of [A, G]) await x.page.waitForSelector(BANNER, { state: 'detached', timeout: TIMEOUT });
+  for (const x of [A, G]) await x.page.waitForSelector(DORT, { state: 'detached', timeout: TIMEOUT });
   for (const x of [A, G]) await checkNoWhite(x.page, 'éveillée, nuit');
   for (const x of [A, G]) await x.page.evaluate(() => localStorage.setItem('clea-et-nous-theme', 'jour'));
 });

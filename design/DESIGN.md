@@ -1,6 +1,6 @@
 # Clea & Nous — Design validé (9 déc. 2026)
 
-Les maquettes de référence sont dans `design/maquettes/*.dc.html`. Ce sont des maquettes HTML statiques : lis-les pour les tailles, couleurs, espacements et la structure. Ne les sers pas dans l'app et ne copie pas leur format (`<x-dc>`, `{{…}}`) : reproduis le rendu dans notre propre HTML/CSS.
+Les maquettes de référence sont dans `design/maquettes/`. Ce sont des maquettes HTML statiques : lis-les pour les tailles, couleurs, espacements et la structure. Ne les sers pas dans l'app et ne copie pas leur format (`<x-dc>`, `{{…}}`) : reproduis le rendu dans notre propre HTML/CSS.
 
 | Maquette | Écran |
 |---|---|
@@ -9,6 +9,7 @@ Les maquettes de référence sont dans `design/maquettes/*.dc.html`. Ce sont des
 | `Tetee-demarrer.dc.html` | Feuille « Nouvelle tétée » (choix du sein) |
 | `Tetee-en-cours-nuit.dc.html` | Tétée en cours, mode nuit |
 | `Couche.dc.html` | Feuille « Couche » |
+| `carte-dodo.html` | Grande carte « Cléa dort » de l'accueil, jour et nuit (v40, validée le 30 déc. 2026) |
 
 ## Principes
 - **Lisible d'un coup d'œil.** Chaque carte contient une icône, un libellé court, un **gros chiffre** et une seule ligne de détail. Pas de phrases à lire.
@@ -45,10 +46,15 @@ Les maquettes de référence sont dans `design/maquettes/*.dc.html`. Ce sont des
 1. **Accueil**
    - En-tête : pastille avec l'initiale (ou la photo), prénom, puis sur une même ligne l'âge (« 18 jours », « 3 mois et 19 jours », « 1 an et 2 mois ») et la pastille de synchro. Cette ligne passe sous les boutons ronds : l'âge tient toujours en entier, sans toucher la pastille (texte très agrandi : elle passe dessous). Chez la garde, l'âge puis la pastille sous le prénom, le tout aligné en haut avec les deux boutons. Calculé depuis `birth_at`, à l'heure de naissance près ; si la date est vide, on ne l'affiche pas.
    - Carte Repas : « Dernier repas · il y a · 2 h 10 » (depuis la fin du repas), carré **PROCHAIN D / Droit** (104 × 116 ; v39 : un bouton à part, plus sombre et un peu plus petit sous le doigt, plus clair la nuit ; le reste de la carte est l'autre bouton), barre de progression vers `feeding_alert_hours` avec « rappel à 3 h », ligne de détail « Tétée 18 min · par Maman ».
-   - Deux cartes Sommeil (« Sieste » ou « Nuit », durée du dodo en cours, « depuis 14:15 » ; ou « Éveillée », « dernier dodo 1 h 20 ») et Couche.
+   - Éveillée : deux cartes, Sommeil (« Éveillée », « dernier dodo 1 h 20 ») et Couche.
+   - Elle dort (v40) : la grande carte du dodo, sur toute la largeur, puis Couche sur une ligne (52 px : libellé, 22/700, contenu à droite).
+     - Un ciel de nuit même en mode jour (`#262A5C` → `#5A5FA8`), des nuages, la lune, le doudou, Cléa dans sa capuche d'ourson, sa photo à la place du visage. Style doux et rond, aucun contour.
+     - Texte en haut à gauche : « Cléa dort » 15/700, durée 34/700 (30 sous 360 px), « depuis 14:15 » 14. Rien derrière lui, étoiles comprises.
+     - Nuit : ciel `#0B0D1C` → `#1C2040`, durée `#D9C8B2`, texte `#9BA3D6`, Z `#B89F6C`, lune et étoiles à 55 %, chaque autre couleur du dessin divisée par deux, voile noir à 50 % sur la photo.
+     - Mouvements lents : trois Z (5,4 s), respiration de la couverture et de la tête (4,2 s), étoiles (4 s) ; fondu de 0,3 s à l'arrivée, 0,2 s au départ.
    - Carte Santé (bloc D2, v34) : trois boutons côte à côte, Température de moins de 24 h ou Poids (teinte `--chart-croissance`, chevron) / médicament du jour / Prochain RDV (libellé 12/600 avec icône 15 px, valeur 18/700, détail 13), séparés par un filet ; ils ouvrent Santé ou la courbe, Santé, le calendrier. Rappel dû : « À donner » en brun (`--sync-warn-ink`), comme sa pastille. Couleurs : voir « Santé » ci-dessus.
    - Carte « Aujourd'hui », depuis minuit à toute heure (la nuit aussi) : l'anneau de la journée et, à côté, les pastilles de compteurs qui lui servent de légende, puis les 2 dernières saisies (heure · celui qui l'a fait) et un lien « Tout voir ». Pas de lignes santé (elles sont dans la carte Santé).
-   - Bloc du bas (v34, maquette du 29 déc. 2026) : une surface opaque, collée au bord, coins hauts arrondis, de la couleur des cartes. Une ligne de rappel (pilule, nom 16/700, dose 13, « Donnée » en encre pleine, « Pas encore » neutre), un filet, une ligne de sommeil en indigo (« Dort 1:12:05 », « Sieste en cours », sans bouton depuis la v39), puis Repas (« En cours » pendant une tétée) / Couche / Dodo (« Réveillée », avec le soleil, quand Cléa dort) / Souvenirs / + (v37). Souvenirs est neutre, comme « + », avec l'étoile ; un peu plus large que les autres, son nom tient en entier dès 360 px. Boutons des lignes : 48 px de haut.
+   - Bloc du bas (v34, maquette du 29 déc. 2026) : une surface opaque, collée au bord, coins hauts arrondis, de la couleur des cartes. Une ligne de rappel (pilule, nom 16/700, dose 13, « Donnée » en encre pleine, « Pas encore » neutre), un filet, la question « Elle est réveillée ? » en indigo quand elle attend une réponse (« Oui », « Non »), puis Repas (« En cours » pendant une tétée) / Couche / Dodo (« Réveillée », avec le soleil, quand Cléa dort) / Souvenirs / + (v37). Souvenirs est neutre, comme « + », avec l'étoile ; un peu plus large que les autres, son nom tient en entier dès 360 px. Boutons des lignes : 48 px de haut.
    - Rappel replié (« Pas encore ») : pastille « Vitamine D à donner » (couleurs `--sync-warn-*`, 14/700) à gauche de « Synchronisé », les deux sur leur propre ligne, à droite.
 2. **Repas** (feuille, v37 ; la maquette « Nouvelle tétée » plus le biberon) : deux grandes cartes G et D ; le sein conseillé est rempli et porte un badge « Conseillé ». Dessous, un grand bouton Biberon (64 px, terracotta doux), puis « Noter une tétée passée ».
 3. **Tétée en cours** : chrono total, puis « depuis HH:MM · lancée par X ». Deux cartes G et D avec leur temps et un badge « En cours », « En pause » ou « Changer » ; un tap sur l'autre carte change de sein. Pause et Terminer en bas.

@@ -1,7 +1,7 @@
 // Clea & Nous — « Sommeil en cours : elle est réveillée ? » après une tétée, un biberon, une
 // couche ou un bain noté pendant un dodo. Oui : le dodo se termine à l'heure de la saisie.
-// La question est posée dans le toast de la saisie (10 s). Sans réponse, elle prend la place de la
-// ligne de sommeil sur CE téléphone (« Elle est réveillée ? · saisie à 03:12 · Oui / Non ») jusqu'à
+// La question est posée dans le toast de la saisie (10 s). Sans réponse, elle passe dans le bloc du bas
+// de CE téléphone (« Elle est réveillée ? · saisie à 03:12 · Oui / Non ») jusqu'à
 // une réponse, la fin du sommeil ou l'annulation de la saisie.
 // État propre à l'appareil (comme le thème) : localStorage, jamais synchronisé.
 

@@ -1,4 +1,4 @@
-// Clea & Nous — v34 : l'accueil allégé. Le bloc du bas (rappel, sommeil, barre) ne bouge pas, rien ne
+// Clea & Nous — v34 : l'accueil allégé. Le bloc du bas (rappel, « Elle est réveillée ? », barre) ne bouge pas, rien ne
 // passe derrière ; il tient de 390 à 320 px, avec un texte agrandi, de jour et de nuit, chez la garde.
 // v37 : les cinq boutons (« Souvenirs » en entier) aux mêmes places chez les parents et la garde.
 // « Pas encore » : rien en base, pastille sur ce téléphone, retour au créneau suivant.
@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { webkit } from 'playwright';
 import {
   setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitRealtime, finger, fakeDay,
-  checkLayout, checkNoWhite, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
+  checkLayout, checkNoWhite, DORT, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
 import { parisDay, parisWallToMs, shiftDay } from '../../js/calc.js';
 
@@ -22,6 +22,7 @@ const MIN = 60_000;
 const jour = fakeDay(12);
 const [VITD, FER] = [randomUUID(), randomUUID()];
 let env, baby, W;
+let asked = null; // la question en attente : { sleepId, eventId }
 
 const iso = (ms) => new Date(ms).toISOString();
 const ev = async (type, start, end, data) => {
@@ -39,13 +40,14 @@ const clean = async () => {
   await cleanTestHousehold(env.parent, env.garde);
   await restWrite(env.parent, 'DELETE', `reminders?household_id=eq.${TEST_HOUSEHOLD}`);
 };
-/** Un écran complet : rappel dû, dodo en cours, des saisies pour que les cartes dépassent. */
+/** Un écran complet : rappel dû, dodo en cours, couche notée pendant ce dodo, des saisies pour que les cartes dépassent. */
 async function seed() {
   await clean();
   const now = jour.now();
   await ev('sommeil', now - 400 * MIN, now - 100 * MIN, { kind: 'nuit', kind_manuel: true });
-  await ev('sommeil', now - 72 * MIN, null, { kind: 'sieste', kind_manuel: false }); // « Dort 1:12:05 », « Réveillée » dans la barre
-  await ev('couche', now - 54 * MIN, null, { pipi: false, caca: true });
+  const sleepId = await ev('sommeil', now - 72 * MIN, null, { kind: 'sieste', kind_manuel: false }); // « Réveillée » dans la barre
+  const eventId = await ev('couche', now - 54 * MIN, null, { pipi: false, caca: true });
+  asked = { sleepId, eventId };
   await ev('biberon', now - 200 * MIN, null, { ml: 60, lait: 'maternel' });
   await ev('croissance', now - 600 * MIN, null, { poids_g: 3420 });
   await ev('rdv', now + 4 * 1440 * MIN, null, { categorie: 'pediatre' });
@@ -58,8 +60,14 @@ const lineOf = (id) => `${LINE}[data-id="${id}"]`;
 const pillText = (page) => page.$$eval(`${PILL} .late-pill > span:not(.icon)`, (s) => s.map((x) => x.textContent).join(' '));
 const ready = async (page) => {
   await page.waitForSelector(lineOf(VITD), { timeout: TIMEOUT });
-  await page.waitForSelector('[data-testid=sleep-banner]', { timeout: TIMEOUT });
+  await page.waitForSelector(DORT, { timeout: TIMEOUT });
 };
+/** Le bloc au plus haut : la question « Elle est réveillée ? » restée sans réponse sur ce téléphone, sous le rappel. */
+const withQuestion = (prepare) => async (ctx) => {
+  await prepare(ctx);
+  await ctx.addInitScript((p) => localStorage.setItem('clea-et-nous-wake-prompt', p), JSON.stringify({ householdId: TEST_HOUSEHOLD, ...asked }));
+};
+const readyAsked = async (page) => { await ready(page); await page.waitForSelector('[data-testid=sleep-prompt]', { timeout: TIMEOUT }); };
 
 before(async () => {
   env = await setup();
@@ -172,9 +180,9 @@ test('le bloc ne bouge jamais : défilement, élan, doigt posé dessus ; rien de
   for (const [who, theme] of [[env.parent, 'jour'], [env.parent, 'nuit'], [env.garde, 'jour']]) {
     const label = `${who === env.garde ? 'garde' : 'parent'} ${theme}`;
     // Horloge arrêtée : d'une photo à l'autre, seul le défilement change.
-    const X = await openApp(env, who, label, { device: phone(375, 667), theme, prepare: (ctx) => ctx.clock.setFixedTime(jour.now()) });
+    const X = await openApp(env, who, label, { device: phone(375, 667), theme, prepare: withQuestion((ctx) => ctx.clock.setFixedTime(jour.now())) });
     const p = X.page;
-    await ready(p);
+    await readyAsked(p);
     const g0 = await geometry(p);
     checkGeometry(g0, label);
 
@@ -220,8 +228,8 @@ test('le bloc ne bouge jamais : défilement, élan, doigt posé dessus ; rien de
 });
 
 test('zone sûre de l\'iPhone (34 px) : le fond du bloc va jusqu\'au bord, les boutons restent au-dessus', async () => {
-  const X = await openApp(env, env.parent, 'zone sûre', { device: phone(390, 844), prepare: jour.prepare });
-  await ready(X.page);
+  const X = await openApp(env, env.parent, 'zone sûre', { device: phone(390, 844), prepare: withQuestion(jour.prepare) });
+  await readyAsked(X.page);
   await X.page.addStyleTag({ content: ':root { --safe-bottom: 34px !important; }' });
   checkGeometry(await geometry(X.page), 'zone sûre');
   const gap = await X.page.evaluate(() => innerHeight - document.querySelector('[data-testid=action-couche]').getBoundingClientRect().bottom);
@@ -239,9 +247,9 @@ test('390, 375, 360 et 320 px, texte normal et agrandi, jour et nuit, parent et 
       const places = []; // de la barre, chez l'un puis chez l'autre
       for (const [who, theme] of zoom === 100 ? [[env.parent, 'jour'], [env.garde, 'nuit']] : [[env.parent, 'nuit'], [env.garde, 'jour']]) {
         const label = `${browser} ${w} px, texte ${zoom} %, ${who === env.garde ? 'garde' : 'parent'} ${theme}`;
-        const X = await openApp(browser === 'WebKit' ? W : env, who, label, { device: phone(w, 667), theme, prepare: jour.prepare });
+        const X = await openApp(browser === 'WebKit' ? W : env, who, label, { device: phone(w, 667), theme, prepare: withQuestion(jour.prepare) });
         const p = X.page;
-        await ready(p);
+        await readyAsked(p);
         if (zoom !== 100) {
           const size = () => p.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.dock-title')).fontSize));
           const before = await size();

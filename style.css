@@ -207,7 +207,7 @@
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --sheet-h: 0px;
-  --dock-h: 0px;               /* bloc du bas de l'accueil (rappel, sommeil, barre), mesuré en JS */
+  --dock-h: 0px;               /* bloc du bas de l'accueil (rappel, question, barre), mesuré en JS */
   --page-max: 560px;
 }
 
@@ -570,6 +570,96 @@ button.card { width: 100%; font: inherit; }
 /* Sommeil et Couche */
 .card-pair { display: flex; gap: 12px; }
 .card-pair > .card { flex: 1; }
+/* Couche, sous la grande carte du dodo : une ligne sur toute la largeur. */
+.card-wide { flex-flow: row wrap; align-items: center; gap: 2px 14px; min-height: 52px; padding: 9px 16px; }
+.card-wide .card-num { font-size: 22px; letter-spacing: -0.4px; }
+.card-wide .card-detail { margin-left: auto; }
+
+/* La grande carte « Cléa dort » (js/ui/carte-dodo.js, maquette carte-dodo.html).
+   La nuit, chaque couleur du dessin est la moitié de celle du jour : le rendu du brightness(.5) de la
+   maquette, sans filtre. WebKit (iPhone) ignore un filtre posé sur un groupe SVG, tout y resterait clair. */
+.cd {
+  --cd-ciel-haut: #262A5C; --cd-ciel-bas: #5A5FA8; --cd-nuage: #F3F4FD; --cd-nuage-loin: #A9AEE0;
+  --cd-chiffre: #FFFFFF; --cd-encre: #D6DAF6; --cd-z: #FFE9B8; --cd-astres: 1; --cd-voile: 0;
+  --cd-blanc: #FFFFFF; --cd-lait: #FFF1F3; --cd-rose: #F4B8C4; --cd-capuche: #F6E3CF; --cd-peau: #FCDCCB;
+  --cd-cheveux: #9A6A4B; --cd-joue: #F7A9A0; --cd-brun: #6B4030; --cd-nez: #E59C86;
+  --cd-doudou: #C99872; --cd-doudou-tete: #D3A47F; --cd-ventre: #E9CBAF; --cd-museau: #F0D9C2;
+  display: grid;
+  overflow: hidden;
+  padding: 0;
+  /* Le bas est de la couleur du nuage, sous le dessin : pas de liseré sombre dans les coins arrondis. */
+  background:
+    linear-gradient(var(--cd-nuage), var(--cd-nuage)) 0 100% / 100% min(7.2vw - 3px, 36px) no-repeat,
+    linear-gradient(var(--cd-ciel-haut), var(--cd-ciel-bas));
+  transition: opacity 0.2s ease-out;
+  animation: cd-arrive 0.3s ease-out;
+}
+:root[data-theme="nuit"] .cd {
+  --cd-ciel-haut: #0B0D1C; --cd-ciel-bas: #1C2040; --cd-nuage: #2B3055; --cd-nuage-loin: #232747;
+  --cd-chiffre: #D9C8B2; --cd-encre: #9BA3D6; --cd-z: #B89F6C; --cd-astres: 0.55; --cd-voile: 0.5;
+  --cd-blanc: #808080; --cd-lait: #80797A; --cd-rose: #7A5C62; --cd-capuche: #7B7268; --cd-peau: #7E6E66;
+  --cd-cheveux: #4D3526; --cd-joue: #7C5550; --cd-brun: #362018; --cd-nez: #734E43;
+  --cd-doudou: #654C39; --cd-doudou-tete: #6A5240; --cd-ventre: #756658; --cd-museau: #786D61;
+}
+.cd[data-state="part"] { opacity: 0; } /* elle se réveille : le temps du fondu (home.js › FADE) */
+/* Le dessin et le texte dans la même case : la carte a la hauteur du plus haut des deux, le dessin
+   reste collé en bas. cd-place réserve le visage : trop large, le texte la pousse dessous. */
+.cd-scene, .cd-ligne { grid-area: 1 / 1; }
+.cd-scene { display: block; align-self: end; width: 100%; height: auto; }
+.cd-ligne { display: flex; flex-wrap: wrap; align-items: flex-start; align-content: flex-start; }
+.cd-texte { display: flex; flex: none; flex-direction: column; max-width: 100%; padding: 16px 0 0 18px; color: var(--cd-encre); }
+.cd-place { flex: 0 0 55%; margin-left: auto; padding-top: 42.3%; }
+.cd-qui { font-size: 15px; font-weight: 700; }
+.cd-duree { color: var(--cd-chiffre); font-size: 34px; font-weight: 700; letter-spacing: -0.8px; line-height: 1.25; white-space: nowrap; }
+.cd-depuis { font-size: 14px; }
+@media (max-width: 359px) { .cd-duree { font-size: 30px; } }
+
+.cd-lune { fill: #FFE9B8; opacity: var(--cd-astres); }
+.cd-etoiles { fill: #FFF4D6; opacity: var(--cd-astres); }
+.cd-nuage { fill: var(--cd-nuage); }
+.cd-nuage-loin { fill: var(--cd-nuage-loin); opacity: 0.55; }
+.cd-blanc { fill: var(--cd-blanc); }
+.cd-lait { fill: var(--cd-lait); }
+.cd-rose { fill: var(--cd-rose); }
+.cd-capuche { fill: var(--cd-capuche); }
+.cd-peau { fill: var(--cd-peau); }
+.cd-joue { fill: var(--cd-joue); opacity: 0.75; }
+.cd-doudou { fill: var(--cd-doudou); }
+.cd-doudou-tete { fill: var(--cd-doudou-tete); }
+.cd-ventre { fill: var(--cd-ventre); }
+.cd-museau { fill: var(--cd-museau); }
+.cd-truffe { fill: var(--cd-brun); }
+.cd-voile { fill: #000; opacity: var(--cd-voile); } /* sur sa photo */
+.cd-trait { fill: none; stroke-width: 2.6; stroke-linecap: round; }
+.cd-brun { stroke: var(--cd-brun); }
+.cd-fin { stroke-width: 1.9; }
+.cd-cheveux { stroke: var(--cd-cheveux); }
+.cd-nez { stroke: var(--cd-nez); stroke-width: 2.2; }
+.cd-pli { stroke: var(--cd-rose); stroke-width: 2; }
+.cd-bord { stroke: var(--cd-blanc); stroke-width: 2.5; opacity: 0.7; }
+
+/* Seulement transform et opacity. Sans animation (réglage du téléphone), les trois Z sont visibles. */
+.cd-zzz path {
+  fill: none; stroke: var(--cd-z); stroke-linecap: round; stroke-linejoin: round;
+  transform-box: fill-box; transform-origin: center;
+  animation: cd-zzz 5.4s ease-in-out infinite backwards;
+}
+.cd-zzz path:nth-child(2) { animation-delay: 1.3s; }
+.cd-zzz path:nth-child(3) { animation-delay: 2.6s; }
+.cd-souffle { transform-box: fill-box; transform-origin: 50% 100%; animation: cd-souffle 4.2s ease-in-out infinite; }
+.cd-tete { animation: cd-tete 4.2s ease-in-out infinite; }
+.cd-etoiles > * { animation: cd-etoile 4s ease-in-out infinite; }
+.cd-etoiles > .cd-t2 { animation-delay: 1.5s; }
+.cd-etoiles > .cd-t3 { animation-delay: 2.7s; }
+@keyframes cd-arrive { from { opacity: 0; } }
+@keyframes cd-zzz {
+  0% { opacity: 0; transform: translate(-4px, 12px) scale(0.7) rotate(-8deg); }
+  30%, 55% { opacity: 1; }
+  100% { opacity: 0; transform: translate(8px, -14px) scale(1.1) rotate(8deg); }
+}
+@keyframes cd-souffle { 50% { transform: scaleY(1.045); } }
+@keyframes cd-tete { 50% { transform: translateY(-1.5px); } }
+@keyframes cd-etoile { 50% { opacity: 0.25; } }
 
 /* Aujourd'hui : l'anneau, et à côté les compteurs qui lui servent de légende */
 .card-today { gap: 4px; padding-bottom: 10px; cursor: pointer; }
@@ -681,7 +771,7 @@ body[data-screen="home"] #app {
   overscroll-behavior-y: contain;
 }
 
-/* ---------- Bloc du bas : rappel, sommeil, barre d'actions (js/ui/bloc-bas.js) ---------- */
+/* ---------- Bloc du bas : rappel, « Elle est réveillée ? », barre d'actions (js/ui/bloc-bas.js) ---------- */
 /* Opaque et collé au bord, zone sûre comprise. Un doigt qui glisse dessus ne fait rien défiler. */
 .dock {
   position: relative;
@@ -699,7 +789,7 @@ body[data-screen="home"] #app {
 .dock-row { padding-bottom: 8px; }
 .dock-slot:not(:empty) + .dock-slot:not(:empty) .dock-row { padding-top: 8px; border-top: 1px solid var(--line); }
 /* Une ligne ; texte très agrandi : les boutons passent dessous plutôt que de couper les mots. */
-.dock-row.dock-reminder, .dock-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.dock-reminder, .dock-prompt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .dock-btns { display: flex; flex: none; gap: 8px; margin-left: auto; }
 .dock-main {
   display: flex;
@@ -721,10 +811,8 @@ body[data-screen="home"] #app {
 /* width 0 + min-width 100 % : une dose longue est coupée, elle ne demande jamais de place. */
 .dock-sub { overflow: hidden; width: 0; min-width: 100%; font-size: 13px; line-height: 1.3; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
 .dock-sub:empty { display: none; }
-.dock-chrono { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.dock-icon { display: flex; flex: none; }
 .dock-reminder .icon { color: var(--sync-warn-ink); }
-.dock-sleep .dock-main { color: var(--sommeil-soft-ink); }
+.dock-prompt .dock-main { color: var(--sommeil-soft-ink); }
 .dock-btn {
   flex: none;
   min-width: 48px;
@@ -1321,6 +1409,7 @@ body.has-screen .toast { bottom: calc(max(var(--sheet-h), var(--safe-bottom) + 9
 @media (prefers-reduced-motion: reduce) {
   .sheet { animation: none; }
   .toast-timer.running { animation: none; transform: scaleX(0.5); }
+  .cd, .cd * { animation: none !important; transition: none !important; }
 }
 
 

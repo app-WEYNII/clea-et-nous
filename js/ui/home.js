@@ -1,7 +1,7 @@
 // Clea & Nous — écran d'accueil (design/maquettes/Accueil-*.dc.html).
 // Lisible d'un coup d'œil : chaque carte = une icône, un libellé, un gros chiffre, une ligne.
 // Navigation (Journée, Réglages) en haut à droite ; rappel, sommeil et actions dans le bloc du bas
-// (bloc-bas.js), sous la zone qui défile.
+// (bloc-bas.js), sous la zone qui défile. Quand Cléa dort, la grande carte du dodo (carte-dodo.js).
 
 import { h, canEdit, doerName } from './dom.js';
 import { icon } from './icons.js';
@@ -14,6 +14,7 @@ import {
 } from '../calc.js';
 import { ringButton, ringKey, ringIsRead } from './anneau.js';
 import { bottomBlock } from './bloc-bas.js';
+import { dodoCard } from './carte-dodo.js';
 import { openSante } from './sante.js';
 import { openCroissance } from './croissance.js';
 import { openCouche, openBiberon } from './entries.js';
@@ -39,6 +40,9 @@ let running = null;      // tétée en cours affichée dans la carte Repas
 let signOutHandler = null;
 let head = null;         // éléments de l'en-tête mis à jour au rendu
 let bottom = null;       // le bloc du bas (bloc-bas.js)
+let dodo = null;         // la grande carte « Cléa dort » (carte-dodo.js), la même à chaque rendu
+let fading = null;       // elle vient de se réveiller : le minuteur du fondu de cette carte, puis 'fini'
+const FADE = 200;        // ms, comme .cd dans style.css
 let dockObserver = null; // sa hauteur → --dock-h : les toasts se placent au-dessus
 
 /**
@@ -52,6 +56,7 @@ export function renderHome(el, context, { onSignOut }) {
   ctx = context;
   signOutHandler = onSignOut;
   bottom = bottomBlock(() => ctx);
+  dodo = dodoCard(() => openStatDetail(ctx, 'sommeil'));
   head = header(bottom.pill);
   root.replaceChildren(
     h('div', { class: 'home-scroll', 'data-testid': 'home-scroll' },
@@ -85,6 +90,9 @@ export function unmountHome() {
   dockObserver = null;
   bottom?.unmount();
   bottom = null;
+  clearTimeout(fading);
+  fading = null;
+  dodo = null;
   document.documentElement.style.setProperty('--dock-h', '0px');
   keepAwake(false);
   running = null;
@@ -102,19 +110,25 @@ async function refresh() {
   keepAwake(Boolean(running) && canEdit(ctx, running)); // l'écran de celle qui allaite
 
   updateHeader(now);
-  const fresh = [
+  const big = bigSleepCard(events, now);
+  place(cards, [
     running ? runningCard(running) : mealCard(events, now),
-    h('div', { class: 'card-pair' }, sleepCard(events, now), coucheCard(events, now)),
+    ...(big ? [big, coucheCard(events, now, true)] : [h('div', { class: 'card-pair' }, sleepCard(events, now), coucheCard(events, now))]),
     santeCard(events, now),
-    todayCard(events, now),
-  ];
-  // Un doigt lit l'anneau : sa carte reste en place (la retirer, même un instant, couperait le
-  // geste) et les autres se mettent à jour autour. Elle suit à la fin de la lecture (onEnd).
-  if (ringIsRead(cards)) {
-    [...cards.children].forEach((card, i) => { if (!ringIsRead(card)) card.replaceWith(fresh[i]); });
-  } else cards.replaceChildren(...fresh);
+    // Un doigt lit l'anneau : sa carte reste (la retirer couperait le geste) et suit à la fin de la lecture (onEnd).
+    [...cards.children].find(ringIsRead) || todayCard(events, now),
+  ]);
   bottom.update(events, now);
   updateChrono();
+}
+
+/**
+ * Les cartes, dans l'ordre. Celles qui étaient déjà là ne sont ni retirées ni déplacées, les autres se
+ * posent autour : une carte retirée, même un instant, perd le doigt posé dessus et relance ses animations.
+ */
+function place(cards, wanted) {
+  for (const card of [...cards.children]) if (!wanted.includes(card)) card.remove();
+  wanted.forEach((card, i) => { if (cards.children[i] !== card) cards.insertBefore(card, cards.children[i] || null); });
 }
 
 /** « 2 h 10 », « 45 min » ; « 0 min » la première minute (tient dans une carte). */
@@ -268,7 +282,7 @@ function runningCard(t) {
     h('span', { class: 'meta-end meta-link' }, 'Ouvrir le chrono')));
 }
 
-/** Met à jour les chiffres des chronos (tétée, ligne de sommeil) sans reconstruire l'écran. */
+/** Chaque seconde, sans reconstruire l'écran : le chrono de la tétée, la question « Elle est réveillée ? ». */
 function updateChrono() {
   bottom?.tick();
   const el = root?.querySelector('[data-testid=chrono]');
@@ -287,27 +301,45 @@ function updateChrono() {
 
 // ---------- cartes Sommeil et Couche ----------
 
-/** Elle dort : le dodo en cours seulement. Éveillée : depuis son dernier réveil, et son dernier dodo. */
+/**
+ * Elle dort : la grande carte, avec le dodo en cours seulement. Elle vient de se réveiller : la même, le
+ * temps de son fondu. Sinon null, et l'accueil reprend ses deux petites cartes.
+ */
+function bigSleepCard(events, now) {
+  dodo.setPhoto(ctx.babies[0]); // éveillée aussi : la photo est prête quand elle s'endort
+  const { current, sleep } = sleepNow(events, now);
+  if (current) {
+    clearTimeout(fading);
+    fading = null;
+    dodo.update({ id: sleep.id, name: babyName(ctx), elapsed: shortElapsed(now - current.startMs), since: formatClock(current.startMs) });
+    return dodo.el;
+  }
+  if (!dodo.el.isConnected || fading === 'fini') { fading = null; return null; }
+  if (!fading) {
+    dodo.el.dataset.state = 'part'; // plus « dort » : ce dodo est fini
+    fading = setTimeout(() => { fading = 'fini'; refresh(); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : FADE);
+  }
+  return dodo.el;
+}
+
+/** Éveillée : depuis son dernier réveil, et son dernier dodo. */
 function sleepCard(events, now) {
-  const { current, last } = sleepNow(events, now);
-  const dodo = current || last;
-  const kind = dodo ? dodoKind(dodo, nightOf(ctx.household)) : null;
-  const [state, label, num, detail] = current
-    ? ['dort', KIND_LABEL[kind], shortElapsed(now - current.startMs), `depuis ${formatClock(current.startMs)}`]
-    : last
-      ? ['eveillee', 'Éveillée', shortElapsed(now - last.endMs), `dernier dodo ${formatDuration(last.endMs - last.startMs)}`]
-      : ['none', 'Sommeil', '—', 'pas encore noté'];
+  const { last } = sleepNow(events, now);
+  const [state, label, num, detail] = last
+    ? ['eveillee', 'Éveillée', shortElapsed(now - last.endMs), `dernier dodo ${formatDuration(last.endMs - last.startMs)}`]
+    : ['none', 'Sommeil', '—', 'pas encore noté'];
   return h('button', {
-    ...detailLink('sommeil'), class: 'card card-small card-tap', 'data-testid': 'sleep', 'data-state': state, 'data-kind': kind,
+    ...detailLink('sommeil'), class: 'card card-small card-tap', 'data-testid': 'sleep', 'data-state': state,
   },
   cardLabel('sommeil', 'lune', label),
   h('span', { class: 'card-num' }, num),
   h('span', { class: 'card-detail' }, detail));
 }
 
-function coucheCard(events, now) {
+/** @param {boolean} [wide] sous la grande carte du dodo : toute la largeur, sur une ligne */
+function coucheCard(events, now, wide = false) {
   const c = lastEvent(events, 'couche');
-  return h('button', { ...detailLink('couches'), class: 'card card-small card-tap', 'data-testid': 'last-couche' },
+  return h('button', { ...detailLink('couches'), class: `card card-tap ${wide ? 'card-wide' : 'card-small'}`, 'data-testid': 'last-couche' },
     cardLabel('couche', 'couche', 'Couche'),
     h('span', { class: 'card-num' }, c ? shortElapsed(now - toMs(c.started_at)) : '—'),
     h('span', { class: 'card-detail' }, c ? describeCouche(c.data) : 'pas encore notée'));

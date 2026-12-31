@@ -1,17 +1,16 @@
-// Clea & Nous — le bloc du bas de l'accueil (v34) : le rappel, le sommeil en cours et la barre
-// d'actions dans une seule surface opaque, collée au bord. Il est SOUS la zone qui défile (voir
+// Clea & Nous — le bloc du bas de l'accueil (v34) : le rappel, la question « Elle est réveillée ? » et la
+// barre d'actions dans une seule surface opaque, collée au bord. Il est SOUS la zone qui défile (voir
 // home.js et style.css), jamais dedans ni par-dessus : il ne bouge pas, rien ne passe derrière.
 // Ses lignes sont mises à jour sur place : un nouveau rendu ne retire jamais le bouton sous le doigt.
 
-import { h, doerName } from './dom.js';
+import { h } from './dom.js';
 import { icon } from './icons.js';
-import { dueReminders, reminderLine, sleepNow, dodoKind, nightOf, KIND_LABEL, formatChrono, formatClock, ongoing } from '../calc.js';
+import { dueReminders, reminderLine, sleepNow, formatClock, ongoing } from '../calc.js';
 import { giveMedication, openReminderCheck } from './sante.js';
 import { openCouche, openBiberon, openPlus } from './entries.js';
 import { openRepas, openManualTetee } from './tetee.js';
 import { openSouvenirs } from './journal.js';
 import { toggleSommeil, babyName } from './sommeil.js';
-import { openStatDetail } from './stats.js';
 import * as wakePrompt from './wake-prompt.js';
 import { laterMap, frontReminder, notYet, reopen, onLaterChange } from '../plus-tard.js';
 
@@ -27,19 +26,18 @@ const lines = (title, sub) => h('span', { class: 'dock-text' }, title, sub);
  */
 export function bottomBlock(getCtx) {
   const reminder = reminderSlot(getCtx);
-  const sleep = sleepSlot(getCtx);
+  const prompt = promptSlot(getCtx);
   const bar = actionBar(getCtx);
-  const el = h('div', { class: 'dock', 'data-testid': 'dock' }, h('div', { class: 'dock-inner' }, reminder.el, sleep.el, bar.el));
+  const el = h('div', { class: 'dock', 'data-testid': 'dock' }, h('div', { class: 'dock-inner' }, reminder.el, prompt.el, bar.el));
   return {
     el,
     pill: reminder.pill,
     update(events, now) {
-      const { current, sleep: open } = sleepNow(events, now); // réveil resté ouvert (v38) : elle est éveillée
       reminder.update(events, now);
-      sleep.update(current ? { sleep: open, dodo: current } : null, events, now);
-      bar.update(Boolean(ongoing(events, 'tetee')), Boolean(current));
+      prompt.update(events);
+      bar.update(Boolean(ongoing(events, 'tetee')), Boolean(sleepNow(events, now).current)); // réveil resté ouvert (v38) : éveillée
     },
-    tick: () => sleep.tick(),
+    tick: () => prompt.tick(),
     unmount: () => reminder.unmount(),
   };
 }
@@ -102,65 +100,29 @@ function reminderSlot(getCtx) {
   return { el, pill, update, unmount };
 }
 
-// ---------- sommeil (tant qu'elle dort) ----------
-// Le chrono du dodo en cours, calculé à partir des heures enregistrées : juste après fermeture /
-// réouverture de l'app et identique sur tous les téléphones, garde comprise. Pas de bouton ici :
-// « Réveillée » est dans la barre, juste en dessous.
+// ---------- « Elle est réveillée ? » ----------
+// Une saisie faite pendant un dodo et restée sans réponse, sur CE téléphone seulement (wake-prompt.js).
+// Le dodo lui-même est dans la grande carte de l'accueil (carte-dodo.js).
 
-function sleepSlot(getCtx) {
+function promptSlot(getCtx) {
   const el = h('div', { class: 'dock-slot' });
-  let shown = null; // { sleep, dodo, events } : le dodo affiché
-  let parts = null;
+  const sub = h('span', { class: 'dock-sub', 'data-sleep': 'prompt' });
+  const answer = async (yes) => { await wakePrompt.answer(getCtx(), yes); tick(); };
+  const row = h('section', { class: 'dock-row dock-prompt', 'data-testid': 'sleep-prompt', 'aria-label': 'Elle est réveillée ?' },
+    h('span', { class: 'dock-main' }, icon('soleil', 22), lines(h('span', { class: 'dock-title' }, 'Elle est réveillée ?'), sub)),
+    h('div', { class: 'dock-btns' },
+      btn('dock-btn-sommeil-strong', 'sleep-prompt-yes', 'Oui', () => answer(true)),
+      btn('dock-btn-sommeil', 'sleep-prompt-no', 'Non', () => answer(false))));
+  let last = []; // saisies du dernier rendu
 
-  function row(sleep) {
-    const chrono = h('span', { class: 'dock-chrono', 'data-sleep': 'chrono' });
-    const detail = h('span', { class: 'dock-sub', 'data-sleep': 'detail' });
-    const by = h('span', { class: 'sr-only', 'data-sleep': 'by' });
-    const line = h('div', { class: 'dock-line' },
-      h('button', { type: 'button', class: 'dock-main', 'aria-live': 'off', onclick: () => openStatDetail(getCtx(), 'sommeil') },
-        h('span', { class: 'dock-icon' }, icon('lune', 22)), lines(h('span', { class: 'dock-title' }, 'Dort ', chrono), detail), by));
-    // Question restée sans réponse, sur CE téléphone seulement (wake-prompt.js) : elle prend la place de la ligne.
-    const askSub = h('span', { class: 'dock-sub', 'data-sleep': 'prompt' });
-    const answer = async (yes) => { await wakePrompt.answer(getCtx(), yes); tick(); };
-    const ask = h('div', { class: 'dock-line', 'data-testid': 'sleep-prompt', hidden: true },
-      h('span', { class: 'dock-main' }, icon('soleil', 22), lines(h('span', { class: 'dock-title' }, 'Elle est réveillée ?'), askSub)),
-      h('div', { class: 'dock-btns' },
-        btn('dock-btn-sommeil-strong', 'sleep-prompt-yes', 'Oui', () => answer(true)),
-        btn('dock-btn-sommeil', 'sleep-prompt-no', 'Non', () => answer(false))));
-    const section = h('section', { class: 'dock-row dock-sleep', 'data-testid': 'sleep-banner', 'data-id': sleep.id, 'aria-label': 'Dodo en cours' }, line, ask);
-    return { id: sleep.id, section, chrono, detail, by, line, ask, askSub };
-  }
-
+  /** Chaque seconde : la question arrive dès que le message de la saisie se ferme. */
   function tick() {
-    if (!shown || !parts) return;
-    const now = Date.now();
-    setText(parts.chrono, formatChrono(now - shown.dodo.startMs));
-    const ask = wakePrompt.pending(getCtx(), shown.events, now);
-    parts.ask.hidden = !ask;
-    parts.line.hidden = Boolean(ask);
-    if (ask) setText(parts.askSub, `saisie à ${formatClock(ask.atMs)}`);
+    const ask = wakePrompt.pending(getCtx(), last, Date.now());
+    if (ask) setText(sub, `saisie à ${formatClock(ask.atMs)}`);
+    if (Boolean(ask) !== row.isConnected) el.replaceChildren(...(ask ? [row] : []));
   }
 
-  return {
-    el,
-    tick,
-    update(sleeping, events, now) {
-      shown = sleeping ? { ...sleeping, events } : null;
-      if (!shown) wakePrompt.pending(getCtx(), events, now); // elle ne dort plus : la question en attente s'efface
-      if (parts?.id !== shown?.sleep.id) {
-        parts = shown ? row(shown.sleep) : null;
-        el.replaceChildren(...(parts ? [parts.section] : []));
-      }
-      if (!shown) return;
-      const ctx = getCtx();
-      const kind = dodoKind(shown.dodo, nightOf(ctx.household));
-      parts.section.dataset.kind = kind;
-      setText(parts.detail, `${KIND_LABEL[kind]} en cours`);
-      const doer = doerName(ctx, shown.sleep);
-      setText(parts.by, doer ? `, couchée par ${doer}` : '');
-      tick();
-    },
-  };
+  return { el, tick, update(events) { last = events; tick(); } };
 }
 
 // ---------- barre d'actions ----------

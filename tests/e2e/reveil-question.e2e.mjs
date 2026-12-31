@@ -1,18 +1,17 @@
 // Clea & Nous — « Sommeil en cours : elle est réveillée ? » après une saisie pendant un dodo.
 // Oui (v39) : le dodo se termine à l'heure de la saisie, chez tous ; aucun « reveil » n'est créé.
 // A : parent (iPhone 13) ; G : garde (Pixel 7). Foyer « TEST e2e » uniquement.
-// Toast de 10 s ; sans réponse, la question prend la place de la ligne de sommeil sur le téléphone
-// qui a fait la saisie, jusqu'à une réponse ou la fin du sommeil.
+// Toast de 10 s ; sans réponse, la question passe dans le bloc du bas du téléphone qui a fait la saisie,
+// jusqu'à une réponse ou la fin du sommeil. La grande carte du dodo (v40) ne change pas.
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   setup, openApp, cleanTestHousehold, rest, restWrite, devices, waitStatus, waitSettled, waitRealtime, recordPipi, recordBiberon,
-  checkLayout, checkNoWhite, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
+  checkLayout, checkNoWhite, DORT, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
 
 let env, A, G;
-const BANNER = '[data-testid=sleep-banner]';
 const ASK = '[data-testid=toast-wake]';
 const PROMPT = '[data-testid=sleep-prompt]';
 
@@ -45,9 +44,9 @@ const awake = (page) => page.waitForSelector('[data-testid=sleep][data-state=eve
 /** Un nouveau dodo depuis A, reçu par G. */
 async function dodo() {
   await A.page.click('[data-testid=action-dodo]');
-  await A.page.waitForSelector(BANNER);
-  const id = await A.page.getAttribute(BANNER, 'data-id');
-  await G.page.waitForSelector(`${BANNER}[data-id="${id}"]`, { timeout: TIMEOUT });
+  await A.page.waitForSelector(DORT);
+  const id = await A.page.getAttribute(DORT, 'data-id');
+  await G.page.waitForSelector(`${DORT}[data-id="${id}"]`, { timeout: TIMEOUT });
   await waitStatus(A.page, 'Synchronisé');
   return id;
 }
@@ -79,7 +78,7 @@ test('couche pendant le dodo : « Oui, réveillée » le termine à l\'heure de 
 
   // « Annuler » dans ce toast : elle dort toujours, la couche reste.
   await A.page.click('[data-testid=toast-undo]');
-  for (const x of [A, G]) await x.page.waitForSelector(`${BANNER}[data-id="${sleepId}"]`, { timeout: TIMEOUT });
+  for (const x of [A, G]) await x.page.waitForSelector(`${DORT}[data-id="${sleepId}"]`, { timeout: TIMEOUT });
   await waitStatus(A.page, 'Synchronisé');
   assert.equal((await onServer(`id=eq.${coucheId}&select=deleted_at`))[0].deleted_at, null);
 });
@@ -91,20 +90,21 @@ test('« Non, elle dort » : le dodo continue, plus de question', async () => {
   assert.equal(await A.page.locator(ASK).count(), 0);
   await waitStatus(A.page, 'Synchronisé');
   assert.equal((await onServer(`id=eq.${sleepId}&select=ended_at`))[0].ended_at, null);
-  assert.equal(await A.page.locator(`${BANNER}[data-id="${sleepId}"]`).count(), 1);
+  assert.equal(await A.page.locator(`${DORT}[data-id="${sleepId}"]`).count(), 1);
   assert.equal(await promptVisible(A.page), 0);
 });
 
-test('sans réponse : la question reste dans le bandeau de CE téléphone ; « Oui » termine le dodo', async () => {
+test('sans réponse : la question reste dans le bloc du bas de CE téléphone ; « Oui » termine le dodo', async () => {
   const coucheId = await recordPipi(A.page);
   await A.page.waitForSelector(ASK);
-  // Le toast se ferme seul au bout de 10 s : la question passe dans le bandeau.
+  // Le toast se ferme seul au bout de 10 s : la question passe dans le bloc du bas.
   await A.page.waitForSelector('[data-testid=toast]', { state: 'detached', timeout: 15_000 });
   await A.page.waitForSelector(`${PROMPT}:not([hidden])`);
   assert.match(await A.page.textContent(PROMPT), /Elle est réveillée \?saisie à \d{1,2}:\d{2}/);
-  assert.equal(await A.page.isVisible(`${BANNER} [data-sleep=chrono]`), false, 'à la place de la ligne, pas en plus');
+  assert.equal(await A.page.locator(`[data-testid=dock] ${PROMPT}`).count(), 1, 'dans le bloc du bas, au-dessus de la barre');
+  assert.equal(await A.page.isVisible(`${DORT}[data-id="${sleepId}"]`), true, 'la grande carte reste');
   assert.equal(await promptVisible(G.page), 0, 'invisible sur les autres téléphones');
-  await checkLayout(A.page, 'bandeau avec question (iPhone 13, jour)');
+  await checkLayout(A.page, 'bloc du bas avec question (iPhone 13, jour)');
   await A.page.screenshot({ path: `${SHOTS}iphone-13-jour-bandeau-question.png`, animations: 'disabled' });
 
   // Toujours là après un rechargement (mémorisée sur l'appareil).
@@ -112,7 +112,7 @@ test('sans réponse : la question reste dans le bandeau de CE téléphone ; « O
   await A.page.waitForSelector(`${PROMPT}:not([hidden])`, { timeout: TIMEOUT });
 
   await A.page.click('[data-testid=sleep-prompt-yes]');
-  await A.page.waitForSelector(BANNER, { state: 'detached', timeout: TIMEOUT });
+  await A.page.waitForSelector(DORT, { state: 'detached', timeout: TIMEOUT });
   await endedAt(sleepId, coucheId);
 });
 
@@ -143,7 +143,7 @@ test('garde : biberon pendant le dodo du parent → « Oui, réveillée » le te
   sleepId = await dodo();
   await G.page.evaluate(() => localStorage.setItem('clea-et-nous-theme', 'nuit'));
   await G.page.reload();
-  await G.page.waitForSelector(BANNER, { timeout: TIMEOUT });
+  await G.page.waitForSelector(DORT, { timeout: TIMEOUT });
   const biberonId = await recordBiberon(G.page, 60);
   await G.page.waitForSelector(ASK);
   await checkNoWhite(G.page, 'toast réveillée ? (Pixel 7, nuit)');
@@ -155,6 +155,22 @@ test('garde : biberon pendant le dodo du parent → « Oui, réveillée » le te
   assert.equal(await G.page.locator('[data-testid=notice][data-tone=error]').count(), 0);
 });
 
+test('garde : biberon sans réponse, puis « Non » dans le bloc du bas : elle dort toujours, plus de question', async () => {
+  sleepId = await dodo();
+  await recordBiberon(G.page, 60);
+  await G.page.waitForSelector('[data-testid=toast]', { state: 'detached', timeout: 15_000 });
+  await G.page.waitForSelector(PROMPT);
+  assert.equal(await promptVisible(A.page), 0, 'pas chez le parent');
+  await G.page.click('[data-testid=sleep-prompt-no]');
+  await G.page.waitForSelector(PROMPT, { state: 'detached', timeout: TIMEOUT });
+  await waitStatus(G.page, 'Synchronisé');
+  assert.equal((await onServer(`id=eq.${sleepId}&select=ended_at`))[0].ended_at, null);
+  for (const x of [A, G]) assert.equal(await x.page.locator(`${DORT}[data-id="${sleepId}"]`).count(), 1);
+  await A.page.click('[data-testid=action-dodo]');
+  for (const x of [A, G]) await awake(x.page);
+  await waitStatus(A.page, 'Synchronisé');
+});
+
 test('question en attente : disparaît à la fin du sommeil ; annuler la saisie l\'efface aussi', async () => {
   sleepId = await dodo();
   // Annuler la saisie depuis son toast : plus de question.
@@ -164,12 +180,12 @@ test('question en attente : disparaît à la fin du sommeil ; annuler la saisie 
   await A.page.waitForSelector('[data-testid=toast]', { state: 'detached', timeout: 15_000 });
   assert.equal(await promptVisible(A.page), 0);
 
-  // Sans réponse puis fin du sommeil : la question s'en va avec le bandeau.
+  // Sans réponse puis fin du sommeil : la question s'en va avec la grande carte.
   await recordPipi(A.page);
   await A.page.waitForSelector('[data-testid=toast]', { state: 'detached', timeout: 15_000 });
   await A.page.waitForSelector(`${PROMPT}:not([hidden])`);
   await G.page.click('[data-testid=action-dodo]'); // « Réveillée » : la garde termine le dodo
-  await A.page.waitForSelector(BANNER, { state: 'detached', timeout: TIMEOUT });
+  await A.page.waitForSelector(DORT, { state: 'detached', timeout: TIMEOUT });
   assert.equal(await A.page.evaluate(() => localStorage.getItem('clea-et-nous-wake-prompt')), null);
   await G.page.evaluate(() => localStorage.removeItem('clea-et-nous-theme'));
 });

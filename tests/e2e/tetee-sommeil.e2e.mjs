@@ -8,7 +8,7 @@ import {
   setup, openApp, cleanTestHousehold, rest, devices, waitStatus, waitRealtime, localEvents,
   checkLayout, checkNoWhite, openChrono, stopTetee, waitChronoAtLeast, waitChronoSince, waitSettled, TEST_HOUSEHOLD, TIMEOUT, SHOTS,
 } from './helpers.mjs';
-import { sleepKind } from '../../js/calc.js';
+import { sleepKind, KIND_LABEL } from '../../js/calc.js';
 
 let env, A, B, G;
 
@@ -198,12 +198,11 @@ test('sommeil : s\'endort dans A, se réveille dans B ; sieste ou nuit selon la 
   }
   assert.equal(await B.page.textContent('[data-testid=action-dodo] .action-label'), 'Réveillée');
 
-  // Sieste ou nuit : le titre de la carte, selon la plage nuit du foyer ; plus de choix à la main.
+  // Sieste ou nuit, selon la plage nuit du foyer ; plus de choix à la main. La grande carte ne le dit pas.
   const [hh] = await rest(env.parent, `households?select=night_start,night_end&id=eq.${TEST_HOUSEHOLD}`);
   const [open] = await ongoingOnServer('sommeil');
   const kind = sleepKind(Date.parse(open.started_at), hh.night_start, hh.night_end);
-  assert.equal(await A.page.getAttribute('[data-testid=sleep]', 'data-kind'), kind);
-  assert.equal((await B.page.textContent('[data-testid=sleep] .card-label')).trim(), kind === 'nuit' ? 'Nuit' : 'Sieste');
+  assert.match(await B.page.textContent('[data-testid=sleep]'), /^Bébé test dort0\smindepuis \d{2}:\d{2}$/);
   assert.equal(await A.page.locator('[data-testid=toast-kind]').count(), 0);
   await A.page.click('[data-testid=sleep]');            // la carte ouvre la page Sommeil
   await A.page.waitForSelector('[data-testid=screen-stats-sommeil] [data-testid=dodo-24h]');
@@ -220,6 +219,7 @@ test('sommeil : s\'endort dans A, se réveille dans B ; sieste ou nuit selon la 
     await x.page.waitForSelector('[data-testid=sleep][data-state=eveillee]', { timeout: TIMEOUT });
   }
   assert.match(await A.page.textContent('[data-testid=sleep]'), /Éveillée/);
+  assert.match(await A.page.textContent('[data-testid=recent][data-type=sommeil] .recent-text'), new RegExp(`^${KIND_LABEL[kind]} · `));
 
   await waitStatus(B.page, 'Synchronisé');
   const [row] = await rest(env.parent,

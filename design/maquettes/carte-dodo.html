@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Carte dodo</title>
+<style>
+body{margin:0;padding:16px;background:#F6F1EA;font-family:-apple-system,system-ui,sans-serif}
+main{max-width:390px;margin:0 auto} h2{font-size:14px;margin:18px 0 8px;color:#6F655C}
+.cd{position:relative;border-radius:24px;overflow:hidden;background:var(--c1);--c1:#262A5C;--c2:#5A5FA8;--nuage:#F3F4FD;--nuage2:#A9AEE0;--t1:#fff;--t2:#D6DAF6;--z:#FFE9B8}
+.cd.nuit{--c1:#0B0D1C;--c2:#1C2040;--nuage:#2B3055;--nuage2:#232747;--t1:#D9C8B2;--t2:#9BA3D6;--z:#B89F6C}
+.cd.nuit .perso{filter:brightness(.5)}
+.cd.nuit .lune,.cd.nuit .etoiles{opacity:.55}
+.cd svg{display:block;width:100%;height:auto}
+.cd .tx{position:absolute;left:18px;top:16px}
+.cd p{margin:0}
+.cd g,.cd path,.cd circle{transform-box:fill-box;transform-origin:center}
+.zz path{fill:none;stroke:var(--z);stroke-linecap:round;stroke-linejoin:round;animation:zz 5.4s ease-in-out infinite;opacity:0}
+.zz path:nth-child(2){animation-delay:1.3s}.zz path:nth-child(3){animation-delay:2.6s}
+.cd .br{animation:br 4.2s ease-in-out infinite;transform-origin:50% 100%}
+.cd .hd{animation:hd 4.2s ease-in-out infinite}
+.tw{animation:tw 4s ease-in-out infinite}.tw2{animation-delay:1.5s}.tw3{animation-delay:2.7s}
+@keyframes zz{0%{opacity:0;transform:translate(-4px,12px) scale(.7) rotate(-8deg)}30%,55%{opacity:1}100%{opacity:0;transform:translate(8px,-14px) scale(1.1) rotate(8deg)}}
+@keyframes br{50%{transform:scaleY(1.045)}}
+@keyframes hd{50%{transform:translateY(-1.5px)}}
+@keyframes tw{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.cd *{animation:none!important}.zz path{opacity:1}}
+</style></head><body><main>
+<h2>Jour</h2>
+<div class="cd"><svg viewBox="0 0 350 214" aria-hidden="true">
+<defs><linearGradient id="ciel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--c1)"/><stop offset="1" style="stop-color:var(--c2)"/></linearGradient><clipPath id="tete"><circle cx="203" cy="116" r="32"/></clipPath></defs>
+<rect width="350" height="214" fill="url(#ciel)"/>
+<g class="lune"><circle cx="312" cy="42" r="30" fill="#FFE9B8" opacity=".12"/>
+<path d="M318 22 a21 21 0 1 0 13 33 a17 17 0 0 1 -13 -33Z" fill="#FFE9B8"/></g>
+<g class="etoiles" fill="#FFF4D6"><circle class="tw" cx="172" cy="26" r="2"/><circle class="tw tw2" cx="205" cy="48" r="1.6"/><circle class="tw tw3" cx="146" cy="58" r="1.6"/><circle class="tw tw2" cx="336" cy="96" r="2"/><circle class="tw" cx="24" cy="118" r="1.8"/><circle class="tw tw3" cx="88" cy="126" r="1.5"/>
+<path class="tw tw2" d="M56 134 l2 5 5 2 -5 2 -2 5 -2 -5 -5 -2 5 -2Z"/><path class="tw tw3" d="M222 14 l1.8 4.4 4.4 1.8 -4.4 1.8 -1.8 4.4 -1.8 -4.4 -4.4 -1.8 4.4 -1.8Z"/></g>
+<g style="fill:var(--nuage2)" opacity=".55"><circle cx="30" cy="190" r="26"/><circle cx="70" cy="180" r="28"/><circle cx="112" cy="172" r="26"/><circle cx="328" cy="172" r="30"/></g>
+<g class="perso"><ellipse cx="200" cy="164" rx="42" ry="20" fill="#fff"/>
+<g class="br"><path d="M214 176 C210 132 240 116 272 118 C308 120 330 146 332 192 L212 192 Z" fill="#F4B8C4"/>
+<g fill="#FFF1F3"><path d="M268 134 l2.4 5.4 5.6 .6 -4.2 3.9 1.2 5.7 -5 -2.9 -5 2.9 1.2 -5.7 -4.2 -3.9 5.6 -.6Z"/><path d="M302 146 l2 4.6 4.8 .5 -3.6 3.3 1 4.8 -4.2 -2.4 -4.2 2.4 1 -4.8 -3.6 -3.3 4.8 -.5Z"/><circle cx="288" cy="136" r="2.4"/><circle cx="256" cy="160" r="2.4"/><circle cx="284" cy="164" r="2.4"/><circle cx="318" cy="166" r="2.4"/></g></g>
+<!-- TETE : la photo remplace le contenu de ce groupe clip-path -->
+<g class="hd"><circle cx="177" cy="86" r="13" fill="#F6E3CF"/><circle cx="177" cy="86" r="7" fill="#F4B8C4"/><circle cx="229" cy="86" r="13" fill="#F6E3CF"/><circle cx="229" cy="86" r="7" fill="#F4B8C4"/>
+<circle cx="203" cy="116" r="39" fill="#F6E3CF"/>
+<g clip-path="url(#tete)"><rect x="171" y="84" width="64" height="64" fill="#FCDCCB"/><path d="M198 84 q8 12 1 17 q-6 2 -6 -4" fill="none" stroke="#9A6A4B" stroke-width="2.6" stroke-linecap="round"/>
+<ellipse cx="183" cy="127" rx="7" ry="4.6" fill="#F7A9A0" opacity=".75"/><ellipse cx="223" cy="127" rx="7" ry="4.6" fill="#F7A9A0" opacity=".75"/>
+<g fill="none" stroke="#6B4030" stroke-width="2.6" stroke-linecap="round"><path d="M182 116 q7 6.5 14 0"/><path d="M210 116 q7 6.5 14 0"/><path d="M198 131 q5 4.5 10 0"/></g><path d="M201 123 q2 1.8 4 0" fill="none" stroke="#E59C86" stroke-width="2.2" stroke-linecap="round"/></g>
+<circle cx="203" cy="116" r="32" fill="none" stroke="#fff" stroke-width="2.5" opacity=".7"/></g>
+<path d="M210 154 q34 -10 44 10 q3 10 -8 14 l-38 0 q-10 -14 2 -24Z" fill="#FFF1F3"/><path d="M216 160 q22 -7 32 6" fill="none" stroke="#F4B8C4" stroke-width="2" stroke-linecap="round"/>
+<g><circle cx="133" cy="132" r="6.5" fill="#C99872"/><circle cx="155" cy="132" r="6.5" fill="#C99872"/><ellipse cx="144" cy="166" rx="17" ry="15" fill="#C99872"/><ellipse cx="144" cy="168" rx="10" ry="10" fill="#E9CBAF"/><circle cx="144" cy="143" r="15.5" fill="#D3A47F"/><ellipse cx="144" cy="149" rx="7.5" ry="5.5" fill="#F0D9C2"/><ellipse cx="144" cy="146.5" rx="2.4" ry="1.7" fill="#6B4030"/><g fill="none" stroke="#6B4030" stroke-width="1.9" stroke-linecap="round"><path d="M134.5 141 q3 2.6 6 0"/><path d="M147.5 141 q3 2.6 6 0"/></g></g>
+</g>
+<g style="fill:var(--nuage)"><rect x="-2" y="196" width="354" height="20"/><circle cx="8" cy="206" r="24"/><circle cx="46" cy="202" r="26"/><circle cx="88" cy="198" r="26"/><circle cx="130" cy="196" r="25"/><circle cx="174" cy="194" r="27"/><circle cx="220" cy="196" r="27"/><circle cx="264" cy="194" r="26"/><circle cx="306" cy="196" r="27"/><circle cx="344" cy="200" r="26"/></g>
+<g class="zz"><path stroke-width="3.2" d="M242 76 h9 l-9 11 h9"/><path stroke-width="3.8" d="M258 52 h12 l-12 14 h12"/><path stroke-width="4.4" d="M250 18 h15 l-15 18 h15"/></g>
+</svg>
+<div class="tx"><p style="color:var(--t2);font-size:15px;font-weight:700">Cléa dort</p><p style="color:var(--t1);font-size:34px;font-weight:700;line-height:1.25;white-space:nowrap">1 h 12</p><p style="color:var(--t2);font-size:14px">depuis 14:15</p></div></div>
+
+<h2>Nuit</h2>
+<div class="cd nuit"><svg viewBox="0 0 350 214" aria-hidden="true">
+<defs><linearGradient id="ciel-n" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--c1)"/><stop offset="1" style="stop-color:var(--c2)"/></linearGradient><clipPath id="tete-n"><circle cx="203" cy="116" r="32"/></clipPath></defs>
+<rect width="350" height="214" fill="url(#ciel-n)"/>
+<g class="lune"><circle cx="312" cy="42" r="30" fill="#FFE9B8" opacity=".12"/>
+<path d="M318 22 a21 21 0 1 0 13 33 a17 17 0 0 1 -13 -33Z" fill="#FFE9B8"/></g>
+<g class="etoiles" fill="#FFF4D6"><circle class="tw" cx="172" cy="26" r="2"/><circle class="tw tw2" cx="205" cy="48" r="1.6"/><circle class="tw tw3" cx="146" cy="58" r="1.6"/><circle class="tw tw2" cx="336" cy="96" r="2"/><circle class="tw" cx="24" cy="118" r="1.8"/><circle class="tw tw3" cx="88" cy="126" r="1.5"/>
+<path class="tw tw2" d="M56 134 l2 5 5 2 -5 2 -2 5 -2 -5 -5 -2 5 -2Z"/><path class="tw tw3" d="M222 14 l1.8 4.4 4.4 1.8 -4.4 1.8 -1.8 4.4 -1.8 -4.4 -4.4 -1.8 4.4 -1.8Z"/></g>
+<g style="fill:var(--nuage2)" opacity=".55"><circle cx="30" cy="190" r="26"/><circle cx="70" cy="180" r="28"/><circle cx="112" cy="172" r="26"/><circle cx="328" cy="172" r="30"/></g>
+<g class="perso"><ellipse cx="200" cy="164" rx="42" ry="20" fill="#fff"/>
+<g class="br"><path d="M214 176 C210 132 240 116 272 118 C308 120 330 146 332 192 L212 192 Z" fill="#F4B8C4"/>
+<g fill="#FFF1F3"><path d="M268 134 l2.4 5.4 5.6 .6 -4.2 3.9 1.2 5.7 -5 -2.9 -5 2.9 1.2 -5.7 -4.2 -3.9 5.6 -.6Z"/><path d="M302 146 l2 4.6 4.8 .5 -3.6 3.3 1 4.8 -4.2 -2.4 -4.2 2.4 1 -4.8 -3.6 -3.3 4.8 -.5Z"/><circle cx="288" cy="136" r="2.4"/><circle cx="256" cy="160" r="2.4"/><circle cx="284" cy="164" r="2.4"/><circle cx="318" cy="166" r="2.4"/></g></g>
+<!-- TETE : la photo remplace le contenu de ce groupe clip-path -->
+<g class="hd"><circle cx="177" cy="86" r="13" fill="#F6E3CF"/><circle cx="177" cy="86" r="7" fill="#F4B8C4"/><circle cx="229" cy="86" r="13" fill="#F6E3CF"/><circle cx="229" cy="86" r="7" fill="#F4B8C4"/>
+<circle cx="203" cy="116" r="39" fill="#F6E3CF"/>
+<g clip-path="url(#tete-n)"><rect x="171" y="84" width="64" height="64" fill="#FCDCCB"/><path d="M198 84 q8 12 1 17 q-6 2 -6 -4" fill="none" stroke="#9A6A4B" stroke-width="2.6" stroke-linecap="round"/>
+<ellipse cx="183" cy="127" rx="7" ry="4.6" fill="#F7A9A0" opacity=".75"/><ellipse cx="223" cy="127" rx="7" ry="4.6" fill="#F7A9A0" opacity=".75"/>
+<g fill="none" stroke="#6B4030" stroke-width="2.6" stroke-linecap="round"><path d="M182 116 q7 6.5 14 0"/><path d="M210 116 q7 6.5 14 0"/><path d="M198 131 q5 4.5 10 0"/></g><path d="M201 123 q2 1.8 4 0" fill="none" stroke="#E59C86" stroke-width="2.2" stroke-linecap="round"/></g>
+<circle cx="203" cy="116" r="32" fill="none" stroke="#fff" stroke-width="2.5" opacity=".7"/></g>
+<path d="M210 154 q34 -10 44 10 q3 10 -8 14 l-38 0 q-10 -14 2 -24Z" fill="#FFF1F3"/><path d="M216 160 q22 -7 32 6" fill="none" stroke="#F4B8C4" stroke-width="2" stroke-linecap="round"/>
+<g><circle cx="133" cy="132" r="6.5" fill="#C99872"/><circle cx="155" cy="132" r="6.5" fill="#C99872"/><ellipse cx="144" cy="166" rx="17" ry="15" fill="#C99872"/><ellipse cx="144" cy="168" rx="10" ry="10" fill="#E9CBAF"/><circle cx="144" cy="143" r="15.5" fill="#D3A47F"/><ellipse cx="144" cy="149" rx="7.5" ry="5.5" fill="#F0D9C2"/><ellipse cx="144" cy="146.5" rx="2.4" ry="1.7" fill="#6B4030"/><g fill="none" stroke="#6B4030" stroke-width="1.9" stroke-linecap="round"><path d="M134.5 141 q3 2.6 6 0"/><path d="M147.5 141 q3 2.6 6 0"/></g></g>
+</g>
+<g style="fill:var(--nuage)"><rect x="-2" y="196" width="354" height="20"/><circle cx="8" cy="206" r="24"/><circle cx="46" cy="202" r="26"/><circle cx="88" cy="198" r="26"/><circle cx="130" cy="196" r="25"/><circle cx="174" cy="194" r="27"/><circle cx="220" cy="196" r="27"/><circle cx="264" cy="194" r="26"/><circle cx="306" cy="196" r="27"/><circle cx="344" cy="200" r="26"/></g>
+<g class="zz"><path stroke-width="3.2" d="M242 76 h9 l-9 11 h9"/><path stroke-width="3.8" d="M258 52 h12 l-12 14 h12"/><path stroke-width="4.4" d="M250 18 h15 l-15 18 h15"/></g>
+</svg>
+<div class="tx"><p style="color:var(--t2);font-size:15px;font-weight:700">Cléa dort</p><p style="color:var(--t1);font-size:34px;font-weight:700;line-height:1.25;white-space:nowrap">1 h 12</p><p style="color:var(--t2);font-size:14px">depuis 14:15</p></div></div>
+
+</main></body></html>

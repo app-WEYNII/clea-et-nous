@@ -194,16 +194,16 @@ test('soins en un tap depuis « + » ; écran Santé', async () => {
   await G.page.click('[data-testid=screen-back]');
 });
 
-test('captures Pixel 7 : rappel ET sommeil dans le bloc du bas, jour et nuit ; toast au-dessus', async () => {
+test('captures Pixel 7 : rappel dans le bloc du bas pendant un dodo, jour et nuit ; toast au-dessus', async () => {
   await reminder(CAPT, 'Vitamine K (e2e)');
   await G.page.waitForSelector(BANNER(CAPT), { timeout: TIMEOUT });
   await G.page.click('[data-testid=action-dodo]');
-  await G.page.waitForSelector('[data-testid=sleep-banner]');
+  await G.page.waitForSelector('[data-testid=sleep][data-state=dort]');
   await waitStatus(G.page, 'Synchronisé');
   for (const theme of ['jour', 'nuit']) {
     await G.page.evaluate((t) => localStorage.setItem('clea-et-nous-theme', t), theme);
     await G.page.reload();
-    await G.page.waitForSelector('[data-testid=sleep-banner]', { timeout: TIMEOUT });
+    await G.page.waitForSelector('[data-testid=sleep][data-state=dort]', { timeout: TIMEOUT });
     await G.page.waitForSelector(BANNER(CAPT), { timeout: TIMEOUT });
     await checkLayout(G.page, `bandeaux sommeil + rappel (Pixel 7, ${theme})`);
     if (theme === 'nuit') await checkNoWhite(G.page, 'bandeaux sommeil + rappel (Pixel 7, nuit)');
